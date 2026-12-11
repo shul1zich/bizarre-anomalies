@@ -62,7 +62,7 @@ end
 local function screen()
     local f,role=effectStrength()
     if f<=0 or role~=1 or instantCut then return end
-    if active and E.KCIsVoid and E.KCIsVoid() then return end
+    if active and E.KCIsVoid and E.KCIsVoid() then E.KCGrade(); return end
     local breath=active and (0.5+0.5*math.sin((CurTime()-active.received)*4.2)) or 0
     grade=grade or {['$pp_colour_addg']=0,['$pp_colour_addb']=0,
         ['$pp_colour_mulg']=0,['$pp_colour_mulb']=0}

@@ -490,6 +490,74 @@ local function play(q)
         end
     end
 end
+-- Only serialize animation keys at activation, inside the existing FX packet.
+-- No additional timer or stream. Keep each viewer's own track first.
+local function echoKeys(a,now)
+    if a.echoKeys then return a.echoKeys end
+    local out={}
+    a.echoKeys=out
+    local model=a.e:GetModel()
+    local origin
+    local function add(s)
+        if not s or not s.t or s.t<now-C.Seconds-0.13 or s.t>now then return end
+        local ms=math.floor((now-s.t)*1000+0.5)
+        if #out>0 and ms<=out[#out].ms then return end
+        local ok=s.alive and not s.rag and not s.blocked and not s.vehicle and s.pose
+            and s.epoch==a.target.epoch and s.model==model
+        if ok then
+            origin=origin or s.pos
+            if not a.moving and origin:DistToSqr(s.pos)>9 then a.moving=true end
+        else
+            origin=nil
+        end
+        out[#out+1]={ms=ms,s=ok and s or nil}
+    end
+    add(a.live)
+    local tr=a.track
+    for i=0,tr.count-1 do
+        add(tr.frames[(tr.head-i-1)%MAX+1])
+        if #out>=80 then break end
+    end
+    return out
+end
+local function sendRewind(q,viewer)
+    local candidates={}
+    local origin=viewer:GetPos()
+    for e,a in pairs(q.players) do
+        if valid(e) and (viewer==e or (a.visual==e and viewer:TestPVS(e))) then
+            candidates[#candidates+1]={entry=a,d=viewer==e and -1 or origin:DistToSqr(e:GetPos())}
+        end
+    end
+    table.sort(candidates,function(a,b) return a.d<b.d end)
+    net.Start('bz_mandom_fx')
+    net.WriteVector(q.center); net.WriteFloat(C.Duration)
+    local count=math.min(#q.entries,255)
+    net.WriteUInt(count,8)
+    for i=1,count do net.WriteEntity(valid(q.entries[i].visual) and q.entries[i].visual or NULL) end
+    -- Do not use the limited slots or bandwidth on stationary bystanders.
+    local tracksToSend={}
+    for _,candidate in ipairs(candidates) do
+        local a=candidate.entry
+        echoKeys(a,q.now)
+        if a.moving then tracksToSend[#tracksToSend+1]=a end
+        if #tracksToSend==4 then break end
+    end
+    net.WriteUInt(#tracksToSend,3)
+    for _,a in ipairs(tracksToSend) do
+        local keys=a.echoKeys
+        net.WriteEntity(a.e); net.WriteUInt(#keys,7)
+        for _,k in ipairs(keys) do
+            local s=k.s
+            net.WriteUInt(k.ms,13); net.WriteBool(s~=nil)
+            if s then
+                net.WriteVector(s.pos); net.WriteAngle(s.ang)
+                net.WriteUInt(s.pose.seq,16); net.WriteUInt(s.pose.cycle,8)
+                for j=1,#C.EchoParams do net.WriteUInt(s.pose[j],8) end
+            end
+        end
+    end
+    net.Send(viewer)
+end
 local function activate(p)
     if BZ.Evade and BZ.Evade.IsCaptured and BZ.Evade.IsCaptured(p) then return false,'stylish evade capture' end
     local o=owners[p]; if not o then return false,'not owner' end
@@ -580,11 +648,9 @@ local function activate(p)
         end
         local affected={}; for _,v in ipairs(player.GetHumans()) do if q.players[v] then affected[#affected+1]=v end end
         if #affected>0 then localSound(affected,false) end
-        net.Start('bz_mandom_fx'); net.WriteVector(center); net.WriteFloat(C.Duration); net.WriteUInt(math.min(#q.entries,255),8)
-        for i=1,math.min(#q.entries,255) do net.WriteEntity(valid(q.entries[i].visual) and q.entries[i].visual or NULL) end
         local recipients={}; for _,v in ipairs(player.GetHumans()) do if q.players[v] or near(v:GetPos(),{center},C.Radius+400) then recipients[#recipients+1]=v end end
         q.recipients=recipients
-        if #recipients>0 then net.Send(recipients) end
+        for _,viewer in ipairs(recipients) do sendRewind(q,viewer) end
         for _,v in ipairs(player.GetHumans()) do
             local a=q.players[v]
             if a then

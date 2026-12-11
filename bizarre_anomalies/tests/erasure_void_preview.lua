@@ -66,51 +66,55 @@ local old=quad; p.aim=Vector(0,1,0); now=10.4; E.PreviewThink(w); draw(false,fal
 assert(quad.x>0 and quad.x<old.x and quad.y>0 and quad.y<510,'marker must interpolate rather than jump')
 local cached=traces; now=10.49; E.PreviewThink(w); assert(traces==cached,'unchanged aim should not retrace before refresh')
 p.held=false; E.PreviewThink(w); assert(not hs.PostDrawTranslucentRenderables[pid])
--- World FX: private, lazy, bounded chunks; actual geometry mocks exercise the code.
-E.KCStart({targets={}}); assert(hs.PostDrawOpaqueRenderables[vid] and meshes==0)
-now=11.2; E.KCCapture(); assert(copies==1 and E.KCIsVoid() and meshes==16)
-E.KCCapture(); assert(copies==1)
-local drawWorld=hs.PostDrawOpaqueRenderables[vid]; drawWorld(false,false,false)
-assert(clears==1 and meshes<=83 and matDepth==0)
-E.KCDrawHUD(); assert(polys==70)
-local before=traces; drawWorld(false,false,false); assert(traces==before)
-for i=1,12 do now=now+.2; p.pos=Vector(i*90,0,0); drawWorld(false,false,false); assert(meshes<=83 and matDepth==0) end
-E.KCStop(); assert(meshes==0 and created==destroyed and not hs.PostDrawOpaqueRenderables[vid] and not E.KCIsVoid())
-local done=traces; E.KCCapture(); E.KCDrawHUD(); assert(traces==done)
-print('KC: client-only interpolated preview, no idle traces, lazy world capture, 70 shards, bounded mesh pool, balanced matrices and complete cleanup OK')
-
--- Exercise the full-resolution capture and real detail pass, including the
--- early cracks, a wall at 60 units and a second activation after cleanup.
-local beams,facets=0,0
+-- Keep Source's real map and depth intact, including after a jump.
+local beams,facets,dust,sky,edges,grades=0,0,0,0,0,0
+local blending=false
 render.DrawBeam=function() beams=beams+1 end
 render.DrawQuad=function() facets=facets+1 end
-local orig=util.TraceLine
-util.TraceLine=function(q)
-    if q.mask==MASK_PLAYERSOLID then
-        local v=q.endpos-q.start
-        if v.x>60 then
-            return {Hit=true,HitPos=q.start+v*(60/v.x),HitNormal=Vector(-1,0,0)}
-        end
+render.DrawSprite=function() dust=dust+1 end
+render.ClearDepth=function() clears=clears+1 end
+render.OverrideDepthEnable=render.ClearDepth
+function EyeAngles() return {y=-179,p=89} end
+function DrawColorModify(t) assert(t['$pp_colour_colour']<1); grades=grades+1 end
+BLEND_ONE=1; BLENDFUNC_REVERSE_SUBTRACT=2; BLENDFUNC_ADD=0
+render.GetScreenEffectTexture=function() return GetRenderTarget('screen') end
+render.UpdateScreenEffectTexture=noop
+render.OverrideBlend=function(enabled,src,dst,op)
+    if enabled then
+        assert(src==1 and dst==1 and (op==2 or op==0))
+        edges=edges+1
     end
-    return orig(q)
+    blending=enabled
+end
+surface.DrawTexturedRect=noop
+surface.DrawTexturedRectUV=function(_,_,w,h,x,y,u,v)
+    assert(x>=0 and y>=0 and u<=1 and v<=1 and u>x and v>y)
+    sky=sky+1
 end
 bit={bor=function(a,b) return a+b end}
 RT_SIZE_NO_CHANGE=8; MATERIAL_RT_DEPTH_NONE=2; IMAGE_FORMAT_BGRX8888=16
-function ScrW() return 1280 end
-function ScrH() return 720 end
+local captures=0
 function GetRenderTargetEx(n,w,h,size,depth,flags,rtflags,format)
-    assert(w==1280 and h==720 and size==8 and depth==2 and format==16)
+    assert(w==ScrW() and h==ScrH() and size==8 and depth==2 and format==16)
+    captures=captures+1
     return GetRenderTarget(n)
 end
-E.KCStart({targets={}})
-now=now+0.2; E.KCDetails(); assert(beams>0)
-local cache=traces; E.KCDetails(); assert(traces==cache)
-now=now+0.2; E.KCCapture(); assert(copies==2 and E.KCIsVoid())
-local pass=hs.PostDrawOpaqueRenderables[vid]
-pass(false,false,false); E.KCDetails(); assert(facets>0 and facets<=24)
-local built=created
-p.pos=p.pos+Vector(0,0,24); now=now+.2
-pass(false,false,false); assert(created==built,'jump rebuilt a flat floor')
-now=now+1; local count=polys; E.KCDrawHUD(); assert(polys==count)
-E.KCStop(); assert(created==destroyed and meshes==0 and matDepth==0)
-print('Cracks, nearby collision facets, full frame capture, vertical continuity and cleanup OK')
+for i=1,3 do
+    if i==3 then ScrW=function() return 1280 end; ScrH=function() return 720 end end
+    E.KCStart({targets={}})
+    assert(not hs.PostDrawOpaqueRenderables and meshes==0)
+    now=now+.2; E.KCDetails(); assert(beams>0)
+    local cache=traces; E.KCDetails(); assert(traces==cache)
+    now=now+.2; E.KCCapture(); E.KCCapture()
+    assert(copies==i and E.KCIsVoid() and captures==(i==3 and 2 or 1))
+    E.KCDrawHUD(); assert(polys==70*i)
+    facets,dust=0,0
+    E.KCDetails(); assert(facets==24 and dust==24)
+    p.pos=p.pos+Vector(130,0,24); now=now+1
+    E.KCDetails(); E.KCGrade(); E.KCDrawHUD(); E.KCDrawHUD()
+    assert(polys==70*i and traces==cache and clears==0 and created==0)
+    assert(not blending and sky==3*i and edges==2*i and grades==i)
+    E.KCStop(); E.KCCapture(); E.KCDetails(); E.KCGrade(); E.KCDrawHUD()
+    assert(not E.KCIsVoid() and traces==cache and copies==i and grades==i and sky==3*i)
+end
+print('KC: preview, cached cracks, full-resolution fracture, intact world/depth, bounded dust, blend reset and cleanup OK')

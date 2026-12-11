@@ -1,3 +1,10 @@
+## v0.11.0 — MANDOM trails and SHATTERED REALITY
+
+- Update both server and clients. The existing MANDOM history now stores sequence, cycle and five pose parameters. A single activation packet per viewer carries up to 80 samples per moving player, prioritizing the viewer and nearby players in the PVS. No periodic networking was added.
+- The client samples the recorded path in world coordinates with distance limits and a near-camera fade. First-person echoes draw independently of the hidden player. Animation is reconstructed from recorded values and does not include client-only bone adjustments. Ragdolls and props retain glints. Default limits are 4 models with 8 echoes each. Set `bz_mandom_fx_enhanced 0` for 2 models with 6 echoes each.
+- TIME ERASURE retains the real scene and its depth buffer through the crimson grade, sky overlay, edge accents and drifting fragments. The original entry cut, fracture, sounds and HUD remain. The old floor, chunk meshes and recurring ground checks are gone. Set `bz_erasure_void 0` before activation for the basic filter.
+- Live Z-City check with two clients — run past pipes, turn back, rewind near a corner and check occlusion, motion and frame times. Activate erasure at the same corner and check stairs, doorways, railings and pipes, both early exit and timeout. Automated tests use Lua mocks.
+
 ## v0.11.0 — MANDOM / POCKET WATCH (includes Crimson Dial)
 
 - Same right-side HUD anchor and death-screen layer. The pocket watch now walks back through seven seconds with the camera, displays the cooldown and counts down the available resurrection window. Existing J/key binding and audio retained.

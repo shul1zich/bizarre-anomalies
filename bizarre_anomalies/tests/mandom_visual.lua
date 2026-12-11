@@ -33,11 +33,6 @@ DrawColorModify=noop
 local built,drawn,sparks,freed,passes=0,0,0,0,0
 render={SetMaterial=noop,SetColorModulation=noop,SetBlend=noop,SuppressEngineLighting=noop,MaterialOverride=noop,DrawSprite=function() sparks=sparks+1 end}
 halo={Add=function(group) assert(#group<=8); passes=passes+1 end}
-function ClientsideModel()
-    built=built+1
-    return {SetNoDraw=noop,SetPlaybackRate=noop,SetSkin=noop,SetPos=noop,SetAngles=noop,SetSequence=noop,SetCycle=noop,SetupBones=noop,
-    DrawModel=function() drawn=drawn+1 end,Remove=function(g) g.removed=true; freed=freed+1 end}
-end
 BZ={}; dofile('lua/bizarre/sh_mandom.lua'); dofile('lua/bizarre/cl_mandom.lua')
 r.bz_mandom_owner()
 local function check(text,num)
@@ -50,38 +45,113 @@ now=8; check('ОКНО ЗАКРЫТО','--')
 alive=true; cd=20; check('ПЕРЕЗАРЯДКА','12')
 net.ReadFloat=function() return 1.35 end
 net.ReadUInt=function() return 2 end
-r.bz_mandom_camera(); now=8.675; check('ПЕРЕМОТКА','04')
+hook.Add('RenderScene','jopa',noop)
+hook.Add('CalcView','homigrad-view',noop)
+net.ReadAngle=EyePos
+function LerpAngle(k,b,v) return b end
+LerpVector=LerpAngle
+render.RenderView=function(view) assert(p.norender and not view.drawviewer and view.drawhud) end
+r.bz_mandom_camera()
+assert(h.RenderScene.jopa(nil,nil,90) and not p.norender)
+now=8.675; check('ПЕРЕМОТКА','04')
 r.bz_mandom_fx_end()
+assert(h.RenderScene.jopa==noop and h.CalcView['homigrad-view']==noop)
+function LerpVector(k,b,v) return Vector(b.x+(v.x-b.x)*k,0,b.z+(v.z-b.z)*k) end
+LerpAngle=LerpVector
+local eye=EyePos()
+EyePos=function() return eye end
 local move=0
-net.ReadUInt=function() return 90 end
-local index
-net.ReadEntity=function()
-    index=index+1; local n=index
-    local function pos() return Vector(move+n,0,0) end
-    return {GetPos=pos,WorldSpaceCenter=pos,IsDormant=noop,GetNoDraw=noop,GetAngles=noop,GetCycle=noop,GetSequence=noop,
-        IsPlayer=function() return n>75 end,GetSkin=noop,GetNumBodyGroups=function() return 0 end,GetModel=function() return 'test' end}
+local prop={IsPlayer=function() return false end,IsDormant=noop,GetNoDraw=noop,
+    GetPos=function() return Vector(move,0,0) end}
+prop.WorldSpaceCenter=prop.GetPos
+local function actor(e,name)
+    e.IsPlayer=function() return true end
+    e.IsDormant=noop; e.GetNoDraw=noop; e.GetMaterial=function() return '' end
+    e.GetSkin=noop; e.GetNumBodyGroups=function() return 0 end
+    e.GetModel=function() return name end
+    return e
+end
+local people={actor(p,'self'),actor({},'a'),actor({},'b'),actor({},'c')}
+p.GetNoDraw=function() return true end
+p.norender=true
+local samples,blend
+render.SetBlend=function(v) blend=v end
+function ClientsideModel(model)
+    built=built+1
+    return {SetNoDraw=noop,SetPlaybackRate=noop,SetSkin=noop,SetAngles=noop,
+        SetPos=function(g,x) g.x=x.x end,ResetSequence=function(g,s) g.seq=s end,
+        SetCycle=function(g,v) g.phase=v end,LookupPoseParameter=function() return 0 end,
+        SetPoseParameter=function(g,name,v) if name=='move_x' then g.move=v end end,
+        InvalidateBoneCache=function(g) g.dirty=true end,
+        SetupBones=function(g) assert(g.dirty); g.dirty=false end,
+        DrawModel=function(g)
+            assert(g.seq==42 and g.phase>=0 and g.phase<=1 and math.abs(g.move)<=1 and blend<0.5)
+            if model=='self' then samples[#samples+1]={x=g.x,phase=g.phase,opacity=blend} end
+            drawn=drawn+1
+        end,Remove=function(g) g.removed=true; freed=freed+1 end}
+end
+-- First 0.1s stationary. A gap and a teleport must not form a trail.
+local function packet()
+    local fields,index={},0
+    local function put(k,v) fields[#fields+1]={k,v} end
+    local function read(k)
+        index=index+1; local f=fields[index]; assert(f[1]==k); return f[2]
+    end
+    net.ReadUInt=read
+    net.ReadEntity=function() return read('ent') end
+    net.ReadVector=function() return read('pos') end
+    net.ReadAngle=function() return read('angle') end
+    net.ReadBool=function() return read('bool') end
+    put('pos',eye); put(8,2); put('ent',prop); put('ent',p); put(3,4)
+    for _,e in ipairs(people) do
+        put('ent',e); put(7,71)
+        for i=0,70 do
+            put(13,i*100); put('bool',i~=40)
+            if i~=40 then
+                local x=120+math.max(i-6,0)*12+(i>=48 and 600 or 0)
+                put('pos',Vector(x,0,0)); put('angle',Vector(i,0,0))
+                put(16,42); put(8,(255-i*10)%256)
+                for j=1,5 do put(8,128+i) end
+            end
+        end
+    end
+    r.bz_mandom_fx(); assert(index==#fields)
 end
 local id='BZ.Mandom.FX'
 surface.DrawPoly=function(points)
     for _,v in ipairs(points) do assert(v.x<ScrW()*0.2 or v.x>ScrW()*0.8) end
 end
-local function frame()
+local function frame(at)
+    now=at; move=at*250; samples={}
     h.Think[id](); h.RenderScreenspaceEffects[id]()
-    if h.HUDPaintBackground then if h.HUDPaintBackground[id] then h.HUDPaintBackground[id]() end end
-    if h.PreDrawHalos[id] then h.PreDrawHalos[id]() end
+    if rich then h.HUDPaintBackground[id](); h.PreDrawHalos[id]() end
     local prev,old=drawn,sparks
-    h.PostDrawTranslucentRenderables[id](false,false,false)
-    assert(drawn-prev<=(rich and 32 or 8) and sparks-old<=48)
+    local draw=h.PostDrawTranslucentRenderables[id]
+    draw(true,false,false); draw(false,true,false); assert(drawn==prev)
+    draw(false,false,false)
+    assert(drawn-prev<=(rich and 32 or 12) and sparks-old<=48 and blend==1)
+    return samples
 end
 for j=1,2 do
-    rich=j==1; index=0; built=0; freed=0; passes=0
-    r.bz_mandom_fx(); assert(index==90)
-    for i=1,4 do now=now+.08; frame() end
-    assert(built==0)
-    for i=1,11 do move=move+20; now=now+.08; frame() end
-    assert(built==(rich and 8 or 4) and passes==(rich and 11 or 0))
+    rich=j==1; built=0; freed=0; passes=0
+    local start=now
+    packet()
+    frame(start+.05); assert(built==0)
+    local first=frame(start+.52)
+    assert(#first==(rich and 8 or 6) and first[1].opacity>first[#first].opacity)
+    eye=Vector(-500,0,64)
+    local same=frame(start+.52)
+    assert(same[1].x==first[1].x)
+    local nextFrame=frame(start+.523)
+    assert(nextFrame[1].x>first[1].x and nextFrame[1].x-first[1].x<3)
+    assert(nextFrame[1].phase~=first[1].phase)
+    assert(built==(rich and 4 or 2) and passes==(rich and 4 or 0))
+    assert(#frame(start+40.5*1.35/70)==0)
+    for _,v in ipairs(frame(start+50*1.35/70)) do assert(v.x>=1224) end
+    local nearEnd=frame(start+1.32)
+    assert(nearEnd[1].opacity<first[1].opacity)
     if rich then r.bz_mandom_fx_end() else now=now+1; h.Think[id]() end
     assert(freed==built and not h.HUDPaintBackground[id] and not h.Think[id] and not h.PostDrawTranslucentRenderables[id] and not h.PreDrawHalos[id])
 end
 assert(drawn>0 and sparks>0)
-print('MANDOM: HUD bounds and states, stationary actors, bounded echoes, lite mode, timeout and cleanup OK')
+print('MANDOM: HUD, hidden self, interpolation, world coordinates, gaps, bounded models, lite mode, timeout and cleanup OK')

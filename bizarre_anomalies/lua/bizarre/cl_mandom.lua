@@ -280,7 +280,7 @@ local function effectThink()
     fx.next=now+(fx.enhanced and 0.045 or 0.075)
     for _,a in ipairs(fx.entities) do
         local e=a.e
-        if IsValid(e) and not e:IsDormant() and not e:GetNoDraw() then
+        if not a.actor and IsValid(e) and not e:IsDormant() and not e:GetNoDraw() then
             local center=e:WorldSpaceCenter()
             local prev=a.trail[a.head]
             if prev and (now-prev.time>0.38 or center:DistToSqr(prev.center)>512*512) then
@@ -291,10 +291,6 @@ local function effectThink()
                 local v=a.trail[a.head] or {}
                 a.trail[a.head]=v; a.count=math.min(8,a.count+1)
                 v.center=center; v.time=now
-                if a.actor then
-                    v.pos=e:GetPos(); v.ang=e:GetAngles()
-                    v.seq=e:GetSequence(); v.cycle=e:GetCycle()
-                end
             end
         else
             a.head=0; a.count=0
@@ -302,7 +298,8 @@ local function effectThink()
     end
 end
 local function strength(now)
-    return math.Clamp(math.min((now-fx.start)/0.12,(fx.ends-now)/0.19),0,1)
+    local t=math.Clamp(math.min((now-fx.start)/0.12,(fx.ends-now)/0.19),0,1)
+    return t*t*(3-2*t)
 end
 local function screenEffect()
     if not fx then return end
@@ -368,7 +365,7 @@ local function halos()
     local group=fx.group
     for j=#group,1,-1 do group[j]=nil end
     for _,a in ipairs(fx.entities) do
-        if a.actor and a.count>1 and RealTime()-a.trail[a.head].time<0.24 and IsValid(a.e) and not a.e:IsDormant() and not a.e:GetNoDraw() then
+        if a.keys and not a.own and IsValid(a.e) and not a.e:IsDormant() and not a.e:GetNoDraw() and a.e:GetMaterial()~='NULL' then
             group[#group+1]=a.e
             if #group>=8 then break end
         end
@@ -389,7 +386,111 @@ local function getGhost(a)
     a.ghost=g; fx.models=fx.models+1
     g:SetNoDraw(true); g:SetPlaybackRate(0); g:SetSkin(a.e:GetSkin())
     for i=0,math.min(63,a.e:GetNumBodyGroups()-1) do g:SetBodygroup(i,a.e:GetBodygroup(i)) end
+    a.params={}
+    for i,param in ipairs(C.EchoParams) do a.params[i]=(g:LookupPoseParameter(param[1]) or -1)>=0 end
     return g
+end
+-- Store world-space samples from newest to oldest in game time. Their 't'
+-- increases in playback order. Breaks cannot connect across gaps/teleports.
+local function readTrack(duration)
+    local keys={}; local dist=0
+    local prev
+    for i=1,net.ReadUInt(7) do
+        local v={t=net.ReadUInt(13)*duration/(C.Seconds*1000)}
+        if net.ReadBool() then
+            v.pos=net.ReadVector(); v.ang=net.ReadAngle()
+            v.seq=net.ReadUInt(16); v.cycle=net.ReadUInt(8)/255
+            for j,param in ipairs(C.EchoParams) do v[j]=(net.ReadUInt(8)-128)*param[2]/127 end
+            if prev and prev.pos and v.t>prev.t and v.t-prev.t<duration*0.36/C.Seconds
+                and prev.pos:DistToSqr(v.pos)<256*256 then
+                dist=dist+math.sqrt(prev.pos:DistToSqr(v.pos))
+                v.first=prev.first
+            else v.first=i end
+            v.dist=dist
+        end
+        keys[i]=v; prev=v
+    end
+    return keys
+end
+local function smooth(t)
+    t=math.Clamp(t,0,1)
+    return t*t*(3-2*t)
+end
+local function drawSample(a,b,v,k,pos,opacity,hue)
+    local g=getGhost(a)
+    if not g then return end
+    local sample=k<0.5 and b or v
+    local cycle=sample.cycle
+    if b.seq==v.seq then
+        local delta=v.cycle-b.cycle
+        if delta>0.5 then delta=delta-1 elseif delta< -0.5 then delta=delta+1 end
+        cycle=(b.cycle+delta*k)%1
+    end
+    g:SetPos(pos); g:SetAngles(LerpAngle(k,b.ang,v.ang))
+    if a.seq~=sample.seq then
+        g:ResetSequence(sample.seq); g:SetPlaybackRate(0); a.seq=sample.seq
+    end
+    g:SetCycle(cycle)
+    for i,param in ipairs(C.EchoParams) do
+        if a.params[i] then g:SetPoseParameter(param[1],b[i]+(v[i]-b[i])*k) end
+    end
+    -- The same model draws several poses per render pass.
+    g:InvalidateBoneCache(); g:SetupBones()
+    local h=1+3*hue; local i=math.min(3,math.floor(h))
+    local c,d=colors[i],colors[i+1]; local f=h-i
+    render.SetColorModulation((c.r+(d.r-c.r)*f)/255,(c.g+(d.g-c.g)*f)/255,(c.b+(d.b-c.b)*f)/255)
+    render.SetBlend(opacity); g:DrawModel()
+end
+local function echoes(a,time,alpha,eye)
+    local keys=a.keys
+    if not keys or #keys<2 or not IsValid(a.e) then return end
+    if not a.own and (a.e:IsDormant() or a.e:GetNoDraw() or a.e:GetMaterial()=='NULL') then return end
+    local i=a.cursor or 1
+    while i<#keys and keys[i+1].t<=time do i=i+1 end
+    a.cursor=i
+    local current=keys[i]
+    if not current.pos then return end
+    local first=current.first
+    local nextKey=keys[i+1]
+    local distance=current.dist
+    if nextKey and nextKey.first==first then
+        distance=distance+(nextKey.dist-distance)*math.Clamp((time-current.t)/(nextKey.t-current.t),0,1)
+        i=i+1
+    end
+    local n=fx.enhanced and 8 or 6
+    local start=keys[first].dist
+    if distance-start<1 then return end
+    -- Sample each delayed instant separately. Clamp the arc length between
+    -- neighbours to avoid a pile-up at a stop or holes during a sprint.
+    local j,hi,wanted=i,i,distance
+    for slot=1,n do
+        local t=time-0.32*slot/n
+        if t<=keys[first].t then break end
+        while j>first+1 and keys[j-1].t>t do j=j-1 end
+        local left,right=keys[j-1],keys[j]
+        local d=left.dist+(right.dist-left.dist)*math.Clamp((t-left.t)/(right.t-left.t),0,1)
+        local spacing=math.Clamp(wanted-d,3,32)
+        wanted=wanted-spacing
+        if wanted<=start then break end
+        while hi>first+1 and keys[hi-1].dist>=wanted do hi=hi-1 end
+        local b,v=keys[hi-1],keys[hi]
+        if v.dist>b.dist then
+            local k=(wanted-b.dist)/(v.dist-b.dist)
+            local age=time-(b.t+(v.t-b.t)*k)
+            local pos=LerpVector(k,b.pos,v.pos)
+            local opacity=alpha*(0.46-0.38*(slot-1)/(n-1))
+                *smooth((wanted-start)/spacing)*smooth((t-keys[first].t)/0.04)*smooth((0.46-age)/0.23)
+            if a.own then
+                -- Only the near-camera fade depends on view position.
+                local dx,dy=pos.x-eye.x,pos.y-eye.y
+                local dz=math.max(0,math.abs(pos.z+36-eye.z)-36)
+                opacity=opacity*smooth((math.sqrt(dx*dx+dy*dy+dz*dz)-10)/20)
+            end
+            if opacity>0.006 then
+                drawSample(a,b,v,k,pos,opacity,1-(slot-1)/(n-1))
+            end
+        end
+    end
 end
 local function paintTrails(now,alpha)
     glint=glint or Material('sprites/light_glow02_add')
@@ -408,7 +509,7 @@ local function paintTrails(now,alpha)
                 if v.center:DistToSqr(latest.center)>16 then
                     local col=colors[4-math.floor(j/2)]
                     local k=1-age/0.38
-                    local size=(a.actor and 24 or 11)*k
+                    local size=11*k
                     local tint=fx.spark
                     tint.r,tint.g,tint.b,tint.a=col.r,col.g,col.b,math.floor(190*k*alpha)
                     render.DrawSprite(v.center+Vector(0,0,age*18),size,size*1.6,tint)
@@ -419,27 +520,9 @@ local function paintTrails(now,alpha)
     end
     ghostmat=ghostmat or Material('models/debug/debugwhite')
     render.MaterialOverride(ghostmat); render.SuppressEngineLighting(true)
+    local eye=EyePos()
     for _,a in ipairs(fx.entities) do
-        if a.actor and a.count>1 and IsValid(a.e) and not a.e:IsDormant() and not a.e:GetNoDraw() then
-            local current=a.e:GetPos()
-            local last
-            for j=fx.enhanced and 7 or 3,1,-2 do
-                if j<a.count then
-                    local v=a.trail[(a.head-1-j)%8+1]
-                    local age=now-v.time
-                    if age<0.38 and v.pos:DistToSqr(current)>25 and (not last or last:DistToSqr(v.pos)>25) then
-                        local g=getGhost(a); if not g then break end
-                        local c=colors[4-math.floor(j/2)]
-                        g:SetPos(v.pos); g:SetAngles(v.ang)
-                        g:SetSequence(v.seq); g:SetCycle(v.cycle)
-                        render.SetColorModulation(c.r/255,c.g/255,c.b/255)
-                        render.SetBlend(0.42*alpha*(1-age/0.38))
-                        g:SetupBones(); g:DrawModel()
-                        last=v.pos
-                    end
-                end
-            end
-        end
+        if a.keys then echoes(a,now-fx.start,alpha,eye) end
     end
 end
 local function drawTrails(depth,sky,sky3d)
@@ -457,8 +540,15 @@ net.Receive('bz_mandom_fx',function()
     local list={}; local me=LocalPlayer(); local eye=EyePos()
     for i=1,n do
         local e=net.ReadEntity()
-        if IsValid(e) and e~=me then
-            list[#list+1]={e=e,actor=e:IsPlayer(),distance=e:GetPos():DistToSqr(eye),head=0,count=0,trail={}}
+        if IsValid(e) and not e:IsPlayer() then
+            list[#list+1]={e=e,actor=false,distance=e:GetPos():DistToSqr(eye),head=0,count=0,trail={}}
+        end
+    end
+    for i=1,net.ReadUInt(3) do
+        local e=net.ReadEntity()
+        local keys=readTrack(duration)
+        if IsValid(e) and e:IsPlayer() and (rich or i<=2) then
+            list[#list+1]={e=e,actor=true,keys=keys,own=e==me,distance=e==me and -1 or i,head=0,count=0,trail={}}
         end
     end
     if duration<=0 then return end
@@ -468,7 +558,7 @@ net.Receive('bz_mandom_fx',function()
     end)
     for i=#list,(rich and 48 or 24)+1,-1 do list[i]=nil end
     fx={start=now,ends=now+duration,duration=duration,finish=now+duration+0.18,next=0,
-        mark={{},{},{},{}},entities=list,enhanced=rich,models=0,limit=rich and 8 or 4,group={},spark=Color(255,255,255),tint=Color(255,255,255),
+        mark={{},{},{},{}},entities=list,enhanced=rich,models=0,limit=rich and 4 or 2,group={},spark=Color(255,255,255),tint=Color(255,255,255),
         grade={['$pp_colour_addg']=0,['$pp_colour_mulg']=0}}
     hook.Add('Think',fxID,effectThink); hook.Add('RenderScreenspaceEffects',fxID,screenEffect)
     if rich then

@@ -148,6 +148,19 @@ function S.Player(p,t,epoch)
     s.camPos,s.camAng=S.Camera(p,b)
     if not s.alive then return s end
     if type(p.organism)~='table' then return end
+    -- Retain animation metadata with the existing bounded player snapshot.
+    -- Never query bones or apply these values to the live character.
+    if b==p and not s.blocked and not s.vehicle then
+        local seq=p:GetSequence()
+        if seq and seq>=0 then
+            local pose={seq=seq,cycle=math.Clamp(math.floor(p:GetCycle()*255+0.5),0,255)}
+            for i,param in ipairs(BZ.MandomConfig.EchoParams) do
+                local value=p:GetPoseParameter(param[1]) or 0
+                pose[i]=128+math.floor(math.Clamp(value/param[2],-1,1)*127+0.5)
+            end
+            s.pose=pose
+        end
+    end
     s.org=S.Organism(p); s.ammo=S.Copy(p:GetAmmo()); s.weapons={}; s.active=p:GetActiveWeapon()
     s.armors=S.Copy(p.armors); s.armorsHealth=S.Copy(p.armors_health)
     s.appearance=S.Copy(p.CurAppearance); s.team=p:Team(); s.skin=p:GetSkin(); s.groups={}
