@@ -1,0 +1,105 @@
+-- One owner of the native damage hook; independent consumers register while needed.
+local D={}; BZ.Damage=D
+local NativeID='homigrad-damage'; local ID='BZ.Damage.Router'
+local handlers={}; local native,wrapper,observed; local rebinds=0; local waiting=false; local replay=0
+local function currentHook()
+    local hooks=hook.GetTable().EntityTakeDamage
+    return hooks and hooks[NativeID]
+end
+-- Some hook libraries expose a proxy closure instead of the exact callback.
+-- Recognize our own callback through bounded function upvalue traversal.
+local function sameHook(fn,wanted,depth,seen,budget)
+    if fn==wanted and isfunction(wanted) then return true end
+    if not isfunction(fn) or not isfunction(wanted) or not debug or not debug.getupvalue or (depth or 0)>=4 then return false end
+    budget=budget or {n=48}; if budget.n<=0 then return false end; budget.n=budget.n-1
+    seen=seen or {}; if seen[fn] then return false end; seen[fn]=true
+    for i=1,16 do
+        local ok,k,v=pcall(debug.getupvalue,fn,i); if not ok or not k then break end
+        if isfunction(v) and sameHook(v,wanted,(depth or 0)+1,seen,budget) then return true end
+    end
+    return false
+end
+
+local function ensure()
+    local original=currentHook()
+    if wrapper and sameHook(original,wrapper) then observed=original; waiting=false; return true end
+    if not isfunction(original) then waiting=true; return false end
+    if wrapper and original==native then hook.Add('EntityTakeDamage',NativeID,wrapper); observed=currentHook(); waiting=false; return true end
+    local function rage(e,d)
+        local fn=handlers.rage
+        if fn then return fn(original,e,d) end
+        return original(e,d)
+    end
+    local function debt(e,d)
+        local fn=handlers.debt
+        if fn then return fn(rage,e,d) end
+        return rage(e,d)
+    end
+    local function mirror(e,d)
+        local fn=handlers.mirror
+        if fn then return fn(debt,e,d) end
+        return debt(e,d)
+    end
+    local mine
+    mine=function(ent,dmg)
+        if wrapper~=mine then return original(ent,dmg) end
+        if BZ.Mandom and BZ.Mandom.IsProtected(ent) then return true end
+        if replay>0 then return rage(ent,dmg) end
+        -- An already scheduled unarmed hit must not bypass the DEBT lock.
+        if BZ.Debt and BZ.Debt.IsLocked and BZ.Debt.IsLocked(dmg:GetAttacker()) then
+            local inf=dmg:GetInflictor()
+            if IsValid(inf) and (inf:GetClass()=='weapon_hands_sh' or inf:GetClass()=='weapon_hg_coolhands')
+                and dmg:IsDamageType(DMG_CLUB+DMG_SLASH) then
+                dmg:SetDamage(0); dmg:SetDamageForce(vector_origin); return true
+            end
+        end
+        local function evade(e,d)
+            local fn=handlers.evade
+            if fn then return fn(mirror,e,d) end
+            return mirror(e,d)
+        end
+        local fn=handlers.erasure
+        if fn then return fn(evade,ent,dmg) end
+        return evade(ent,dmg)
+    end
+    if wrapper then rebinds=rebinds+1 end
+    native,wrapper=original,mine; waiting=false
+    hook.Add('EntityTakeDamage',NativeID,mine)
+    observed=currentHook()
+    return true
+end
+function D.Acquire(id,fn)
+    if not ensure() then return false end
+    handlers[id]=fn
+    if not timer.Exists(ID) then timer.Create(ID,0.5,0,ensure) end
+    return true
+end
+function D.Release(id)
+    handlers[id]=nil
+    if next(handlers) then return end
+    timer.Remove(ID)
+    if wrapper and sameHook(currentHook(),wrapper) and isfunction(native) then hook.Add('EntityTakeDamage',NativeID,native) end
+    native,wrapper,observed=nil,nil,nil; waiting=false
+end
+function D.Ready() return ensure() end
+-- Fast path for active input: never traverse ULib's closure graph unless the
+-- actual native hook reference changed. The existing timer remains a fallback.
+function D.Verify()
+    if wrapper and not waiting and isfunction(observed) and currentHook()==observed then return true end
+    if next(handlers) then return ensure() end
+    return false
+end
+function D.IsReplaying() return replay>0 end
+function D.Status() return waiting and 'waiting' or (wrapper and sameHook(currentHook(),wrapper)) and 'active' or 'rebind pending',rebinds end
+-- Run an already owed hit once; no new Mirror/DEBT recursion. Always unwind guard.
+function D.Replay(body,dmg)
+    if not ensure() then return false,'native handler unavailable' end
+    replay=replay+1
+    local ok,err=pcall(function()
+        if body:IsPlayer() and body:InVehicle() then
+            local fn=handlers.rage; if fn then fn(native,body,dmg) else native(body,dmg) end
+        else body:TakeDamageInfo(dmg) end
+    end)
+    replay=replay-1
+    return ok,err
+end

@@ -1,0 +1,139 @@
+-- Server-only registration; no client-supplied arbitrary weapon classes.
+BZ.Admin={weapon={},anomaly={},event={}}
+local A=BZ.Admin
+local function register(kind,id,title,entry)
+    if not A[kind] or not isstring(id) or #id>128 or #id==0 or not isstring(title) then return false end
+    entry.title=title; A[kind][id]=entry; return true
+end
+function BZ.RegisterWeapon(class,title,give,reset)
+    return register('weapon',class,title,{give=give,reset=reset})
+end
+function BZ.RegisterAnomaly(id,title,apply,remove,reset)
+    if not isfunction(apply) or not isfunction(remove) then return false end
+    return register('anomaly',id,title,{apply=apply,remove=remove,reset=reset})
+end
+-- Future anomalies should set/reset their own authoritative status on every lifecycle path.
+function BZ.SetAnomalyActive(p,id,on)
+    if IsValid(p) then p:SetNWBool('BZ.Anomaly.'..id,on==true) end
+end
+-- One event card, with server-validated settings and an independent stop action.
+function BZ.RegisterEvent(id,title,description,options,start,stop)
+    if not isfunction(start) or not isfunction(stop) then return false end
+    return register('event',id,title,{description=description,options=options,start=start,reset=stop})
+end
+BZ.RegisterWeapon(BZ.ErasureConfig.Class,'10 — TIME ERASURE',BZ.Erasure.Give,BZ.Erasure.Reset)
+BZ.RegisterWeapon(BZ.MirrorConfig.Class,'03 — Mirror Damage',BZ.Mirror.Give,BZ.Mirror.Reset)
+BZ.RegisterWeapon(BZ.PuppetConfig.Class,'07 — PUPPET MASTER',BZ.Puppet.Give,BZ.Puppet.Reset)
+BZ.RegisterAnomaly('hip','01 — THICC ASS',BZ.ApplyHip,BZ.RemoveHip,BZ.ResetHip)
+BZ.RegisterAnomaly('voice','02 — Blood Voice',BZ.ApplyVoice,BZ.RemoveVoice,BZ.ResetVoice)
+BZ.RegisterAnomaly('mandom','05 — MANDOM',BZ.Mandom.Apply,BZ.Mandom.Remove,BZ.Mandom.Reset)
+BZ.RegisterAnomaly('debt','06 — DEBT',BZ.Debt.Apply,BZ.Debt.Remove,BZ.Debt.Reset)
+BZ.RegisterAnomaly('rage','08 — BLOOD RAGE',BZ.Rage.Apply,BZ.Rage.Remove,BZ.Rage.Reset)
+BZ.RegisterAnomaly('evade','09 — STYLISH EVADE',BZ.Evade.Apply,BZ.Evade.Remove,BZ.Evade.Reset)
+BZ.RegisterEvent('door_paradox','Door Paradox','Одиннадцать случайных типов дверей. E — взаимодействие, R с кулаками — стук.',{
+    {id='mode',title='Масштаб',choices={{'rare','Редкие · около 20%'},{'all','Все двери · 100%'}}},
+    {id='revenge',title='Разрушение дверей',choices={{'off','Неразрушимые двери'},{'on','Разрушимые · реакция по типу'}}}
+},function(opts) return BZ.Doors.Start(opts.mode,opts.revenge=='on') end,BZ.Doors.Stop)
+-- Reset each module independently: a failure in one must not block others.
+function BZ.ResetAllAnomalies()
+    local success=true
+    for id,entry in pairs(A.anomaly) do
+        local ok,err=pcall(function()
+            if isfunction(entry.reset) then entry.reset()
+            else
+                for _,p in ipairs(player.GetAll()) do
+                    if BZ.AnomalyActive(p,id) then entry.remove(p) end
+                end
+            end
+        end)
+        if not ok then success=false; ErrorNoHalt('[BZR] reset '..id..': '..tostring(err)..'\n') end
+    end
+    for id,entry in pairs(A.weapon) do
+        if isfunction(entry.reset) then
+            local ok,err=pcall(entry.reset)
+            if not ok then success=false; ErrorNoHalt('[BZR] reset weapon '..id..': '..tostring(err)..'\n') end
+        end
+    end
+    for id,entry in pairs(A.event) do
+        if isfunction(entry.reset) then
+            local ok,err=pcall(entry.reset)
+            if not ok then success=false; ErrorNoHalt('[BZR] reset event '..id..': '..tostring(err)..'\n') end
+        end
+    end
+    return success
+end
+concommand.Add('bz_reset',function(p)
+    if IsValid(p) and not p:IsAdmin() then return end
+    BZ.ResetAllAnomalies()
+end)
+for _,n in ipairs({'bz_admin_open','bz_admin_action','bz_admin_reply'}) do util.AddNetworkString(n) end
+local function allowed(p) return IsValid(p) and p:IsPlayer() and p:IsAdmin() end
+local function open(p)
+    if not allowed(p) then if IsValid(p) then p:ChatPrint('[BZR] Только администратор.') end; return end
+    if (p.BZRNextMenu or 0)>CurTime() then return end; p.BZRNextMenu=CurTime()+0.5
+    net.Start('bz_admin_open')
+    for _,kind in ipairs({'weapon','anomaly','event'}) do
+        local entries={}; for id,a in pairs(A[kind]) do entries[#entries+1]={id,a.title} end
+        table.sort(entries,function(a,b) return a[1]<b[1] end)
+        net.WriteUInt(math.min(#entries,255),8)
+        for i=1,math.min(#entries,255) do
+            local id=entries[i][1]; net.WriteString(id); net.WriteString(entries[i][2])
+            if kind=='event' then
+                local e=A.event[id]; net.WriteString(e.description or '')
+                net.WriteUInt(#e.options,8)
+                for _,o in ipairs(e.options) do
+                    net.WriteString(o.id); net.WriteString(o.title); net.WriteUInt(#o.choices,8)
+                    for _,c in ipairs(o.choices) do net.WriteString(c[1]); net.WriteString(c[2]) end
+                end
+            end
+        end
+    end
+    net.Send(p)
+end
+hook.Add('PlayerSay','BZ.Admin.Chat',function(p,msg) if string.Trim(string.lower(msg))=='!bzr' then open(p); return '' end end)
+hook.Add('HG_PlayerSay','BZ.Admin.ZChat',function(p,tbl,msg) if string.Trim(string.lower(msg or ''))=='!bzr' then tbl[1]=''; open(p) end end)
+concommand.Add('bzr',function(p) open(p) end)
+local function reply(p,msg,success) net.Start('bz_admin_reply'); net.WriteString(msg); net.WriteBool(success==true); net.Send(p) end
+net.Receive('bz_admin_action',function(_,p)
+    if not allowed(p) or (p.BZRNextAction or 0)>CurTime() then return end; p.BZRNextAction=CurTime()+0.35
+    local kind,id,target=net.ReadUInt(2),net.ReadString(),net.ReadEntity()
+    if #id>128 then return end
+    if kind==3 then local success=BZ.ResetAllAnomalies(); reply(p,success and 'Все эффекты сброшены.' or 'Часть эффектов не сброшена. Проверь консоль.',success); return end
+    if kind~=2 and (not IsValid(target) or not target:IsPlayer() or (not target:Alive() and not (kind==1 and id=='mandom' and BZ.AnomalyActive(target,id)))) then reply(p,'Выбери живого игрока.'); return end
+    local ok,result,msg
+    if kind==0 then
+        if not A.weapon[id] then reply(p,'Оружие не зарегистрировано в BZR.'); return end
+        if not weapons.GetStored(id) then reply(p,'SWEP ещё не загружен.'); return end
+        local entry=A.weapon[id]
+        if isfunction(entry.give) then ok,result=pcall(entry.give,target,p)
+        else
+            ok,result=pcall(target.Give,target,id)
+            result=ok and (IsValid(result) or target:HasWeapon(id))
+        end
+        msg='Оружие выдано.'
+    elseif kind==1 then
+        local entry=A.anomaly[id]; if not entry then reply(p,'Неизвестная аномалия.'); return end
+        local on=BZ.AnomalyActive(target,id)
+        ok,result=pcall(on and entry.remove or entry.apply,target,p)
+        msg=on and 'Эффект снят.' or 'Эффект применён.'
+    elseif kind==2 then
+        local entry=A.event[id]; if not entry then reply(p,'Событие не зарегистрировано.'); return end
+        local stop=net.ReadBool()
+        if stop then ok,result,msg=pcall(entry.reset)
+        else
+            local opts={}
+            if net.ReadUInt(8)~=#entry.options then reply(p,'Некорректные настройки.'); return end
+            for _,o in ipairs(entry.options) do
+                local choice=net.ReadString(); local valid=false
+                for _,c in ipairs(o.choices) do if c[1]==choice then valid=true; break end end
+                if not valid then reply(p,'Некорректная опция.'); return end
+                opts[o.id]=choice
+            end
+            ok,result,msg=pcall(entry.start,opts,p)
+        end
+        msg=isstring(msg) and msg or (ok and result and 'Событие выполнено.' or nil)
+    else return end
+    if not ok then ErrorNoHalt('[BZR] admin action: '..tostring(result)..'\n') end
+    local success=ok and result~=false and result~=nil
+    reply(p,(success or (kind==2 and ok and isstring(msg))) and msg or 'Не удалось выполнить. Проверь состояние игрока и консоль.',success)
+end)
