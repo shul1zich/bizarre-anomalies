@@ -22,7 +22,8 @@ function W.Immobile(p,now)
 end
 
 function W.Gun(w)
-    return IsValid(w) and w.ishgweapon and w:GetClass():sub(1,10)~='weapon_bz_' and not w.ismelee2 and isfunction(w.Shoot) and isfunction(w.FireBullet)
+    return IsValid(w) and (w.ishgweapon or w.Base=='homigrad_base' or (weapons.IsBasedOn and weapons.IsBasedOn(w:GetClass(),'homigrad_base')))
+        and w:GetClass():sub(1,10)~='weapon_bz_' and not w.ismelee2 and isfunction(w.Shoot) and isfunction(w.FireBullet)
 end
 
 local function direct(from,target,start,point)
@@ -59,7 +60,7 @@ end
 local function report(attacker,target,kind,now)
     if attacker==target then return end
     if not W.Live(attacker) or not W.Live(target) or W.Forced(attacker,now) or W.Forced(target,now)
-        or W.FateLocked(attacker) or W.artificial[attacker] or attacker.organism.otrub then
+        or W.FateLocked(attacker) or W.artificial[attacker] or W.InputArtificial(attacker,now) or attacker.organism.otrub then
         reject(attacker,kind,'forced, locked or inactive',target)
         return
     end
@@ -90,6 +91,8 @@ function W.OnDamage(target,d,_,body)
     if not target then return end
     local function skip(why) reject(p,'HomigradDamage',why,target) end
     if not p then skip('unknown attacker'); return end
+    local artificial=W.artificialFlights[p]
+    if artificial and artificial.expires>=CurTime() and (artificial.target==target or W.owners[target]) and d:IsDamageType(DMG_BULLET+DMG_BUCKSHOT) then skip('friendly fire projectile'); return end
     if BZ.Damage.IsReplaying() or BZ.Mirror.IsRedirecting(target) or W.artificial[p] then
         skip('replay, redirect or artificial'); return
     end
@@ -105,6 +108,7 @@ function W.OnDamage(target,d,_,body)
     while launches and launches[1] and launches[1].expires<now do table.remove(launches,1) end
     local launch=launches and launches[1]
     local inf=d:GetInflictor()
+    if IsValid(inf) and inf.BZWOUReflected then skip('returned projectile'); return end
     if IsValid(inf) and IsValid(inf.weapon) then inf=inf.weapon end
     if (W.reserved[inf] or 0)>CurTime() then skip('incident object'); return end
     local source=playerOf(inf)
@@ -159,9 +163,13 @@ end
 -- a long HG world model can put the muzzle beyond the body. Accept only a
 -- second, unobstructed eye hit along essentially the same direction.
 local function ray(p,w,src,dir,distance,filter)
+    if not W.Finite(src,32768) or not W.Finite(dir,2) then return nil,'invalid trace' end
     local ignore={p,BZ.Body(p)}
     local function omit(e) if IsValid(e) and not e:IsPlayer() then ignore[#ignore+1]=e end end
-    if IsValid(w) then omit(w); omit(w.worldModel); omit(w.fakeGun) end
+    if IsValid(w) then
+        omit(w); omit(w.worldModel); omit(w.fakeGun)
+        if w.GetWeaponEntity then omit(w:GetWeaponEntity()) end
+    end
     if type(filter)=='table' then
         for _,item in ipairs(filter) do
             if IsValid(item) and (item==p.OldRagdoll or (item.GetOwner and item:GetOwner()==p)) then omit(item) end
@@ -186,32 +194,98 @@ local function ray(p,w,src,dir,distance,filter)
         if q~=p and W.Live(q) then
             local pt=BZ.Body(q):WorldSpaceCenter()
             local along=(pt-src):Dot(dir)
-            if along>0 and along<=distance and (not dist or along<dist) and (src+dir*along):DistToSqr(pt)<32^2
+            if along>0 and along<=distance and (not dist or along<dist) and (src+dir*along):DistToSqr(pt)<math.min(78,38+along*0.085)^2
                 and direct(p,q,src,pt) then best=q; dist=along end
         end
     end
     return best,tr.Hit and 'blocked ray' or 'no visible target on ray'
 end
 
-function W.BeforeShot(p,w,now,armed)
-    if not w.GetTrace or BZ.Damage.IsReplaying() then return end
-    local _,pos,ang=w:GetTrace(true)
-    if not pos or not ang then return end
-    local target=ray(p,w,pos,ang:Forward(),8000)
+function W.BeforeShot(p,w,now,armed,commandDir)
+    if BZ.Damage.IsReplaying() or W.artificial[p] or W.InputArtificial(p,now) or W.Forced(p,now) then return end
+    local dir=commandDir or p:GetAimVector()
+    local ok,_,pos,ang=pcall(w.GetTrace,w,true)
+    if not ok then pos=nil; ang=nil end
+    local target=pos and ang and ray(p,w,pos,ang:Forward(),8000)
+    if not target then target=ray(p,w,p:GetShootPos(),dir,8000) end
+    -- A nearby pursuer can suffer a jam even when firing elsewhere. This
+    -- must never count as another attack on the owner or renew pursuit.
+    local collateral
+    if target and not W.owners[target] then
+        if W.owners[p] then report(p,target,'shot',now) end
+        return
+    end
+    if not target then
+        local best
+        for owner,s in pairs(W.owners) do
+            local a=s.pairs[p]
+            if a and a.awakened and a.active and a.defense<=now and W.Live(owner) and not W.Forced(owner,now) then
+                local d=BZ.Body(owner):WorldSpaceCenter()-p:GetShootPos()
+                if d:Length()<900 and (not best or d:Length()<best) then target=owner; collateral=true; best=d:Length() end
+            end
+        end
+    end
     if not target or not W.owners[target] then return end
-    if not report(p,target,'shot',now) then return end
+    local existing=W.owners[target].pairs[p]
+    if existing and existing.preview==now then return existing.commandBlocked==true end
+    if not collateral and not report(p,target,'shot',now) then return end
     local a=W.owners[target].pairs[p]
-    a.preview=now
+    a.preview=now; a.commandBlocked=false; a.requested=(a.requested or 0)+1
+    if a.defense>now or a.firstUnmarked==now then return end
+    if a.firstMarked==now then
+        local v=W.Victim(p)
+        if v.pending and not v.pending.force then W.Cancel(v.pending.a,'first marked shot') end
+        if W.FirstMisfire(p,w,a,now) or W.EmptyFallback(p,w,a,now) then a.commandBlocked=true; return true end
+    end
     if armed then return end
-    local result=W.Defend(a,'shot',now,now)
-    return result and W.registry[result].trigger=='shot'
+    -- Critical gun protection must not be suppressed by an unrelated pending
+    -- world event, recovery timer, failed physics check or repeat cooldown.
+    if not W.Gun(w) then a.commandBlocked=W.EmptyFallback(p,w,a,now)==true; return a.commandBlocked end
+    local chance=a.score>=95 and 0.98 or a.score>=60 and 0.90 or 0.75
+    local emergency=not collateral and W.LastCalamity(a,now)
+    if emergency or math.random()<chance then
+        local v=W.Victim(p)
+        if v.pending and not v.pending.force and v.pending.e.trigger=='shot' then W.Cancel(v.pending.a,'direct shot defense') end
+        -- Reactive-only incidents are deliberately excluded from W.Choose.
+        -- Select them here, before HG commit, observing their individual CDs.
+        local roll=math.random()
+        local id
+        if not emergency and a.score>=100 and roll<0.012 and v.critical<=now then id='empty_hope'
+        elseif not emergency and a.score>=75 and roll<0.055 then id='magazine_failure'
+        elseif a.score>=75 and roll<0.095 then id='weapon_failure'
+        elseif a.score>=60 and roll<0.23 then id='weapon_jam' end
+        if id and (v.cool[id] or 0)<=now and (a.cool[id] or 0)<=now and
+            W.Attempt(a,v,now,id,false,'shot',nil,nil,true) then
+            if id=='empty_hope' then v.critical=now+C.CriticalGap end
+            a.commandBlocked=true
+        else
+            a.commandBlocked=W.FirstMisfire(p,w,a,now)==true
+        end
+        if a.commandBlocked then
+            if emergency then
+                W.owners[target].lastReady=now+C.LastGap
+                a.reaction='LAST CALAMITY / '..(a.reaction or 'misfire')
+            end
+            return true
+        end
+        if W.EmptyFallback(p,w,a,now) then a.commandBlocked=true; return true end
+    end
+    return false
 end
 
 function W.OnShot(ent,data,phys)
     if not data then return end
     local p=playerOf(data.Shooter) or playerOf(data.Attacker) or playerOf(ent) or playerOf(data.Inflictor)
     local function skip(reason) reject(p,phys and 'BulletPostSetup' or 'EntityFireBullets',reason) end
-    if not W.Live(p) or W.artificial[p] then skip('invalid or artificial'); return end
+    if not W.Live(p) then return end
+    if phys and (data.penetrated or 0)==0 and (data.DistanceTraveled or 0)==0 then W.NoteBullet(p,true) end
+    local v=W.victims[p]
+    if W.artificial[p] or W.InputArtificial(p,CurTime()) then return end
+    if not phys and v and v.jam and v.jam.weapon==p:GetActiveWeapon() and v.jam.ends>CurTime()
+        and (data.penetrated or 0)==0 and (data.DistanceTraveled or 0)==0 then
+        v.vetoes=(v.vetoes or 0)+1
+        return false
+    end
     if W.FateLocked(p) then skip('FATE lock'); return false end
     if (data.penetrated or 0)>0 or (data.DistanceTraveled or 0)>0 then skip('continuation'); return end
     local now=CurTime()
@@ -236,7 +310,47 @@ function W.OnShot(ent,data,phys)
     local a=intended(p,q,'shot',now,w)
     -- Unsupported SWEPs and projectiles already in flight can provoke a
     -- physical reaction only. They cannot be turned into a retroactive click.
-    if a and a.preview~=now then W.Defend(a,'launched',now,now) end
+    if a and a.preview~=now and a.firstUnmarked~=now then W.Defend(a,'launched',now,now) end
+end
+
+-- Z-City weapon_melee:Attack returns a trace; Think applies damage AFTER
+-- it returns. Check the real hit here, not after the 5 Hz scanner.
+function W.ClearMelee(p)
+    local r=W.meleeGuards[p]
+    if not r then return end
+    W.meleeGuards[p]=nil
+    if IsValid(r.w) and r.w.Attack==r.wrapper then r.w.Attack=r.raw end
+end
+function W.GuardMelee(p,w)
+    local old=W.meleeGuards[p]
+    if old and old.w==w and w.Attack==old.wrapper then return end
+    W.ClearMelee(p)
+    if not IsValid(w) or not w.ismelee2 or not w.GetLastAttack or not w.GetInAttack then return end
+    local base=weapons.GetStored('weapon_melee')
+    if not base or not isfunction(base.Attack) or w.Attack~=base.Attack then return end
+    local r={w=w,raw=rawget(w:GetTable(),'Attack'),old=w.Attack}
+    r.wrapper=function(self,owner,ent,vellen,secondary,length,...)
+        local tr=r.old(self,owner,ent,vellen,secondary,length,...)
+        if not tr or not IsValid(self) or owner~=p or self:GetOwner()~=p then return tr end
+        local q=BZ.PlayerOfBody(tr.Entity)
+        if not q and self.GetAttackLength then
+            q=ray(p,self,p:GetShootPos(),p:GetAimVector(),math.min(160,self:GetAttackLength()+25))
+        end
+        local stamp=self:GetLastAttack()
+        if not q or (not W.owners[q] and not W.owners[p]) or W.swings[p]==stamp then return tr end
+        W.swings[p]=stamp
+        local now=CurTime()
+        local a=intended(p,q,'swing',now)
+        if a and a.firstUnmarked~=now then
+            local id=W.Defend(a,'melee',now,stamp)
+            if id=='betrayal_of_weapon' or id=='loss_of_balance' then
+                if IsValid(self) then self:SetInAttack(false) end
+                return nil
+            end
+        end
+        return tr
+    end
+    W.meleeGuards[p]=r; w.Attack=r.wrapper
 end
 
 -- Observe the actual HG attack timestamps just after command processing.
@@ -245,13 +359,16 @@ function W.ObserveMelee(p,now)
     local w=p:GetActiveWeapon()
     if not IsValid(w) then return end
     local stamp
-    if w.ismelee2 and w.GetLastAttack then stamp=w:GetLastAttack()
+    if w.ismelee2 and w.GetLastAttack then
+        if W.meleeGuards[p] and W.meleeGuards[p].w==w then return end
+        -- A secondary custom attack may throw the weapon instead of swinging.
+        if w.GetAttackType and w:GetAttackType()==2 and w.CustomAttack2 then return end
+        stamp=w:GetLastAttack()
     elseif w:GetClass()=='weapon_hands_sh' or w:GetClass()=='weapon_hg_coolhands' then stamp=w.attacked
     elseif w.GetButtstockAttack and w:GetButtstockAttack()>0 then stamp=w:GetButtstockAttack() end
     local kick=p:GetNWFloat('InLegKick',0)
     if kick>now then stamp=kick end
     if not isnumber(stamp) or stamp<=0 or stamp<=now-C.Scan or W.swings[p]==stamp then return end
-    W.swings[p]=stamp
     local start=p:GetShootPos()
     local params={start=start,endpos=start+p:GetAimVector()*90,mask=MASK_SHOT,filter={p,w,BZ.Body(p)}}
     local tr=util.TraceLine(params)
@@ -260,10 +377,14 @@ function W.ObserveMelee(p,now)
         tr=util.TraceHull(params)
     end
     local q=BZ.PlayerOfBody(tr.Entity)
-    if q then
+    if q and W.owners[q] then
+        W.swings[p]=stamp
         local a=intended(p,q,'swing',now)
-        if a then W.Defend(a,'melee',now,stamp) end
-    end
+        if a and a.firstUnmarked~=now then
+            local id=W.Defend(a,'melee',now,stamp)
+            if (id=='betrayal_of_weapon' or id=='loss_of_balance') and IsValid(w) and w.SetInAttack then w:SetInAttack(false) end
+        end
+    elseif q and W.owners[p] then W.swings[p]=stamp; intended(p,q,'swing',now) end
 end
 
 local function frame(p,now)
@@ -363,7 +484,7 @@ function W.Scan(now,dt)
                 if p~=q then
                     local near=o.pos:DistToSqr(f.pos)<=C.Radius^2
                     local a=s.pairs[q]
-                    if near and not a and (f.armed or f.speed>=C.MinSpeed) then a=W.Pair(s,q) end
+                    -- Marks and attack evidence create pairs. Walking past an owner does not.
                     if a then
                         local x
                         if f.disabled or f.blocked or o.blocked then x={blocked='control',weapon=f.w}
@@ -372,7 +493,7 @@ function W.Scan(now,dt)
                         W.StepIntent(a,x,now,dt)
                         local v=W.victims[q]
                         if s.mark~=a and not (v and v.pending and v.pending.a==a)
-                            and not a.active and a.score==0 and a.defense<=now and now-a.hostile>C.Conflict
+                            and not a.awakened and not a.active and a.score==0 and a.defense<=now and now-a.hostile>C.Conflict
                             and a.aim==0 and a.chase==0 and (not near or now-a.seen>C.HistorySeconds) then
                             s.pairs[q]=nil
                         end

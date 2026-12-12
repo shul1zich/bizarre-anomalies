@@ -1,37 +1,73 @@
 -- This adapter is for the inspected Z-City SWEP contract only. Never change
--- a registered class, Primary table or a player's reserve to simulate failure.
+-- a registered class or Primary table. Only EMPTY HOPE touches reserve.
 local W,C=BZ.WOU,BZ.WOUConfig
 
+local spill,clearJam
 local function native(x)
     local w=x.w
-    if not W.Gun(w) or w:GetOwner()~=x.p or w.NoDrop or x.p.suiciding or w.deploy
+    if not W.Gun(w) or w:GetOwner()~=x.p or x.p.suiciding or w.deploy
         or x.p:GetNW2Bool('FloorReloading',false) or (x.p:GetNWFloat('willsuicide',0)>0) then return end
     local base=weapons.GetStored('homigrad_base')
-    if not base or w.PrimaryShoot~=base.PrimaryShoot or w.FireBullet~=base.FireBullet then return end
-    local rec=x.v.pending
-    local original=rec and rec.weapon==w and rec.wrapper==w.Shoot and rec.old or w.Shoot
-    local guard=W.guards[x.p]
-    if guard and guard.weapon==w and guard.wrapper==original then original=guard.old end
-    return original==base.Shoot and w.PrimaryAttack==base.PrimaryAttack and base
+    if not base or not isfunction(w.Shoot) or not isfunction(w.PrimaryAttack) or not isfunction(w.FireBullet)
+        or not w.Primary or not w.Clip1 or not w.SetClip1 then return end
+    return base
 end
 
 local function loaded(x)
     local w=x.w
-    return native(x) and not w.reload and w.drawBullet==true and w:Clip1()>0 and w.Primary and w.Primary.Wait
-        and not x.v.jam
+    return native(x) and not w.reload and w:Clip1()>0 and w.Primary and w.Primary.Wait
+        and not (x.v.jam and x.v.jam.weapon==w and x.v.jam.ends>x.now)
 end
 
+local function chamber(w)
+    if type(w.Drum)=='table' then return w.Drum[1]==1 end
+    return w.drawBullet~=false
+end
 local function ready(w,now)
-    return w:CanUse() and w:CanPrimaryAttack() and (w.Primary.Next or 0)<=now
-        and (w.Primary.NextFire or 0)<=now and w:GetNextPrimaryFire()<=now
+    return chamber(w) and (not w.CanUse or w:CanUse()) and (not w.CanPrimaryAttack or w:CanPrimaryAttack())
+        and (w.Primary.Next or 0)<=now and (w.Primary.NextFire or 0)<=now
+end
+
+-- Use the normal server Shoot path so HG handles firing modes. Also verify
+-- ownership, loaded chamber, real ammo and cadence; no forced client input.
+function W.ArtificialReady(w,now)
+    return IsValid(w) and w.Primary and w.Clip1 and not w.reload and not w.deploy and w:Clip1()>0
+        and chamber(w) and (not w.CanUse or w:CanUse())
+        and (w.Primary.Next or 0)<=now and (w.Primary.NextFire or 0)<=now
+end
+function W.ArtificialShot(p,w,now)
+    local v=W.victims[p]
+    if not W.ArtificialReady(w,now) or w:GetOwner()~=p or p:GetActiveWeapon()~=w
+        or (v and v.jam and v.jam.weapon==w and v.jam.ends>now) then return false end
+    local clip=w:Clip1()
+    local stats=W.Victim(p)
+    local launches=(stats.physSetup or 0)+(stats.enginePost or 0)
+    W.Unguard(p)
+    local previous=W.artificial[p]; W.artificial[p]=true
+    local ok,ret=pcall(w.Shoot,w,false)
+    W.artificial[p]=previous
+    if not ok then ErrorNoHalt('[BZR WOU] artificial shot '..tostring(ret)..'\n'); return nil end
+    if not IsValid(w) then return nil end
+    if w:Clip1()~=clip-1 then
+        if launches~=(stats.physSetup or 0)+(stats.enginePost or 0) then return nil end
+        return false
+    end
+    if net and net.Broadcast then
+        net.Start('hgwep shoot',true); net.WriteEntity(w); net.WriteBool(true); net.WriteBool(true); net.Broadcast()
+    end
+    W.WeaponSync(p,w,0,false)
+    return true
 end
 
 local function detach(r)
-    if IsValid(r.weapon) and r.weapon.Shoot==r.wrapper then r.weapon.Shoot=r.raw end
+    if IsValid(r.weapon) then
+        if r.weapon.Shoot==r.wrapper then r.weapon.Shoot=r.raw end
+        if r.primaryWrapper and r.weapon.PrimaryAttack==r.primaryWrapper then r.weapon.PrimaryAttack=r.primaryRaw end
+    end
 end
 
--- Interpose only for an actual +attack command on this player's current
--- HG instance. The caller owns the original method and can always proceed.
+-- One reusable guard per equipped HG instance. Detach before delegating
+-- to the original to avoid re-entering the guard through PrimaryAttack.
 function W.Unguard(p)
     local guard=W.guards[p]
     if guard then detach(guard); W.guards[p]=nil end
@@ -39,15 +75,27 @@ end
 
 function W.Guard(p)
     local w=p:GetActiveWeapon()
-    if not W.Gun(w) or not W.Live(p) then return end
+    if not W.Live(p) or not IsValid(w) then return end
+    local normal=W.Gun(w)
+    local fallback=not normal and (w.ishgweapon or w.Base=='homigrad_base' or (weapons.IsBasedOn and weapons.IsBasedOn(w:GetClass(),'homigrad_base')))
+        and not w.ismelee2 and not w.ENT and not w.Heal and w.Primary and isfunction(w.PrimaryAttack)
+        and w.Clip1 and w.SetClip1 and w:Clip1()>0 and not w.reload and not w.deploy
+    if not normal and not fallback then return end
     local v=W.victims[p] or {}
-    if (v.pending and v.pending.weapon) or not loaded({w=w,p=p,v=v}) then return end
-    local r={weapon=w,old=w.Shoot,raw=w:GetTable().Shoot,expires=CurTime()+0.25}
+    local old=W.guards[p]
+    if old and old.weapon==w and w.PrimaryAttack==old.primaryWrapper and (not normal or w.Shoot==old.wrapper) then
+        old.expires=CurTime()+0.25
+        return
+    end
+    W.Unguard(p)
+    if (v.pending and v.pending.weapon) or v.jam and v.jam.weapon==w
+        or (normal and not loaded({w=w,p=p,v=v,now=CurTime()})) then return end
+    local r={weapon=w,old=w.Shoot,raw=rawget(w:GetTable(),'Shoot'),expires=CurTime()+0.25}
     r.wrapper=function(self,override,...)
         if W.guards[p]==r then
             W.Unguard(p)
-            if not override and self==w and self:GetOwner()==p and p:GetActiveWeapon()==w
-                and not W.artificial[p] and p:KeyDown(IN_ATTACK) and not p:KeyDown(IN_USE)
+            if self==w and self:GetOwner()==p and p:GetActiveWeapon()==w
+                and not W.artificial[p] and not p:KeyDown(IN_USE)
                 and CurTime()<=r.expires and ready(w,CurTime()) then
                 local ok,blocked=pcall(W.BeforeShot,p,w,CurTime())
                 if ok and blocked then return false end
@@ -56,20 +104,32 @@ function W.Guard(p)
         end
         return r.old(self,override,...)
     end
+    -- Cover custom PrimaryAttack implementations as well as direct Shoot calls.
+    r.primaryOld=w.PrimaryAttack; r.primaryRaw=rawget(w:GetTable(),'PrimaryAttack')
+    r.primaryWrapper=function(self,...)
+        if W.guards[p]==r and not W.artificial[p] and self==w and w:GetOwner()==p
+            and p:GetActiveWeapon()==w and not p:KeyDown(IN_USE) and ready(w,CurTime()) then
+            W.Unguard(p)
+            local ok,blocked=pcall(W.BeforeShot,p,w,CurTime())
+            if ok and blocked then return false end
+            if not ok then ErrorNoHalt('[BZR WOU] primary guard '..tostring(blocked)..'\n') end
+        end
+        return r.primaryOld(self,...)
+    end
     W.guards[p]=r
-    w.Shoot=r.wrapper
+    if normal then w.Shoot=r.wrapper end; w.PrimaryAttack=r.primaryWrapper
 end
 
 local function attach(r)
     local w=r.weapon
-    r.raw=w:GetTable().Shoot
+    r.raw=rawget(w:GetTable(),'Shoot')
     r.old=w.Shoot
     r.wrapper=function(self,override,...)
         local p=self:GetOwner()
-        if not override and r.v.pending==r and p==r.a.q and W.Live(p)
-            and p:KeyDown(IN_ATTACK) and not p:KeyDown(IN_USE) and ready(self,CurTime()) then
+        if r.v.pending==r and p==r.a.q and W.Live(p)
+            and not W.artificial[p] and not p:KeyDown(IN_USE) and ready(self,CurTime()) then
             local ok,blocked=pcall(function()
-                if not r.force then W.BeforeShot(p,self,CurTime(),true) end
+                if not r.force and W.BeforeShot(p,self,CurTime(),true) then return true end
                 return W.Trigger(p,'shot')
             end)
             if not ok then
@@ -87,22 +147,73 @@ local function click(x,duration,slot)
     -- Deny only this instance's input. No bullet has been emitted, the round
     -- stays in the same simulated chamber. Reconcile any client prediction.
     local w=x.w
-    local jam={weapon=w,ends=x.now+duration,owner=x.a.owner}
+    W.Unguard(x.p)
+    if x.v.jam then clearJam(x.v) end
+    local jam={weapon=w,ends=x.now+duration,owner=x.a.owner,manual=duration==C.Jam}
     x.v.jam=jam
-    if slot=='failure' then
-        jam.raw=w:GetTable().Shoot
+    if isfunction(w.Shoot) then
+        jam.raw=rawget(w:GetTable(),'Shoot')
         jam.old=w.Shoot
         jam.wrapper=function(self,override,...)
-            if not override and x.v.jam==jam and CurTime()<jam.ends and self:GetOwner()==x.p then return false end
+            if x.v.jam==jam and CurTime()<jam.ends and self:GetOwner()==x.p then return false end
             return jam.old(self,override,...)
         end
         w.Shoot=jam.wrapper
     end
+    if isfunction(w.PrimaryAttack) then
+        jam.primaryRaw=rawget(w:GetTable(),'PrimaryAttack'); jam.primaryOld=w.PrimaryAttack
+        jam.primaryWrapper=function(self,...)
+            if x.v.jam==jam and CurTime()<jam.ends and self:GetOwner()==x.p then return false end
+            return jam.primaryOld(self,...)
+        end
+        w.PrimaryAttack=jam.primaryWrapper
+    end
     W.WeaponSync(x.p,w,x.v.jam.ends,false)
-    if not W.Cue(x.p,slot) then w:PrimaryShootEmpty() end
+    if not W.Cue(x.p,slot) then
+        local ok=w.PrimaryShootEmpty and pcall(w.PrimaryShootEmpty,w)
+        if not ok and w.EmitSound then w:EmitSound('weapons/pistol/pistol_empty.wav',65,100,0.8) end
+    end
     return true
 end
 
+function W.FirstMisfire(p,w,a,now,duration)
+    local v=W.Victim(p)
+    local x={p=p,w=w,a=a,v=v,now=now}
+    if not W.Gun(w) or w:GetOwner()~=p or not w.Clip1 or w:Clip1()<=0 then return false end
+    if v.jam and v.jam.ends>now and v.jam.weapon==w then return true end
+    if v.jam then clearJam(v) end
+    a.reaction='command shot / misfire'
+    local s=W.owners[a.owner]
+    s.attempts=s.attempts+1; s.successes=s.successes+1
+    return click(x,duration or 0.55,duration and duration>=1 and 'failure' or 'misfire')
+end
+
+local function removeRounds(w,n)
+    local before=w:Clip1(); n=math.min(before,math.max(0,n))
+    if n<=0 then return 0 end
+    if type(w.Drum)=='table' then
+        local remaining=n
+        for i,value in ipairs(w.Drum) do
+            if value==1 and remaining>0 then w.Drum[i]=0; remaining=remaining-1 end
+        end
+        if w.SendDrum then w:SendDrum() end
+    end
+    w:SetClip1(before-n)
+    local taken=math.Clamp(before-w:Clip1(),0,n)
+    if w:Clip1()==0 then w.drawBullet=false end
+    if w.SetNWInt then w:SetNWInt('Clip1',w:Clip1()) end
+    return taken
+end
+function W.EmptyFallback(p,w,a,now)
+    if not IsValid(w) or w:GetOwner()~=p or not w.Clip1 or not w.SetClip1 or w:Clip1()<=0 then return false end
+    local n=removeRounds(w,w:Clip1())
+    if spill then pcall(spill,{p=p},w,n) end
+    local v=W.Victim(p)
+    if v.jam then clearJam(v) end
+    click({p=p,w=w,a=a,v=v,now=now},0.55,'misfire')
+    a.reaction='unsupported shoot / magazine disabled ('..n..')'
+    return true
+end
 local function refusal(id,tier,min,duration,slot,cooldown)
     W.Register{id=id,category='weapon',tier=tier,min=min,cooldown=cooldown,short=true,trigger='shot',
         check=function(x)
@@ -113,9 +224,71 @@ local function refusal(id,tier,min,duration,slot,cooldown)
         invalid=function(r) return r.weapon.Shoot~=r.wrapper end,
         run=function(x) return click(x,duration,slot) end}
 end
-refusal('misfire',1,15,0.32,'misfire',4)
+refusal('misfire',1,15,0.40,'misfire',0.7)
 refusal('weapon_jam',2,30,C.Jam,'failure',8)
 refusal('weapon_failure',3,55,C.Failure,'failure',15)
+
+-- Z-City sh_ammostuff registers ent_ammo_<internal key>. ammo_base:Use
+-- gives exactly entity.AmmoCount of entity.AmmoType. No fake or duplicate rounds.
+spill=function(x,w,count)
+    if count<=0 or not ents or not scripted_ents or not scripted_ents.GetStored then return false end
+    local ammo=hg.ammotypeshuy and hg.ammotypeshuy[w.Primary.Ammo]
+    local ammoID=w:GetPrimaryAmmoType()
+    local name=game and game.GetAmmoName and ammoID>=0 and game.GetAmmoName(ammoID)
+    local class=ammo and ammo.name and 'ent_ammo_'..ammo.name
+    if (not class or not scripted_ents.GetStored(class)) and name then
+        class='ent_ammo_'..string.lower(name:gsub(' ',''))
+    end
+    local stored=class and scripted_ents.GetStored(class)
+    if not stored or not stored.t or stored.t.Base~='ammo_base' then return false end
+    if stored.t.AmmoType and game and game.GetAmmoID and game.GetAmmoID(stored.t.AmmoType)~=ammoID then return false end
+    local live=0
+    for e in pairs(W.pickups) do
+        if IsValid(e) then live=live+1 else W.pickups[e]=nil end
+    end
+    if live>=C.MaxPickups or not W.EdictRoom() then return false end
+    local pos=x.p:GetPos()+Vector(0,0,12)+x.p:GetAimVector()*22
+    local ext=Vector(8,8,8)
+    local tr=util.TraceHull({start=x.p:WorldSpaceCenter(),endpos=pos,mins=-ext,maxs=ext,filter={x.p,w},mask=MASK_SOLID})
+    if tr.StartSolid or tr.Hit then return false end
+    local e=ents.Create(class)
+    if not IsValid(e) then return false end
+    e.AmmoCount=count
+    e:SetPos(pos)
+    local spawned=pcall(e.Spawn,e)
+    if not spawned and IsValid(e) then e:Remove() end
+    if not IsValid(e) then return false end
+    W.pickups[e]=true
+    e.AmmoCount=count
+    local ph=e:GetPhysicsObject()
+    if IsValid(ph) then ph:Wake(); ph:SetVelocity(x.p:GetAimVector()*75+Vector(0,0,40)) end
+    return true
+end
+local function ammoFailure(id,tier,min,cd,reserve)
+    W.Register{id=id,category='weapon',tier=tier,min=min,short=true,cooldown=cd,trigger='shot',
+        check=function(x)
+            if not loaded(x) or not x.w.SetClip1 then return false,'unsupported or empty' end
+            if reserve and (not x.p.SetAmmo or not x.p.GetAmmoCount or x.w:GetPrimaryAmmoType()<0) then return false,'unsupported reserve' end
+            return true,x.w,2
+        end,arm=attach,cancel=detach,invalid=function(r) return r.weapon.Shoot~=r.wrapper end,
+        run=function(x)
+            local w=x.w
+            local loss=removeRounds(w,w:Clip1())
+            local removed=0
+            if reserve then
+                local ammo=w:GetPrimaryAmmoType()
+                local before=x.p:GetAmmoCount(ammo)
+                x.p:SetAmmo(0,ammo)
+                removed=math.Clamp(before-x.p:GetAmmoCount(ammo),0,before)
+            end
+            local ok,pickup=pcall(spill,x,w,loss+removed)
+            x.a.ammo=id..' / lost clip='..loss..' reserve='..removed..' pickup='..tostring(ok and pickup)
+            x.a.reaction=x.a.ammo
+            return click(x,0.45,'misfire')
+        end}
+end
+ammoFailure('magazine_failure',3,65,25)
+ammoFailure('empty_hope',4,100,60,true)
 
 W.Register{id='reload_failure',category='weapon',tier=2,min=30,cooldown=21,
     check=function(x)
@@ -141,12 +314,9 @@ W.Register{id='reload_failure',category='weapon',tier=2,min=30,cooldown=21,
 local function droppable(x,medical)
     local w=x.w
     if not IsValid(w) or not hg.drop or not (medical or W.Gun(w) or w.ismelee2) or w.NoDrop or w:GetOwner()~=x.p
-        or w:GetClass():sub(1,10)=='weapon_bz_' or w.reload or w.sling or w.deploy or x.p.suiciding
+        or w:GetClass():sub(1,10)=='weapon_bz_' or (not medical and (w.reload or w.sling or w.deploy)) or x.p.suiciding
         or x.p:GetNWFloat('willsuicide',0)>0 or not x.p:HasWeapon('weapon_hands_sh')
-        or x.p:GetNetVar('handcuffed',false) or IsValid(w.fakeGun) then return false,'protected item' end
-    if not x.p.inventory or not x.p.inventory.Weapons or x.p.inventory.Weapons[w:GetClass()]~=w then
-        return false,'inventory mismatch'
-    end
+        or x.p:GetNetVar('handcuffed',false) or (not medical and IsValid(w.fakeGun)) then return false,'protected item' end
     return true,w
 end
 local function drop(x,w)
@@ -157,11 +327,14 @@ W.Register{id='weapon_drop',category='weapon',tier=3,min=55,cooldown=30,check=dr
 
 -- HG CanPrimaryAttack requires a valid owner. Use the documented drop-only
 -- fallback rather than forging an owner, impact, ammunition change or bullet.
-W.Register{id='unfortunate_discharge',category='weapon',tier=3,min=60,cooldown=30,
+W.Register{id='unfortunate_discharge',category='weapon',tier=3,min=60,cooldown=12,
     check=function(x)
         if not loaded(x) then return false,'not loaded' end
+        if not W.FlightRoom(x,0) then return false,'flight limit' end
         return droppable(x)
-    end,run=drop}
+    end,run=function(x,w)
+        hg.drop(x.p,w,nil,90); W.WatchDrop(x,w,'unfortunate_discharge'); return true
+    end}
 
 W.Register{id='betrayal_of_weapon',category='weapon',tier=2,min=35,cooldown=18,
     check=function(x)
@@ -173,17 +346,42 @@ W.Register{id='betrayal_of_weapon',category='weapon',tier=2,min=35,cooldown=18,
         return true,w
     end,
     run=function(x,w)
-        hg.drop(x.p,w,nil,55)
         w:SetInAttack(false)
+        hg.drop(x.p,w,nil,55)
         W.WatchDrop(x,w)
         return true
     end}
 
+W.Register{id='loose_weapon',category='weapon',tier=3,min=65,cooldown=6,
+    check=function(x)
+        if not W.FlightRoom(x,0) then return false,'flight limit' end
+        if not ents or not ents.FindInSphere then return false,'no world search' end
+        local best,dist
+        W.World(x.v,x.now,false)
+        local cache=x.v.cache
+        for _,w in ipairs(cache and cache.loose or {}) do
+            if IsValid(w) and (W.Gun(w) or w.ismelee2) and not IsValid(w:GetOwner())
+                and not IsValid(w:GetParent()) and not w:IsPlayerHolding() and not BZ.Mandom.IsProtected(w)
+                and not constraint.HasConstraints(w) and (W.reserved[w] or 0)<=x.now then
+                local ph=w:GetPhysicsObject(); local d=w:WorldSpaceCenter():DistToSqr(x.p:WorldSpaceCenter())
+                if IsValid(ph) and ph:IsMotionEnabled() and d>16^2 and d<=600^2 and (not dist or d<dist)
+                    and W.PathBudget(x.now) then
+                    local tr=util.TraceLine({start=w:WorldSpaceCenter(),endpos=x.p:WorldSpaceCenter(),mask=MASK_SOLID,filter=w})
+                    if not tr.StartSolid and (not tr.Hit or tr.Entity==x.p) then best=w; dist=d end
+                end
+            end
+        end
+        return best~=nil,best or 'no loose HG weapon'
+    end,
+    run=function(x,w)
+        W.WatchDrop(x,w,'loose_weapon'); return true
+    end}
+
 W.Register{id='accidental_discharge',category='weapon',tier=3,min=75,cooldown=32,weight=0.4,
     check=function(x)
-        if not loaded(x) or not ready(x.w,x.now) or not x.w.GetTrace or x.w.UsePhysBullets
-            or GetGlobalBool('PhysBullets_ReplaceDefault',false) or x.p:KeyDown(IN_USE)
-            or x.p:KeyDown(IN_ATTACK) or x.speed<65 or not x.ground then return false,'not handling a compatible SWEP' end
+        if not loaded(x) then return false,'weapon not loaded or busy' end
+        if not W.ArtificialReady(x.w,x.now) then return false,'weapon cooldown or chamber' end
+        if not x.w.GetTrace or (not x.force and (x.p:KeyDown(IN_USE) or x.p:KeyDown(IN_ATTACK))) then return false,'aim/input unavailable' end
         local ammo=hg.ammotypeshuy and hg.ammotypeshuy[x.w.Primary.Ammo]
         if not ammo or not ammo.BulletSettings or ammo.BulletSettings.IsBlank then return false,'no standard round' end
         return true,x.w
@@ -191,7 +389,7 @@ W.Register{id='accidental_discharge',category='weapon',tier=3,min=75,cooldown=32
     run=function(x,w)
         -- One ordinary HG action, with a small random angular disturbance.
         -- Never derive its direction from a player or override charge/ammo gates.
-        local old,raw=w.GetTrace,w:GetTable().GetTrace
+        local old,raw=w.GetTrace,rawget(w:GetTable(),'GetTrace')
         local jitter=Angle(math.Rand(-4,4),math.Rand(-5,5),0)
         local wrapper=function(self,...)
             local tr,pos,ang=old(self,...)
@@ -200,21 +398,22 @@ W.Register{id='accidental_discharge',category='weapon',tier=3,min=75,cooldown=32
         end
         local n=w:Clip1()
         W.artificial[x.p]=true
+        W.artificialFlights[x.p]={target=x.p,weapon=w,expires=x.now+1.2}
         w.GetTrace=wrapper
-        local ok,err=pcall(w.PrimaryAttack,w,true)
+        local ok,err=pcall(W.ArtificialShot,x.p,w,x.now)
         if IsValid(w) and w.GetTrace==wrapper then w.GetTrace=raw end
         W.artificial[x.p]=nil
         if not ok then error(err) end
-        return IsValid(w) and w:Clip1()==n-1
+        return err==true and IsValid(w) and w:Clip1()==n-1
     end}
 
 W.Droppable=droppable
 W.Loaded=loaded
 W.Ready=ready
 
-local function clearJam(v)
+clearJam=function(v)
     local j=v.jam
-    if j.wrapper then detach(j) end
+    if j.wrapper or j.primaryWrapper then detach(j) end
     W.WeaponSync(v.q,j.weapon,0,false)
     v.jam=nil
 end
@@ -232,6 +431,13 @@ function W.ClearEffects(v,owner)
     end
 end
 
+function W.ClearJamInput(p,cmd,now)
+    local v=W.victims[p]; local j=v and v.jam
+    if j and j.manual and p:GetActiveWeapon()==j.weapon and cmd.KeyDown and IN_RELOAD and cmd:KeyDown(IN_RELOAD) then
+        if not j.clearAt then j.clearAt=now+0.65; j.ends=math.min(j.ends,j.clearAt); W.WeaponSync(p,j.weapon,j.ends,false) end
+        cmd:RemoveKey(IN_RELOAD)
+    end
+end
 function W.UpdateEffects(v,now)
     local q=v.q
     if v.down then W.ClearEffects(v); return end
@@ -246,4 +452,33 @@ function W.UpdateEffects(v,now)
             v.steer=nil
         end
     end
+end
+
+-- The same pre-simulation input interception used by EVADE. Server authority
+-- is the user command; the short replicated jam suppresses client prediction.
+function W.CommandShot(p,cmd,now)
+    if not cmd.KeyDown or not cmd:KeyDown(IN_ATTACK) or not W.Live(p) or W.Forced(p,now)
+        or W.artificial[p] or W.InputArtificial(p,now) or cmd:KeyDown(IN_USE) then return false end
+    local w=p:GetActiveWeapon()
+    if not IsValid(w) or w:GetOwner()~=p or w.ismelee2 or w.ENT or w.Heal or not w.Primary or not w.Clip1 or w:Clip1()<=0 then return false end
+    local nativeGun=W.Gun(w)
+    if not nativeGun and not (w.ishgweapon or w.Base=='homigrad_base' or (weapons.IsBasedOn and weapons.IsBasedOn(w:GetClass(),'homigrad_base'))) then return false end
+    local v=W.Victim(p)
+    if v.jam and v.jam.weapon==w and v.jam.ends>now then cmd:RemoveKey(IN_ATTACK); return true end
+    if v.jam and v.jam.ends<=now then W.UpdateEffects(v,now) end
+    if w.reload or w.deploy or (w.Primary.Next or 0)>now or (w.Primary.NextFire or 0)>now then return false end
+    if nativeGun and (not chamber(w) or (w.CanUse and not w:CanUse())) then return false end
+    if v.request~=now then
+        v.request=now; v.requests=(v.requests or 0)+1
+    end
+    local pending=v.pending
+    if pending and pending.force and pending.e.trigger=='shot' then
+        if W.Trigger(p,'shot') then cmd:RemoveKey(IN_ATTACK); return true end
+    end
+    local dir=cmd.GetViewAngles and cmd:GetViewAngles():Forward() or p:GetAimVector()
+    if W.BeforeShot(p,w,now,false,dir) then
+        for _,s in pairs(W.owners) do local a=s.pairs[p]; if a and a.preview==now and a.commandBlocked then a.inputBlocks=(a.inputBlocks or 0)+1 end end
+        cmd:RemoveKey(IN_ATTACK); return true
+    end
+    return false
 end

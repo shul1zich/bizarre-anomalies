@@ -7,11 +7,19 @@ BZ.WOU=W
 local ID='BZ.WOU'
 local debugMode=CreateConVar('bz_wou_debug','0',FCVAR_NONE,'Server diagnostics for WONDER OF U',0,1)
 function W.Debugging() return debugMode:GetBool() end
+concommand.Add('bz_wou_debug_set',function(p,_,args)
+    if IsValid(p) and not p:IsAdmin() then return end
+    local enabled=tonumber(args[1])==1
+    if debugMode.SetBool then debugMode:SetBool(enabled) else RunConsoleCommand('bz_wou_debug',enabled and '1' or '0') end
+    local msg='[BZR WOU] debug='..tostring(enabled)
+    if IsValid(p) then p:PrintMessage(HUD_PRINTCONSOLE,msg..'\n') else print(msg) end
+end)
 local function fresh()
     W.owners={}; W.victims={}; W.displaced={}; W.shots={}; W.missed={}; W.swings={}; W.artificial={}; W.rejected={}; W.equipChecks={}
+    W.pickups=W.pickups or setmetatable({},{__mode='k'})
     W.reserved=setmetatable({},{__mode='k'})
     W.held={}; W.draws={}; W.conflicts={}; W.assists={}; W.meds={}
-    W.guards={}; W.throws={}; W.flights={}; W.roadReady=0; W.paths=0; W.pathReset=0
+    W.guards={}; W.meleeGuards={}; W.throws={}; W.throwables={}; W.redirects={}; W.chains={}; W.artificialFlights={}; W.bursts={}; W.friendInput={}; W.friendScan={}; W.flights={}; W.roadReady=0; W.paths=0; W.pathReset=0
     W.doorReady=0; W.scans=0
 end
 fresh()
@@ -44,6 +52,7 @@ function W.Effect(p,kind,ends,value)
     net.Start('bz_wou_effect'); net.WriteString(kind); net.WriteFloat(ends); net.WriteFloat(value); net.Send(p)
 end
 function W.WeaponSync(p,w,ends,abort)
+    if IsValid(w) and w:GetOwner()==p and w.SetNWInt then w:SetNWInt('Clip1',w:Clip1()) end
     if not client(p) or not IsValid(w) or w:GetOwner()~=p then return end
     net.Start('bz_wou_weapon')
     net.WriteEntity(w); net.WriteFloat(ends); net.WriteBool(abort)
@@ -62,8 +71,8 @@ local function state(s,off)
     if not off then
         net.WriteFloat(s.omen); net.WriteFloat(s.omenCD)
         net.WriteFloat(s.fate); net.WriteFloat(s.fateCD)
-        net.WriteUInt(s.sector or 0,3); net.WriteUInt(s.strength or 0,2)
-        net.WriteFloat(s.mark and s.mark.markUntil or 0)
+        net.WriteUInt(s.strength or 0,2)
+        net.WriteFloat(s.mark and s.mark.markUntil or 0); net.WriteFloat(s.bearing or 0)
     end
     net.Send(s.p)
 end
@@ -78,24 +87,33 @@ function W.FateLocked(p)
     return s~=nil and s.fate>CurTime()
 end
 
--- One relative quadrant and an ordinal strength, never an entity, position,
--- range or score. Select the most pressing active threat only.
+-- Stable ranking and coarse world-space bearings. Only the owner receives
+-- a direction and an intensity. Never replicate the target or its distance.
 local function sense(s,now)
-    local best
+    local best,rank,vector
+    local eye=s.p:EyePos()
     for _,a in pairs(s.pairs) do
-        if a.active and a.defense<=now and W.Live(a.q) and not W.Forced(a.q,now)
-            and not W.Immobile(a.q,now) and (not best or a.score>best.score) then best=a end
+        if a.active and a.defense<=now and W.Live(a.q) and not W.Forced(a.q,now) and a.score>0 then
+            local delta=BZ.Body(a.q):WorldSpaceCenter()-eye
+            local value=a.score+22/(1+delta:Length()/300)+math.max(0,3-(now-a.hostile))*5
+            if W.Immobile(a.q,now) then value=value-28 end
+            if a==s.focus then value=value+C.OmenStick end
+            if not best or value>rank or value==rank and a.q:UserID()<best.q:UserID() then
+                best,rank,vector=a,value,delta
+            end
+        end
     end
-    local sector,strength=0,0
+    local strength,bearing=0,0
     if best then
-        local dir=BZ.Body(best.q):WorldSpaceCenter()-s.p:EyePos()
-        local yaw=math.AngleDifference(dir:Angle().y,s.p:EyeAngles().y)
-        sector=math.floor((yaw+45)/90)%4+1
+        local step=C.OmenSector
+        local raw=vector:Angle().y
+        bearing=math.floor(raw/step+0.5)*step%360
+        if best==s.focus and math.abs(math.AngleDifference(raw,s.bearing))<step*0.62 then bearing=s.bearing end
         strength=best.score>=75 and 3 or best.score>=45 and 2 or 1
     end
-    local changed=s.sector~=sector or s.strength~=strength
-    s.sector=sector; s.strength=strength
-    s.refresh=now+0.65
+    local changed=s.strength~=strength or s.bearing~=bearing
+    s.focus=best; s.strength=strength; s.bearing=bearing
+    s.refresh=now+C.Scan
     return changed
 end
 local function kickGuard()
@@ -146,7 +164,9 @@ function W.Activate(w,kind)
             if W.Debugging() then print('[BZR WOU] owner='..p:UserID()..' mark rejected / '..target) end
             return false
         end
-        if target then W.Mark(s,target,now) end
+        if target then
+            W.Mark(s,target,now); s.fateCD=now+C.FateCD; state(s); return true
+        end
         s.fate=now+C.Fate; s.fateCD=s.fate+C.FateCD; s.held=p:KeyDown(IN_ATTACK)
         W.MarkFate(s,now)
         kickGuard()
@@ -162,7 +182,7 @@ function W.CancelActive(p)
     if s.fate>now then s.fateCD=now+C.FateCD end
     if s.omen>now then s.omenCD=now+C.OmenCD end
     for _,a in pairs(s.pairs) do a.boost=nil end
-    s.fate=0; s.omen=0; s.sector=0; s.strength=0
+    s.fate=0; s.omen=0; s.focus=nil; s.strength=0
     kickGuard(); state(s)
 end
 
@@ -175,7 +195,7 @@ local function ownerStep(s,now)
         s.fate=0; kickGuard()
     end
     if s.omen>now and s.refresh<=now and sense(s,now) then state(s) end
-    if s.omen>0 and s.omen<=now then s.omen=0; s.strength=0; s.sector=0 end
+    if s.omen>0 and s.omen<=now then s.omen=0; s.strength=0; s.focus=nil end
     for _,a in pairs(s.pairs) do
         if a.active and a.score>=75 and s.ambient<=now then
             s.ambient=now+C.AmbientGap
@@ -198,6 +218,7 @@ local function idle()
     W.CleanupFlights()
     for p in pairs(W.throws) do W.ClearThrow(p) end
     for p in pairs(W.guards) do W.Unguard(p) end
+    for p in pairs(W.meleeGuards) do W.ClearMelee(p) end
     timer.Remove(ID)
     for id in pairs(events) do hook.Remove(id,ID) end
     events={}
@@ -213,6 +234,9 @@ end
 local function revoke(p,remove)
     local s=W.owners[p]
     if not s then return end
+    for _,records in ipairs({W.bursts,W.friendInput,W.redirects,W.chains}) do
+        for ent,r in pairs(records) do if r.a.owner==p then records[ent]=nil end end
+    end
     W.Unmark(s)
     W.CleanupFlights(p)
     W.owners[p]=nil
@@ -235,9 +259,16 @@ function W.OwnerChanged(w)
 end
 local function gone(p)
     W.Unguard(p)
-    W.CleanupFlights(p)
+    W.ClearMelee(p)
+    W.CleanupFlights(p,true)
     W.ClearThrow(p)
     W.ClearContext(p)
+    for _,records in ipairs({W.bursts,W.friendInput,W.redirects,W.chains}) do
+        for ent,r in pairs(records) do
+            if r.a.q==p or r.a.owner==p then records[ent]=nil end
+        end
+    end
+    W.chains[p]=nil; W.bursts[p]=nil; W.friendInput[p]=nil; W.friendScan[p]=nil; W.artificialFlights[p]=nil
     for _,s in pairs(W.owners) do
         if s.mark and s.mark.q==p then W.Unmark(s); state(s) end
         if s.pairs[p] then W.Cancel(s.pairs[p],'target gone'); s.pairs[p]=nil end
@@ -275,8 +306,16 @@ function W.Tick()
     local now=CurTime()
     local dt=math.Clamp(now-last,0,C.Scan*2)
     last=now; W.scans=0
+    for p,r in pairs(W.artificialFlights) do if r.expires<now then W.artificialFlights[p]=nil end end
+    for p,row in pairs(W.conflicts) do
+        for target,expires in pairs(row) do if expires<=now then row[target]=nil end end
+        if not next(row) then W.conflicts[p]=nil end
+    end
     for p,r in pairs(W.guards) do
         if r.expires<=now or not IsValid(r.weapon) or not W.Live(p) or p:GetActiveWeapon()~=r.weapon then W.Unguard(p) end
+    end
+    for p,r in pairs(W.meleeGuards) do
+        if not W.Live(p) or not IsValid(r.w) or p:GetActiveWeapon()~=r.w then W.ClearMelee(p) end
     end
     for p,s in pairs(W.owners) do
         if not W.Live(p) then gone(p)
@@ -297,9 +336,22 @@ function W.Tick()
     W.Scan(now,dt)
     for _,s in pairs(W.owners) do ownerStep(s,now) end
 end
+local function tryCommandShot(p,cmd,now)
+    if not cmd or not cmd.KeyDown or not cmd:KeyDown(IN_ATTACK) then return false end
+    local ok,blocked=pcall(W.CommandShot,p,cmd,now)
+    if ok then return blocked end
+    if (W.nextInputError or 0)<=now then
+        W.nextInputError=now+1
+        ErrorNoHalt('[BZR WOU] input / '..tostring(blocked)..'\n')
+    end
+    return false
+end
 local function command(p,cmd)
-    W.Unguard(p)
     if W.equipChecks[p] then W.ConfirmEquip(p,CurTime()) end
+    local v=W.victims[p]
+    if v and v.jam and (v.jam.ends<=CurTime() or not IsValid(v.jam.weapon) or v.jam.weapon:GetOwner()~=p) then
+        W.UpdateEffects(v,CurTime())
+    end
     if W.FateLocked(p) then
         local s=W.owners[p]
         if cmd.KeyDown and cmd:KeyDown(IN_ATTACK) then
@@ -316,10 +368,15 @@ local function command(p,cmd)
             if p:GetActiveWeapon()~=w and w:GetOwner()==p and not W.Immobile(p,CurTime()) then p:SetActiveWeapon(w) end
         end
     else
+        W.GuardMelee(p,p:GetActiveWeapon())
         W.ContextCommand(p,cmd,CurTime())
+        if W.FriendlyInput(p,cmd,CurTime()) then return end
+        W.ClearJamInput(p,cmd,CurTime())
         local v=W.victims[p]
-        if v and v.jam and v.jam.ends>CurTime() and p:GetActiveWeapon()==v.jam.weapon then cmd:RemoveKey(IN_ATTACK)
-        elseif cmd.KeyDown and cmd:KeyDown(IN_ATTACK) and not cmd:KeyDown(IN_USE) then W.Guard(p) end
+        if v and v.jam and v.jam.ends>CurTime() and p:GetActiveWeapon()==v.jam.weapon then
+            if cmd:KeyDown(IN_ATTACK) then v.heldBlocks=(v.heldBlocks or 0)+1 end
+            cmd:RemoveKey(IN_ATTACK)
+        elseif not tryCommandShot(p,cmd,CurTime()) then W.Guard(p) end
     end
 end
 local function deny(p) if W.FateLocked(p) then return false end end
@@ -327,6 +384,7 @@ local function switch(p,_,new)
     if W.FateLocked(p) and new~=W.owners[p].w then return true end
     W.Unguard(p)
     W.ClearThrow(p)
+    W.ClearMelee(p)
     W.Equipment(p,new,false)
     local v=W.victims[p]
     if v and v.pending and v.pending.weapon and v.pending.weapon~=new then W.Cancel(v.pending.a,'switch') end
@@ -336,7 +394,12 @@ local function control(p,down)
     if W.owners[p] and down then W.CancelActive(p) end
     W.Protect(p,CurTime(),down)
     for _,s in pairs(W.owners) do
-        if s.pairs[p] then W.StopPursuit(s.pairs[p],'control') end
+        local a=s.pairs[p]
+        if a and a.awakened and a.active then
+            -- Native Fake/Fake Up are transient; don't erase actual hostility.
+            a.attack=math.max(a.attack or 0,CurTime()+C.Aggression)
+            if not down then W.First(a,CurTime()) end
+        end
     end
 end
 local function removed(ent)
@@ -347,6 +410,7 @@ local function removed(ent)
         if v.struck==ent then v.struck=nil end
         if v.steer and v.steer.car==ent then v.steer=nil end
     end
+    W.pickups[ent]=nil; W.throwables[ent]=nil; W.redirects[ent]=nil
     W.reserved[ent]=nil
     if ent.BZWOUOwner then W.Release(ent) end
 end
@@ -360,6 +424,14 @@ function W.BlockMelee(ent,d)
     end
 end
 
+-- Engine post hook counts completed traces. PhysBullet has a separate
+-- setup event (pellets included). Never add the two channels together.
+function W.NoteBullet(p,phys)
+    if not W.Live(p) then return end
+    local v=W.Victim(p)
+    local key=phys and 'physSetup' or 'enginePost'
+    v[key]=(v[key] or 0)+1
+end
 local function bind()
     if bound then return true end
     if not BZ.Damage.Acquire('wou',W.BlockMelee) then return false end
@@ -384,11 +456,31 @@ local function bind()
     add('CanPlayerEnterVehicle',deny)
     add('GravGunPunt',deny)
     add('StartCommand',command,HOOK_HIGH or -1)
-    add('PlayerPostThink',function(p) if W.Live(p) then W.ObserveMelee(p,CurTime()) end end)
+    add('SetupMove',function(p,mv,cmd)
+        local v=W.victims[p]; local j=v and v.jam
+        if cmd and cmd.KeyDown and cmd:KeyDown(IN_ATTACK) and not W.FateLocked(p) and not W.InputArtificial(p,CurTime()) then tryCommandShot(p,cmd,CurTime()) end
+        v=W.victims[p]; j=v and v.jam
+        if j and j.ends>CurTime() and p:GetActiveWeapon()==j.weapon and not W.InputArtificial(p,CurTime()) then
+            if cmd then cmd:RemoveKey(IN_ATTACK) end
+            if mv.GetButtons and mv.SetButtons and bit then mv:SetButtons(bit.band(mv:GetButtons(),bit.bnot(IN_ATTACK))) end
+        end
+    end)
+    add('PlayerPostThink',function(p) if W.Live(p) then W.ObserveMelee(p,CurTime()); W.Guard(p); W.GuardThrow(p,p:GetActiveWeapon()) end end)
     add('OnEntityCreated',W.ObserveThrow)
-    add('Tick',W.PhysicsTick)
+    add('Tick',function()
+        -- Failure of one physical adapter must not starve the projectile and
+        -- friendly input stages for the remainder of the round.
+        local now=CurTime()
+        for _,stage in ipairs({W.PhysicsTick,W.StepThrowables,W.StepRedirects,W.StepChains,W.StepBursts,W.StepFriendlyInput}) do
+            local ok,err=pcall(stage,now)
+            if not ok and (W.nextPhysicsError or 0)<=now then W.nextPhysicsError=now+1; ErrorNoHalt('[BZR WOU] physics stage '..tostring(err)..'\n') end
+        end
+    end)
     add('HomigradDamage',W.OnDamage,HOOK_HIGH or -1)
     add('EntityTakeDamage',W.Struck)
+    add('PostEntityFireBullets',function(ent,data)
+        if data and (data.penetrated or 0)==0 then W.NoteBullet(BZ.PlayerOfBody(data.Attacker) or BZ.PlayerOfBody(ent),false) end
+    end)
     add('EntityFireBullets',W.OnShot,HOOK_HIGH or -1)
     add('HG.Plugin.List[PhysBullet].Hooks[BulletPostSetup]',function(b) W.OnShot(b.Shooter,b,true) end)
     add('PlayerUse',function(p,e)
@@ -410,8 +502,8 @@ local function bind()
     timer.Create(ID,C.Scan,0,function()
         local ok,err=pcall(W.Tick)
         if not ok then
-            ErrorNoHalt('[BZR WOU] '..tostring(err)..'\n')
-            W.Reset()
+            -- One adapter error must not silently delete every player's curse.
+            if (W.nextTickError or 0)<=CurTime() then W.nextTickError=CurTime()+2; ErrorNoHalt('[BZR WOU] tick '..tostring(err)..'\n') end
         end
     end)
     return true

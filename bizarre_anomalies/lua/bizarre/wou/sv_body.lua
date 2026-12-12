@@ -125,16 +125,25 @@ end,function(x,obj)
 end,25)
 
 event('blackout',4,90,function(x)
+    if BZ.Rage.ServerLevel(x.p)>0 or x.p:IsBerserk() or not hg.Fake then return false,'unsupported physiology' end
+    if not x.ground or x.vehicle then return false,'need ground' end
     local o=x.o
-    if BZ.Rage.ServerLevel(x.p)>0 or not hg.organism.paincheck or not o.shock_turn
-        or not o.shock or not o.analgesia or not o.blood or not o.pain then return false,'unsupported physiology' end
-    local threshold=o.shock_turn*4*(1+4*o.analgesia)
-    return (o.blood<2900 or o.pain>65) and o.shock>=threshold-4 and o.shock<=threshold and threshold<68,
-        'not near native shock threshold'
+    if (o.blood or 5000)>=3600 and (o.pain or 0)<45 and (o.shock or 0)<20 then
+        return false,'no blood loss, pain or shock'
+    end
+    return true
 end,function(x)
-    -- The next native Org Think evaluates paincheck, consciousness and wake-up.
-    x.o.shock=math.min(70,x.o.shock+6)
-    return hg.organism.paincheck(x.o)
+    local o=x.o
+    if hg.organism.paincheck and o.shock_turn and o.shock and o.analgesia and o.blood and o.pain then
+        local threshold=o.shock_turn*4*(1+4*o.analgesia)
+        if (o.blood<2900 or o.pain>65) and o.shock>=threshold-4 and o.shock<=threshold and threshold<68 then
+            o.shock=math.min(70,o.shock+6)
+            if hg.organism.paincheck(o) then x.a.path='blackout / shock threshold reached'; return true end
+        end
+    end
+    if type(o.disorientation)=='number' then o.disorientation=math.max(o.disorientation,0.45) end
+    x.a.path='blackout / balance collapse fallback'
+    return fall(x)
 end,45)
 
 W.Register{id='steering_slip',category='vehicle',vehicle=true,tier=2,min=45,cooldown=24,

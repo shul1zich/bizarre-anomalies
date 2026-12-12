@@ -20,7 +20,7 @@ SWEP.ShowViewModel=false
 SWEP.ShowWorldModel=false
 SWEP.Primary={ClipSize=-1,DefaultClip=-1,Automatic=false,Ammo='none'}
 SWEP.Secondary={ClipSize=-1,DefaultClip=-1,Automatic=false,Ammo='none'}
-SWEP.Instructions='CALAMITY действует даже со сменой оружия. ЛКМ — OMEN, предчувствие угрозы на 5 с. ПКМ — CALAMITY MARK на видимого игрока до 1000 ед. Метка на 30 с. INEVITABLE FATE усиливает бедствия и блокирует атаки на 10 с, затем КД 40 с. Без цели усиливает текущих преследователей.'
+SWEP.Instructions='ЛКМ — OMEN на 5 с. Дуга показывает примерное направление главной угрозы. ПКМ по игроку до 1000 ед. ставит скрытую метку до смены цели или сброса. Без цели ПКМ усиливает активное преследование на 10 с и блокирует ваши атаки. Пассивная защита сохраняется при смене оружия.'
 function SWEP:Initialize() self:SetHoldType('normal') end
 function SWEP:Deploy() self:SetHoldType('normal'); return true end
 function SWEP:Holster()

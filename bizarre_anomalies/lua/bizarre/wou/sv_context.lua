@@ -18,14 +18,10 @@ function W.ClearContext(p)
 end
 
 local function medicine(w)
-    if not IsValid(w) or not isfunction(w.Heal) or type(w.modeValues)~='table'
-        or not isfunction(w.PrimaryAttack) or W.Gun(w) then return false end
-    if not (w.ScrappersSlot=='Medicine' or w.Base=='weapon_bandage_sh' or w.Base=='weapon_hg_medicine_base'
-        or w:GetClass()=='weapon_painkillers_tpik') then return false end
-    for _,amount in pairs(w.modeValues) do
-        if isnumber(amount) and amount>0 then return true end
-    end
-    return false
+    if not IsValid(w) or W.Gun(w) or not isfunction(w.PrimaryAttack) then return false end
+    return w.ScrappersSlot=='Medicine' or isfunction(w.Heal) and
+        (w.Base=='weapon_bandage_sh' or w.Base=='weapon_hg_medicine_base'
+        or type(w.modeValues)=='table' or type(w.modeValuesdef)=='table')
 end
 local function injured(o)
     return (o.wounds and next(o.wounds)~=nil) or (o.blood or 5000)<4500 or (o.pain or 0)>5
@@ -49,53 +45,82 @@ W.Register{id='medicine_drop',category='context',tier=2,min=30,short=true,cooldo
     end}
 
 local function eligible(a,p,now,r)
-    if p==a.q or p==a.owner or not W.Live(p) or not W.Live(a.q) or W.Immobile(p,now) or W.Forced(p,now)
-        or p:InVehicle() or W.FateLocked(p) or W.artificial[p] or conflict(p,a.q,now)
-        or p:GetPos():DistToSqr(a.q:GetPos())>C.FriendRadius^2 then return false end
+    local testing=r and r.force
+    if p==a.q or p==a.owner then return false,'owner or target' end
+    if not W.Live(p) or not W.Live(a.q) then return false,'not live Z-City player' end
+    if W.Immobile(p,now) or W.Forced(p,now) or p:InVehicle() or W.FateLocked(p) or W.artificial[p] then return false,'actor controlled' end
+    if not testing and conflict(p,a.q,now) then return false,'recent conflict' end
+    if p:GetPos():DistToSqr(a.q:GetPos())>C.FriendRadius^2 then return false,'out of range' end
     local v=W.victims[p] or {}
-    if v.pending or v.running or (v.safe or 0)>now or (v.gap or 0)>now or (v.friendUntil or 0)>now
-        or (W.assists[p] and W.assists[p]~=r) then return false end
+    if v.running or (not testing and (v.friendUntil or 0)>now) or (W.assists[p] and W.assists[p]~=r) then return false,'actor busy' end
     local w=p:GetActiveWeapon()
-    if not W.Loaded({p=p,w=w,v=v}) or not w.GetTrace or w.UsePhysBullets
-        or GetGlobalBool('PhysBullets_ReplaceDefault',false) then return false end
+    if not W.Gun(w) or w:GetOwner()~=p or not w.Primary then return false,'need equipped HG gun' end
+    if v.jam and v.jam.weapon==w and v.jam.ends>now then return false,'gun jammed' end
+    if v.pending and v.pending.weapon==w then return false,'another action armed on this gun' end
+    if W.bursts[p] or W.friendInput[p] then return false,'already firing' end
+    if not W.ArtificialReady(w,now) then return false,'not loaded / deploy / reload / cooldown' end
+    if not w.GetTrace then return false,'no muzzle adapter' end
     local ammo=hg.ammotypeshuy and hg.ammotypeshuy[w.Primary.Ammo]
-    if not ammo or not ammo.BulletSettings or ammo.BulletSettings.IsBlank then return false end
-    if r and (r.obj.w~=w or r.obj.clip~=w:Clip1()) then return false end
+    if not ammo or not ammo.BulletSettings or ammo.BulletSettings.IsBlank then return false,'ammo unsupported or blank' end
+    if r and r.obj and r.obj.w~=w then return false,'weapon switched' end
     return true
 end
 local function aimed(p,w,q,now)
-    if p:KeyDown(IN_ATTACK) or p:KeyDown(IN_USE) or not W.Ready(w,now) then return false end
-    local tr,pos,ang=w:GetTrace(true)
-    if not tr or not pos or not ang or tr.StartSolid or BZ.PlayerOfBody(tr.Entity)~=q then return false end
-    local params={start=p:EyePos(),endpos=pos,mask=MASK_SHOT,filter={p,w,w.worldModel}}
-    local toMuzzle=util.TraceLine(params)
-    if toMuzzle.Hit or toMuzzle.StartSolid then return false end
-    params.start=pos; params.endpos=pos+ang:Forward()*(C.FriendRadius+100)
-    local path=util.TraceLine(params)
-    return not path.StartSolid and BZ.PlayerOfBody(path.Entity)==q
+    if p:KeyDown(IN_ATTACK) or p:KeyDown(IN_USE) or not W.ArtificialReady(w,now) then return false end
+    local filter={p,w,BZ.Body(p)}
+    for _,e in pairs({w.worldModel,w.fakeGun,w.GetWeaponEntity and w:GetWeaponEntity()}) do
+        if IsValid(e) then filter[#filter+1]=e end
+    end
+    local function aimedRay(pos,dir)
+        if not W.Finite(pos,32768) or not W.Finite(dir,2) then return false end
+        local tr=util.TraceLine({start=pos,endpos=pos+dir*(C.FriendRadius+100),mask=MASK_SHOT,filter=filter})
+        if tr.StartSolid or tr.AllSolid then return false end
+        if BZ.PlayerOfBody(tr.Entity)==q then return true end
+        if tr.Hit and (not tr.HitPos or tr.HitPos:DistToSqr(pos)<BZ.Body(q):WorldSpaceCenter():DistToSqr(pos)) then return false end
+        local point=BZ.Body(q):WorldSpaceCenter(); local delta=point-pos
+        local along=delta:Dot(dir)
+        if along>0 and delta:Length()<C.FriendRadius+100 and (pos+dir*along):DistToSqr(point)<40^2 then
+            local sight=util.TraceLine({start=pos,endpos=point,mask=MASK_SHOT,filter=filter})
+            return not sight.Hit or BZ.PlayerOfBody(sight.Entity)==q
+        end
+        return false
+    end
+    local ok,_,pos,ang=pcall(w.GetTrace,w,true)
+    return ok and pos and ang and aimedRay(pos,ang:Forward())
+end
+
+local function auto(w)
+    if type(w.Drum)=='table' or (w.NumBullet or 1)>1 or (w.IsPistolHoldType and w:IsPistolHoldType()) then return false end
+    local primary=w.Primary
+    if primary.RealAutomatic~=nil then return primary.RealAutomatic==true end
+    if primary.Automatic~=nil then return primary.Automatic==true end
+    local stored=weapons.GetStored(w:GetClass())
+    return stored and stored.Primary and stored.Primary.Automatic==true
 end
 
 W.Register{id='friendly_fire',category='context',tier=3,min=60,short=true,cooldown=C.FriendGap,trigger='friendly',
     check=function(x)
-        if (x.v.friendUntil or 0)>x.now then return false,'participant cooldown' end
+        if not x.force and (x.v.friendUntil or 0)>x.now then return false,'participant cooldown' end
         local r=x.v.pending
         if x.trigger=='friendly' then
             local b=x.plan
-            if not b or not eligible(x.a,b.p,x.now,r) or not aimed(b.p,b.w,x.p,x.now) then return false,'aim lost' end
+            if not b or not IsValid(b.w) or b.w:Clip1()~=b.clip or not eligible(x.a,b.p,x.now,r) or not aimed(b.p,b.w,x.p,x.now) then return false,'aim lost' end
             return true,b
         end
-        if not x.actor and not x.force then return false,'waiting for third party equip' end
+        if not x.actor and not x.force then return false,'waiting for third party aim' end
+        local rejects={}
         for _,p in ipairs(x.actor and {x.actor} or player.GetAll()) do
-            if eligible(x.a,p,x.now) then
+            local ok,why=eligible(x.a,p,x.now,x.force and {force=true} or nil)
+            if ok and (x.force or aimed(p,p:GetActiveWeapon(),x.p,x.now)) then
                 local w=p:GetActiveWeapon()
                 return true,{p=p,w=w,clip=w:Clip1()}
             end
+            if p~=x.a.owner and p~=x.a.q then rejects[#rejects+1]=tostring(p:UserID())..': '..(why or 'not aiming') end
         end
-        return false,'no eligible third party / conflict, range or unsupported HG'
+        return false,'no eligible third party / '..(#rejects>0 and table.concat(rejects,', ') or 'need third player')
     end,
     arm=function(r)
-        local d=W.draws[r.obj.p]
-        r.expires=(not r.force and d and d.confirmed or CurTime())+C.FriendWindow
+        r.expires=CurTime()+C.FriendWindow
         W.assists[r.obj.p]=r
         return true
     end,
@@ -104,17 +129,34 @@ W.Register{id='friendly_fire',category='context',tier=3,min=60,short=true,cooldo
     end,
     invalid=function(r) return not eligible(r.a,r.obj.p,CurTime(),r) end,
     run=function(x,b)
-        -- One native HG action. Neither a command, a view angle nor a
-        -- GetTrace result is rewritten. Only synchronous FireLuaBullets.
+        -- Native action, no command, camera angle or GetTrace rewrite.
+        -- Subsequent automatic rounds run through StepBursts.
         W.Unguard(b.p)
         W.artificial[b.p]=true
-        local ok,err=pcall(b.w.PrimaryAttack,b.w,true)
+        W.artificialFlights[b.p]={target=x.a.q,weapon=b.w,expires=x.now+1.2}
+        local ok,result=pcall(W.ArtificialShot,b.p,b.w,x.now)
         W.artificial[b.p]=nil
-        if not ok then error(err) end
-        if not IsValid(b.w) or b.w:Clip1()~=b.clip-1 then return false end
+        if not IsValid(b.w) then return false end
+        if ok and result==false and b.w:Clip1()==b.clip then
+            -- Actual usercmd injection only when the native invocation failed
+            -- without consuming a round. Never fire twice after a partial call.
+            local automatic=auto(b.w)
+            W.friendInput[b.p]={w=b.w,a=x.a,left=automatic and math.min(3,b.clip) or 1,shots=0,expires=x.now+2.5,next=x.now,force=x.force}
+            x.v.friendUntil=x.now+C.FriendGap
+            W.Victim(b.p).friendUntil=x.now+C.FriendActorGap
+            x.a.reaction='friendly_fire / native refused, input queued'
+            return true
+        end
+        if not ok or b.w:Clip1()~=b.clip-1 then return false end
         x.v.friendUntil=x.now+C.FriendGap
         local actor=W.Victim(b.p)
-        actor.friendUntil=x.v.friendUntil
+        actor.friendUntil=x.now+C.FriendActorGap
+        local primary=b.w.Primary
+        local automatic=auto(b.w)
+        if automatic and b.w:Clip1()>0 then
+            W.bursts[b.p]={w=b.w,a=x.a,left=math.min(2,b.w:Clip1()),expires=x.now+2,next=x.now+math.max(0.05,tonumber(primary.Wait) or 0.1),shots=1,force=x.force}
+        end
+        x.a.reaction="friendly_fire / 1 shot"
         actor.gap=x.now+C.MinGap
         return true
     end}
@@ -124,31 +166,39 @@ local function draw(p,now)
     for _,s in pairs(W.owners) do
         for _,a in pairs(s.pairs) do
             if a.score>=60 and a.active and a.defense<=now and (not best or a.score>best.score)
-                and eligible(a,p,now) and W.Allowed(a,W.Victim(a.q),now) then best=a end
+                and eligible(a,p,now) and aimed(p,p:GetActiveWeapon(),a.q,now) and W.Allowed(a,W.Victim(a.q),now,false,'friendly',true) then best=a end
         end
     end
-    if best and math.random()<C.FriendChance then
-        W.Attempt(best,W.Victim(best.q),now,'friendly_fire',false,nil,p)
+    if best and aimed(p,p:GetActiveWeapon(),best.q,now) and (best.score>=95 or math.random()<C.FriendChance) then
+        local v=W.Victim(best.q)
+        if (v.cool.friendly_fire or 0)<=now and not v.pending then
+            if W.Attempt(best,v,now,'friendly_fire',false,nil,p) then W.Trigger(best.q,'friendly') end
+        end
     end
 end
 
 local function medicalInput(p,w,cmd,now,equipped)
     local m=W.meds[p]
-    if not m or m.w~=w then m={w=w}; W.meds[p]=m end
+    if not m or m.w~=w then m={w=w}; W.meds[p]=m; equipped=true end
     local use=cmd.KeyDown and (cmd:KeyDown(IN_ATTACK) or cmd:KeyDown(IN_ATTACK2))
     local pressing=use and not m.held
     m.held=use
-    if (equipped or pressing) and (m.next or 0)<=now then
+    if (equipped or pressing) and not (m.dropping and m.dropping>now) and (pressing or (m.next or 0)<=now) then
         m.next=now+0.35
         local best
         for _,s in pairs(W.owners) do
             local a=s.pairs[p]
-            if a and a.active and a.score>=30 and (not best or a.score>best.score) and W.Allowed(a,W.Victim(p),now) then best=a end
+            if a and a.active and a.score>=30 and (not best or a.score>best.score) and W.Allowed(a,W.Victim(p),now,false,'medicine',true) then best=a end
         end
-        local chance=pressing and injured(p.organism) and 0.78 or pressing and 0.48 or 0.3
-        if best and math.random()<chance then
+        local chance=pressing and (injured(p.organism) and 0.97 or 0.9) or 0.65
+        if best and (best.score>=75 or math.random()<chance) then
             m.action=true
-            W.Attempt(best,W.Victim(p),now,'medicine_drop')
+            local v=W.Victim(p)
+            if (v.cool.medicine_drop or 0)<=now then
+                if v.pending and not v.pending.force then W.Cancel(v.pending.a,'medical use') end
+                if W.assists[p] then W.Cancel(W.assists[p].a,'medical use') end
+                W.Attempt(best,v,now,'medicine_drop',false,'medicine',nil,nil,true)
+            end
             m.action=nil
         end
     end
@@ -170,13 +220,16 @@ function W.ContextCommand(p,cmd,now)
         if W.Gun(w) then d.expires=now+C.FriendWindow end
     end
     if d and d.confirmed and not equipped then W.draws[p]=nil end
-    if equipped and w.deploy then return end
+    if equipped and w.deploy and not medicine(w) then return end
     if equipped then
         W.held[p]=w
-        if W.Gun(w) then draw(p,now) end
+
         W.draws[p]=nil
     end
     if medicine(w) then medicalInput(p,w,cmd,now,equipped) else W.meds[p]=nil end
+    if W.Gun(w) and cmd.KeyDown and not cmd:KeyDown(IN_ATTACK) and not cmd:KeyDown(IN_USE) and not W.assists[p] and not W.bursts[p] and not W.friendInput[p] and (W.friendScan[p] or 0)<=now then
+        W.friendScan[p]=now+0.2; draw(p,now)
+    end
     local r=W.assists[p]
     if not r or (r.checkAt or 0)>now then return end
     r.checkAt=now+0.05
@@ -184,4 +237,79 @@ function W.ContextCommand(p,cmd,now)
     elseif not (cmd.KeyDown and (cmd:KeyDown(IN_ATTACK) or cmd:KeyDown(IN_USE))) and aimed(p,w,r.a.q,now) then
         W.Trigger(r.a.q,'friendly')
     end
+end
+
+local function liveBurst(p,r,now)
+    local a,w=r.a,r.w
+    local s=W.owners[a.owner]
+    local v=W.victims[p]
+    return now<r.expires and W.Live(p) and W.Live(a.q) and W.Live(a.owner)
+        and s and s.pairs[a.q]==a and (r.force and W.Debugging() or (not r.force and a.active and a.defense<=now))
+        and not W.Forced(p,now) and not W.Immobile(p,now) and not W.FateLocked(p)
+        and not W.Forced(a.q,now) and not W.Immobile(a.q,now) and not W.Forced(a.owner,now)
+        and (r.force or not conflict(p,a.q,now)) and p:GetPos():DistToSqr(a.q:GetPos())<=C.FriendRadius^2
+        and IsValid(w) and w:GetOwner()==p and p:GetActiveWeapon()==w and not w.reload and not w.deploy
+        and not (v and v.jam and v.jam.weapon==w and v.jam.ends>now)
+end
+
+function W.StepBursts(now)
+    for p,r in pairs(W.bursts) do
+        local w=r.w
+        if not liveBurst(p,r,now) or p:KeyDown(IN_ATTACK) or p:KeyDown(IN_USE) or w:Clip1()<=0
+            or now>=r.next and W.ArtificialReady(w,now) and not aimed(p,w,r.a.q,now) then
+            W.bursts[p]=nil
+        elseif now>=r.next and W.ArtificialReady(w,now) then
+            local clip=w:Clip1()
+            W.Unguard(p); W.artificial[p]=true
+            W.artificialFlights[p]={target=r.a.q,weapon=w,expires=now+1.2}
+            local ok,result=pcall(W.ArtificialShot,p,w,now)
+            W.artificial[p]=nil
+            if not ok or not result or not IsValid(w) or w:Clip1()~=clip-1 then W.bursts[p]=nil
+            else
+                r.left=r.left-1; r.shots=r.shots+1
+                r.a.reaction='friendly_fire / '..r.shots..' shots'
+                r.next=now+math.max(0.05,tonumber(w.Primary.Wait) or 0.1)
+                if r.left<=0 then W.bursts[p]=nil end
+            end
+        end
+    end
+end
+
+function W.InputArtificial(p,now)
+    local r=W.friendInput and W.friendInput[p]
+    return r and r.sent and now<=r.sent+0.25
+end
+function W.StepFriendlyInput(now)
+    for p,r in pairs(W.friendInput) do
+        local w=r.w
+        if not liveBurst(p,r,now) then
+            r.a.reaction='friendly_fire / input expired after '..r.shots..' shots'; W.friendInput[p]=nil
+        elseif r.sent then
+            local spent=r.clip-w:Clip1()
+            if spent>0 then
+                r.shots=r.shots+spent; r.left=r.left-spent; r.sent=nil
+                r.next=now+math.max(0.07,tonumber(w.Primary.Wait) or 0.1)
+                r.a.reaction='friendly_fire / verified '..r.shots..' input shots'
+                W.WeaponSync(p,w,0,false)
+                if r.left<=0 then W.friendInput[p]=nil end
+            elseif now-r.sent>0.15 then
+                r.a.reaction='friendly_fire / input refused, no round spent'
+                W.friendInput[p]=nil
+            end
+        end
+    end
+end
+function W.FriendlyInput(p,cmd,now)
+    local r=W.friendInput[p]
+    if not r or not cmd.AddKey or not liveBurst(p,r,now) then return false end
+    if cmd:KeyDown(IN_ATTACK) or cmd:KeyDown(IN_USE) then W.friendInput[p]=nil; return false end
+    if r.sent or now<r.next or now>=r.expires or not W.ArtificialReady(r.w,now) then return false end
+    if not aimed(p,r.w,r.a.q,now) then W.friendInput[p]=nil; return false end
+    local v=W.Victim(p)
+    if v.jam then return false end -- don't manufacture bullets through a jam
+    W.Unguard(p)
+    W.artificialFlights[p]={target=r.a.q,weapon=r.w,expires=now+1.2}
+    r.clip=r.w:Clip1(); r.sent=now
+    cmd:AddKey(IN_ATTACK)
+    return true
 end

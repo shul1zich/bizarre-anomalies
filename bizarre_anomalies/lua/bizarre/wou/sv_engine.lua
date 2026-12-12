@@ -34,15 +34,15 @@ function W.Cancel(a,reason)
     if reason then a.cancel=r.e.id..' / '..reason end
 end
 
-function W.Allowed(a,v,now,force,reaction)
+function W.Allowed(a,v,now,force,reaction,urgent)
     local s=W.owners[a.owner]
     if not s or s.pairs[a.q]~=a or not W.Live(a.owner) or not W.Live(a.q)
         or not W.Authorized(s) then return false,'gone' end
     if force and not W.Debugging() then return false,'debug disabled' end
-    if not force and (not a.active or a.defense>now or (not reaction and not W.Band(a.score))) then return false,'inactive' end
+    if not force and (not a.awakened or not a.active or a.defense>now or (not reaction and not W.Band(a.score))) then return false,'inactive' end
     if W.Forced(a.owner,now) or W.Forced(a.q,now) or W.Immobile(a.q,now)
-        or v.down or (not force and v.safe>now) then return false,'protected' end
-    if (not force and v.gap>now) or v.running then return false,'victim cooldown' end
+        or v.down or (not force and not urgent and v.safe>now) then return false,'protected' end
+    if (not force and not urgent and not reaction and v.gap>now) or v.running then return false,'victim cooldown' end
     if v.pending and v.pending.a~=a then return false,'reserved' end
     return true
 end
@@ -57,8 +57,8 @@ end
 
 local function check(e,x,force)
     local a,v=x.a,x.v
-    if x.exclude==e then return nil,'failed validation' end
-    if not force then
+    if x.exclude and x.exclude[e] then return nil,'failed validation' end
+    if not force and not x.urgent then
         local counter=x.reaction=='melee' and e.id=='loss_of_balance'
         if not counter and (e.min>a.score or W.Band(a.score).weights[e.tier]==0) then return nil,'tier' end
         if e.tier==4 and v.critical>x.now then return nil,'critical cooldown' end
@@ -104,7 +104,8 @@ function W.Choose(x)
     local debug=W.Debugging() and {} or nil
     a.options=debug
     for _,e in ipairs(W.events) do
-        local c,reason=check(e,x)
+        local c,reason
+        if (e.trigger and e.trigger~='landing') or e.id=='medicine_drop' then reason='reactive only' else c,reason=check(e,x) end
         if debug then debug[#debug+1]=e.id..'='..(c and 'ok' or tostring(reason)) end
         if c then
             local g=groups[e.tier] or {items={},total=0,weight=band.weights[e.tier]}
@@ -150,10 +151,10 @@ end
 
 local function execute(r,trigger)
     local a,v,e,now=r.a,r.v,r.e,CurTime()
-    local ok,why=W.Allowed(a,v,now,r.force,r.reaction)
+    local ok,why=W.Allowed(a,v,now,r.force,r.reaction,r.urgent)
     if not ok then W.Cancel(a,why); return false,why end
     local x=context(a,v,now,trigger)
-    x.reaction=r.reaction; x.force=r.force; x.plan=r.obj
+    x.reaction=r.reaction; x.force=r.force; x.plan=r.obj; x.urgent=r.urgent
     local valid,reason=check(e,x,r.force)
     if not valid or (r.obj~=nil and r.obj~=valid.obj) or (e.trigger and trigger~=e.trigger) then
         W.Cancel(a,reason or 'changed')
@@ -170,18 +171,20 @@ local function execute(r,trigger)
     if not result then a.cancel=e.id..' / execution refused'; return false,'execution refused' end
     remember(v,e,now)
     remember(a,e,now)
-    v.gap=now+C.MinGap
-    if e.tier==4 then v.critical=now+C.CriticalGap end
+    if not r.reaction then
+        v.gap=now+C.MinGap
+        if e.tier==4 then v.critical=now+C.CriticalGap end
+        schedule(a,now)
+    end
     a.chosen=e.id
-    schedule(a,now)
     return true
 end
 
 local function stale(r,now)
     if r.expires<=now then return 'timeout' end
     if r.weapon and (not IsValid(r.weapon) or r.weapon~=r.a.q:GetActiveWeapon()
-        or r.weapon:GetOwner()~=r.a.q or r.weapon:Clip1()~=r.clip
-        or r.weapon.drawBullet~=r.chamber or r.weapon.reload) then return 'weapon changed' end
+        or r.weapon:GetOwner()~=r.a.q or r.weapon:Clip1()<=0 or r.weapon.reload or r.weapon:Clip1()~=r.clip
+        or r.weapon.drawBullet~=r.chamber) then return 'weapon changed' end
     if r.e.invalid and r.e.invalid(r) then return 'context expired' end
     local a=r.a
     if not r.force and W.Live(a.q) and W.Live(a.owner) then
@@ -191,7 +194,7 @@ local function stale(r,now)
             return 'retreat'
         end
     end
-    local ok,why=W.Allowed(r.a,r.v,now,r.force)
+    local ok,why=W.Allowed(r.a,r.v,now,r.force,r.reaction,r.urgent)
     if not ok then return why end
 end
 
@@ -204,11 +207,11 @@ function W.Trigger(q,kind)
     return execute(r,kind)
 end
 
-function W.Attempt(a,v,now,requested,force,reaction,actor,exclude)
-    local ok,reason=W.Allowed(a,v,now,force,reaction)
+function W.Attempt(a,v,now,requested,force,reaction,actor,exclude,urgent)
+    local ok,reason=W.Allowed(a,v,now,force,reaction,urgent)
     if not ok or v.pending or W.assists[a.q] then return false,reason or 'reserved' end
     local x=context(a,v,now,reaction)
-    x.reaction=reaction; x.force=force; x.actor=actor; x.exclude=exclude
+    x.reaction=reaction; x.force=force; x.actor=actor; x.exclude=exclude; x.urgent=urgent
     local c
     if requested then
         local event=W.registry[requested]
@@ -218,14 +221,15 @@ function W.Attempt(a,v,now,requested,force,reaction,actor,exclude)
     else c=W.Choose(x) end
     if not c then return false,reason or 'no suitable event' end
     local e=c.e
-    local r={a=a,v=v,e=e,obj=c.obj,expires=now+C.Pending,force=force,reaction=reaction}
+    local r={a=a,v=v,e=e,obj=c.obj,expires=now+C.Pending,force=force,reaction=reaction,urgent=urgent}
     if reaction and e.trigger==reaction then return execute(r,reaction) end
     if not e.trigger then
         local ran,why=execute(r)
-        if not ran and not requested and not exclude and e.physical and why=='execution refused' then
-            -- A final VPhysics mass/bounds check can still veto a plan.
-            -- At most one alternate draw, never a forced substitute.
-            return W.Attempt(a,v,now,nil,false,nil,nil,e)
+        if not ran and not requested and (why=='execution refused' or why=='adapter error') then
+            local excluded=exclude or {}
+            excluded[e]=true
+            local count=0; for _ in pairs(excluded) do count=count+1 end
+            if count<3 then return W.Attempt(a,v,now,nil,false,nil,nil,excluded) end
         end
         return ran,why
     end
@@ -234,6 +238,7 @@ function W.Attempt(a,v,now,requested,force,reaction,actor,exclude)
         W.Unguard(a.q)
         r.weapon=x.w; r.clip=x.w:Clip1(); r.chamber=x.w.drawBullet
     end
+    if e.trigger=='landing' then r.expires=now+1.2 end
     v.pending=r
     if e.arm then
         local ran,armed=pcall(e.arm,r)
@@ -289,6 +294,20 @@ function W.StepPair(a,now)
         return
     end
     schedule(a,now)
-    local chance=boosted and C.FateChance or C.Chance
-    if chance>=1 or math.random()<chance then W.Attempt(a,v,now) end
+    if v.struck and (v.struckUntil or 0)>now and a.score>=100 and math.random()<0.15
+        and W.Attempt(a,v,now,'explosive_accident') then return end
+    local chance=(boosted or a.score>=75) and 1 or C.Chance
+    if chance>=1 or math.random()<chance then
+        local ok
+        if a.score>=75 and math.random()<0.85 then
+            -- Independent, frequent physical trouble; try feasible serious events first.
+            local ids=a.score>=95 and {'road_accident','loose_weapon','unfortunate_discharge','flying_disaster','heavy_object_fall','chain_reaction','rolling_object'} or {'flying_disaster','loose_weapon','unfortunate_discharge','chain_reaction','rolling_object'}
+            local offset=math.random(#ids)
+            for i=1,#ids do
+                ok=W.Attempt(a,v,now,ids[(offset+i-2)%#ids+1]); if ok then break end
+            end
+        end
+        if not ok then ok=W.Attempt(a,v,now) end
+        if not ok then a.due=now+0.65 end
+    end
 end

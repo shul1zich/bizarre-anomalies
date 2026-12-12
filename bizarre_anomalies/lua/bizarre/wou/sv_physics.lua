@@ -2,11 +2,18 @@
 -- to nearby entities are cached. A launched body is never steered again.
 local W,C=BZ.WOU,BZ.WOUConfig
 local up=Vector(0,0,1)
+function W.Finite(v,limit)
+    return isvector(v) and math.abs(v.x)<=limit and math.abs(v.y)<=limit and math.abs(v.z)<=limit
+end
+function W.EdictRoom()
+    return not ents.GetEdictCount or ents.GetEdictCount()<C.EdictCeiling
+end
 local models={
     small={{'props_junk/garbage_glassbottle003a',10},{'props_debris/concrete_chunk05g',11},
         {'props_junk/metal_paintcan001a',13},{'props_junk/garbage_metalcan001a',9}},
     medium={{'props_c17/chair02a',26},{'props_vehicles/tire001c_car',22},
         {'props_junk/wood_crate001a',23},{'props_c17/oildrum001',26}},
+    roll={{'props_vehicles/tire001c_car',22},{'props_junk/watermelon01',13}},
     heavy={{'props_c17/furniturefridge001a',44},{'props_wasteland/laundry_washer003',36},
         {'props_c17/furniturewashingmachine001a',35},{'props_wasteland/controlroom_filecabinet002a',37}},
     car={{'props_vehicles/car004a_physics',120},{'props_vehicles/car002a_physics',120},
@@ -77,12 +84,12 @@ local function traffic(x,a,b,t0,t1,radius)
     return false
 end
 
-local function arc(x,b,goal,dt,target)
+local function arc(x,b,goal,dt)
     local g=W.Gravity()
     local velocity=(goal-b.pos-g*(0.5*dt*dt))*(1/dt)
-    if velocity:LengthSqr()>850^2 then return nil,'excess velocity' end
+    if not W.Finite(velocity,1150) or velocity:LengthSqr()>1150^2 then return nil,'excess velocity' end
     local from=b.pos
-    local filter={target or x.p,b.ent}
+    local filter={x.p,b.ent}
     local radius=math.max(b.half.x,b.half.y)
     for i=1,5 do
         local t=i*dt/5
@@ -106,81 +113,67 @@ local function peripheral(x,i)
     return (side*(i==4 and 1 or -1)-f):GetNormalized()
 end
 
--- Two bodies, one impulse. The first has to physically reach the second.
-local function route(x,kind,b,i,second)
+local function route(x,kind,b,i)
     local fall=kind=='falling_object' or kind=='heavy_object_fall'
-    local chain=kind=='chain_reaction'
-    local intercept=kind=='return_to_sender'
     local size=math.max(b.half.x,b.half.y,b.half.z)
     local pos=x.p:WorldSpaceCenter()
+    if not W.Finite(pos,32768) or not W.Finite(x.vel,5000) or not W.Finite(b.half,160) then return nil,'invalid geometry' end
     local dir=peripheral(x,i)
     local t=0.38
-    local goal,target
-    if intercept then
-        local g=x.v.throw
-        if not g or not IsValid(g.ent) then return nil,'no live throw' end
-        t=math.Clamp(g.time*0.52,0.17,0.38)
-        if t>=g.time then return nil,'too late' end
-        target=g.ent
-        goal=g.pos+g.vel*t+W.Gravity()*(0.5*t*t)
-        if not b.pos then
-            local lateral=Vector(-g.dir.y,g.dir.x,0):GetNormalized()*(i%2==1 and 1 or -1)
-            b.pos=goal+lateral*(t*710)+g.dir*12+up*(t*275)
-            if i>=3 then b.pos=goal+up*(t*460)+lateral*(t*525)-g.dir*(t*290) end
-        end
+    local goal
+    if kind=='rolling_object' then
+        if not x.ground then return nil,'no footing' end
+        local start=b.pos or x.pos+dir*(i<=2 and 154 or 99)+up*(size+12)
+        local floor=support(start,size+36,b.ent)
+        if not floor or math.abs(floor.HitPos.z-x.pos.z)>9 then return nil,'no level floor' end
+        if not b.pos then b.pos=floor.HitPos+up*(b.half.z+3) end
+        goal=forecast(x,0.37)
+        goal=Vector(goal.x,goal.y,b.pos.z)
+        local delta=goal-b.pos
+        local d=delta:Length()
+        if d<48 or d>260 or not clear(b.pos,goal,b.half,{x.p,b.ent})
+            or traffic(x,b.pos,goal,0,0.37,size) then return nil,'rolling path blocked' end
+        b.velocity=delta:GetNormalized()*math.min(d/0.37,480)
+        local forward=b.velocity:GetNormalized()
+        b.spin=Vector(-forward.y,forward.x,0)*math.min(900,math.deg(b.velocity:Length()/size))
+        return b
     elseif fall then
         if not b.pos then
-            local height=(i<=2 and 170 or 98)+size
-            b.pos=x.pos+up*height+dir*(size+24)
+            local height=(i<=2 and 195 or i==3 and 126 or 92)+b.half.z
+            b.pos=x.pos+up*height+dir*(i>=4 and 10 or size+18)
         end
         local dz=b.pos.z-pos.z
         if dz<50 or dz>260 or W.Gravity().z>=-1 then return nil,'height' end
         t=math.sqrt(2*dz/-W.Gravity().z)
-        if t>C.Horizon then return nil,'fall time' end
+        if t>1.2 then return nil,'fall time' end
         goal=forecast(x,t)
         if (goal-b.pos):Length2D()>t*330 then return nil,'fall lateral speed' end
-    elseif chain and not second then
-        if not b.pos then
-            local point=x.pos+dir*112+Vector(x.vel.x,x.vel.y,0)*0.26
-            local floor=support(point+up*60,110,x.p)
-            if not floor then return nil,'no support for second body' end
-            b.pos=floor.HitPos+up*(b.half.z+3)
-        end
-        if b.pos:DistToSqr(pos)<60^2 or b.pos:DistToSqr(pos)>215^2 then return nil,'second body distance' end
-        local to=forecast(x,0.54)
-        if not clear(b.pos,to,b.half,{x.p,b.ent}) or traffic(x,b.pos,to,0.28,0.54,size) then return nil,'second path' end
-        b.axis=(b.pos-to):GetNormalized()
-    elseif chain then
-        t=0.28; goal=second.pos; target=second.ent
-        if not b.pos then b.pos=goal+second.axis*115+up*48 end
-        if b.pos:DistToSqr(goal)<64^2 or (b.pos-goal):GetNormalized():Dot(second.axis)<0.68 then return nil,'chain angle' end
     else
-        if not b.pos then b.pos=pos+dir*(i<=2 and 198 or 116)+up*(size+8) end
+        if not b.pos then b.pos=pos+dir*(i<=2 and 198 or 92)+up*(size+8) end
         local dist=(b.pos-pos):Length()
         if dist<55 then return nil,'too close' end
-        t=math.Clamp(dist/590,0.26,C.Horizon)
+        t=math.Clamp(dist/(x.a.score>=95 and 720 or 590),0.20,C.Horizon)
         goal=forecast(x,t)
     end
     if not b.ent then
         local delta=b.pos-x.p:EyePos()
-        if delta:Length()<size+58 or x.p:GetAimVector():Dot(delta:GetNormalized())>(intercept and 0.68 or 0.57) then return nil,'in view' end
-        if not support(b.pos,410,x.p) or not clear(b.pos,b.pos,b.half) then return nil,'no free supported origin' end
+        if delta:Length()<size+30 then return nil,'too close' end
+        if not clear(b.pos,b.pos,b.half) then return nil,'no free supported origin' end
     end
-    if chain and not second then return b end
-    return arc(x,b,goal,t,target)
+    return arc(x,b,goal,t)
 end
 
-local function source(x,kind,second)
+local function source(x,kind)
     local heavy=kind=='heavy_object_fall'
-    local strong=kind=='flying_disaster' and x.a.score>=75
-    local pool=heavy and models.heavy or strong and models.medium or models.small
-    local min,max=heavy and 30 or 0.35,heavy and 170 or strong and 55 or 18
+    local strong=kind=='flying_disaster' or kind=='chain_reaction' or kind=='rolling_object'
+    local pool=kind=='rolling_object' and models.roll or heavy and models.heavy or strong and models.medium or models.small
+    local min,max=heavy and 15 or strong and 3 or 0.35,heavy and 170 or strong and 85 or 18
     local tried,why=0,'no suitable source'
     local list=W.World(x.v,x.now,W.Boosted(x.a,x.now))
     for index,e in ipairs(list) do
         if index>C.MaxChecks or tried>=4 then break end
         local ph,origin=W.FreeObject(e,x)
-        if ph and (not second or e~=second.ent) and ph:GetMass()>=min and ph:GetMass()<=max and e:BoundingRadius()<=68 then
+        if ph and (kind~='rolling_object' or (e:GetModel() or ''):find('tire',1,true)) and ph:GetMass()>=min and ph:GetMass()<=max and e:BoundingRadius()<=68 then
             if not W.PathBudget(x.now) then return nil,'path budget' end
             tried=tried+1
             local size=math.max(1,e:BoundingRadius()*0.48)
@@ -191,18 +184,18 @@ local function source(x,kind,second)
             end
             local b={pos=e:WorldSpaceCenter(),ent=e,origin=origin,half=half,min=min,max=max}
             local plan
-            plan,why=route(x,kind,b,1,second)
+            plan,why=route(x,kind,b,1)
             if plan then return plan end
         end
     end
-    if not W.FlightRoom(x,1+(second and second.model and 1 or 0)) then return nil,'temporary prop limit' end
+    if not W.FlightRoom(x,1) then return nil,'temporary prop limit' end
     local offset=math.random(#pool)
-    for i=1,5 do
-        local model=dimensions(pool[(offset+i-1)%#pool+1])
+    for i=1,(strong and kind~='rolling_object' and 8 or 5) do
+        local model=i>5 and dimensions(models.small[i-5]) or dimensions(pool[(offset+i-1)%#pool+1])
         if model then
             if not W.PathBudget(x.now) then return nil,'path budget' end
             local plan
-            plan,why=route(x,kind,{model=model,half=model.half,origin='temporary',min=min,max=max},i,second)
+            plan,why=route(x,kind,{model=model,half=model.half,origin='temporary',min=i>5 and 0.35 or min,max=max},i>5 and i-3 or i)
             if plan then return plan end
         else why='model unavailable' end
     end
@@ -210,6 +203,7 @@ local function source(x,kind,second)
 end
 
 local function road(x)
+    if not W.Finite(x.pos,32768) or not W.Finite(x.vel,5000) then return nil,'invalid road origin' end
     if not x.ground or x.p:WaterLevel()>0 or not hg.Fake or x.p:IsBerserk() then return nil,'not on dry ground' end
     if W.roadReady>x.now or (x.v.roadReady or 0)>x.now then return nil,'road cooldown' end
     if not W.FlightRoom(x,1) then return nil,'temporary prop limit' end
@@ -256,28 +250,41 @@ end
 
 local function physical(id,tier,min,cd,weight)
     W.Register{id=id,physical=true,category='world',tier=tier,min=min,cooldown=cd,weight=weight,
-        trigger=id=='return_to_sender' and 'grenade' or nil,
         check=function(x)
-            if id=='return_to_sender' and x.trigger~='grenade' then
-                if x.force then return true end
-                return false,'waiting for a threatening throw'
-            end
             if x.plan then return true,x.plan end
             if not W.FlightRoom(x,0) then return false,'flight limit' end
-            local b,why,second
+            local b,why
             if id=='road_accident' then b,why=road(x)
-            elseif id=='chain_reaction' then
-                second,why=source(x,id)
-                if second then b,why=source(x,id,second) end
             else b,why=source(x,id) end
             if not b then x.a.pathRefusal=id..' / '..tostring(why); return false,why end
-            return true,{b,second}
+            return true,{b}
         end,
-        run=function(x,plan) return W.Launch(x,id,plan or x.plan) end}
+        run=function(x,plan)
+            local ok=W.Launch(x,id,plan or x.plan)
+            if ok and id=='chain_reaction' then W.chains[x.p]={a=x.a,left=3,force=x.force,next=x.now+0.45,ends=x.now+3} end
+            return ok
+        end}
 end
-physical('flying_disaster',2,35,16,3.4)
+physical('flying_disaster',2,35,5,5)
 physical('falling_object',2,40,20,2.1)
-physical('heavy_object_fall',4,100,40,2)
+physical('heavy_object_fall',3,75,10,3)
 physical('road_accident',4,100,C.RoadGap,3)
-physical('return_to_sender',2,45,18,1)
-physical('chain_reaction',3,75,22,2.3)
+physical('chain_reaction',3,75,9,3.5)
+physical('rolling_object',2,40,7,2)
+
+function W.StepChains(now)
+    for p,r in pairs(W.chains) do
+        if now>=r.ends or not W.Live(p) or not W.Live(r.a.owner) or not W.owners[r.a.owner] or W.Forced(p,now) or W.Immobile(p,now)
+            or W.Forced(r.a.owner,now) or W.owners[r.a.owner].pairs[p]~=r.a
+            or (not r.force and (not r.a.active or r.a.defense>now or W.Victim(p).safe>now))
+            or (r.force and not W.Debugging()) then
+            W.chains[p]=nil
+        elseif now>=r.next then
+            r.next=now+0.45; r.left=r.left-1
+            local x={a=r.a,v=W.Victim(p),p=p,now=now,pos=p:GetPos(),vel=p:GetVelocity(),ground=p:IsOnGround()}
+            local plan=source(x,'chain_reaction')
+            if plan then W.Launch(x,'chain_reaction',{plan}) end
+            if r.left<=0 then W.chains[p]=nil end
+        end
+    end
+end

@@ -37,7 +37,7 @@ function W.Unmark(s)
     a.equipped=nil
     a.switch=nil
     a.nextDraw=nil
-    a.retired=nil
+    if not a.awakened then a.retired=nil end
     a.dormant=nil
     s.mark=nil
 end
@@ -48,15 +48,9 @@ function W.Mark(s,a,now)
     a.markUntil=now+C.MarkDuration
     a.markStart=now
     a.held=a.q:GetActiveWeapon()
-    a.retired=nil
-    a.stop=nil
-    change(a,C.MarkBonus,'mark',now)
-    -- A close target is immediately eligible. At range wait for evidence.
-    if not W.Immobile(a.q,now) and BZ.Body(a.q):WorldSpaceCenter():DistToSqr(BZ.Body(s.p):WorldSpaceCenter())<=C.Near^2 then
-        a.active=true
-        a.stop=nil
+    if not a.awakened then
+        a.score=0; a.active=false; a.due=nil; a.reason='dormant mark'; a.dormant=true; a.stoppedAt=nil
     end
-    if a.active then W.First(a,now) else a.dormant=true end
 end
 
 -- Z-City may announce the same grant via WeaponEquip and both switch hooks,
@@ -77,7 +71,7 @@ local function armed(w)
     return W.Gun(w) or (IsValid(w) and w.ismelee2 and w:GetClass():sub(1,10)~='weapon_bz_')
 end
 function W.ObserveWeapon(a,w,now,near,blocked)
-    if not W.Marked(a,now) then return end
+    if not a.awakened then return end
     if a.equipped and a.equipped.expires<now then a.equipped=nil end
     if a.switch and a.switch.expires<now then a.switch=nil end
     if a.held==w then return end
@@ -118,6 +112,7 @@ function W.StopPursuit(a,reason)
     a.attack=0
     a.lastContact=nil
     a.stop=reason
+    a.stoppedAt=a.stoppedAt or CurTime()
     local v=W.victims[a.q]
     local testing=v and v.pending and v.pending.force
     if not testing or (reason~='disengaged' and reason~='retreat') then W.Cancel(a,reason) end
@@ -134,116 +129,72 @@ end
 
 function W.Aggression(a,byOwner,kind,now)
     if byOwner then
-        if a.defense>now or a.hostile+C.Conflict<=now then
+        if a.defense>now or (not a.active and a.hostile+C.Conflict<=now) then
             a.defense=now+C.Defense
             a.initiator='owner'
             a.hostile=-100
             a.seen=-100
             clearEvidence(a)
             W.StopPursuit(a,'self-defense')
+            a.awakened=nil; a.peak=nil; a.score=0
+            W.ClearEffects(W.Victim(a.q),a.owner)
             local s=W.owners[a.owner]
             if s and s.mark==a then W.Unmark(s); W.SendState(s) end
         end
         return
     end
     if a.defense>now then return false,'self-defense' end
-    local first=a.attack<=now and not a.first
-    a.dormant=nil
-    a.initiator='pursuer'
-    a.hostile=now
-    a.attack=now+C.Aggression
-    a.active=true
-    a.retired=nil
-    a.stop=nil
-    local credited=false
-    if (kind=='shot' or kind=='shotHit') and (a.nextShot or 0)<=now then
-        a.nextShot=now+C.Burst
-        a.shots=a.shots+1
-        change(a,C.Shot,'shot',now)
-        credited=true
+    local first=not a.awakened
+    local marked=W.Marked(a,now)
+    local previous=a.lastAttackAt or -100
+    a.awakened=true; a.dormant=nil; a.initiator='pursuer'
+    a.hostile=now; a.attack=now+C.Aggression; a.active=true; a.retired=nil; a.stop=nil; a.stoppedAt=nil
+    a.activation=kind
+    if first then
+        change(a,(marked and 60 or 100)-a.score,'awakening',now)
+        a.firstMarked=marked and now or nil
+        a.firstUnmarked=not marked and now or nil
+        a.lastAttackAt=now
+        W.First(a,now)
+    elseif now-previous>=0.35 and (kind=='shot' or kind=='swing' or not a.preview or now-a.preview>C.ProjectileLife) then
+        change(a,100-a.score,'repeat attack',now); a.lastAttackAt=now
     end
-    if (kind=='hit' or kind=='shotHit') and (a.nextHit or 0)<=now then
-        a.nextHit=now+C.Burst
-        a.hits=a.hits+1
-        change(a,C.Hit,'direct hit',now)
-        credited=true
+    if kind=='shot' or kind=='shotHit' then
+        if (a.nextShot or 0)<=now then a.shots=a.shots+1; a.nextShot=now+C.Burst end
     end
-    if first then W.First(a,now) end
-    if not credited and kind~='swing' then return false,'burst gate' end
+    if kind=='hit' or kind=='shotHit' then
+        if (a.nextHit or 0)<=now then a.hits=a.hits+1; a.nextHit=now+C.Burst end
+    end
+    a.peak=math.max(a.peak or 0,a.score)
     return true
 end
 
-local function accumulate(a,key,stamp,confirmed,threshold,now,dt)
-    if not confirmed then
-        if not a[stamp] or now-a[stamp]>C.Lost then a[key]=0 end
-        return 0
-    end
-    a[stamp]=now
-    local prev=a[key]
-    a[key]=prev+dt
-    return math.max(0,a[key]-threshold)-math.max(0,prev-threshold)
-end
-
 function W.StepIntent(a,x,now,dt)
-    local marked=W.Marked(a,now)
-    if marked then dt=math.min(dt,now-a.markStart) end
-    local near=marked and x.distance and x.distance<=C.Near
-    if marked then W.ObserveWeapon(a,x.weapon,now,near,x.blocked or x.retreat) end
-    if x.blocked or a.defense>now then
-        clearEvidence(a)
-        a.seen=-100
-        W.StopPursuit(a,x.blocked or 'self-defense')
-        change(a,-C.Decay*dt,'cooling',now)
-        return
+    if not a.awakened then return end
+    if a.defense>now then W.StopPursuit(a,'self-defense'); a.retired=true; return end
+    if x.blocked then return end
+    if now-(a.stoppedAt or a.hostile)>C.Memory and not a.active then
+        a.awakened=nil; a.peak=nil; a.score=0; a.reason='forgotten'; return
     end
-    if x.visible then a.seen=now end
-    local aim=accumulate(a,'aim','lastAim',x.aim and x.visible,C.AimTime,now,dt)
-    local following=x.moving and now-a.seen<=C.Contact and not x.retreat
-    local specific=x.returned or x.matched or now-a.hostile<C.HistorySeconds
-        or (a.aim>=C.AimTime and x.aim) or (x.closing and x.focus and x.intercept)
-    if following and specific then a.lastSpecific=now end
-    if x.retreat or not following then a.lastSpecific=nil end
-    local chase=accumulate(a,'chase','lastMove',following,C.ChaseTime,now,dt)
-    local aiming=x.aim and x.visible and a.aim>=C.AimTime
-    local pursuing=following and a.lastSpecific and now-a.lastSpecific<C.Contact and a.chase>=C.ChaseTime
-    local approach=marked and following and (x.closing or pursuing)
-    if aiming or approach then a.retired=nil end
-    if x.retreat and not aiming and now-a.hostile>C.Lost then
-        a.dormant=nil
-        a.retired=marked or nil
-        W.StopPursuit(a,'retreat')
-        change(a,-C.Decay*dt,'retreat',now)
-        return
+    W.ObserveWeapon(a,x.weapon,now,x.distance and x.distance<=C.Near,x.retreat or a.retired)
+    if x.retreat and not x.aim and now-a.hostile>C.Lost then
+        a.retired=true; W.StopPursuit(a,'retreat'); change(a,-C.Decay*dt,'retreat',now); return
     end
-    local close=near and not a.retired
-    if pursuing or aiming or approach or close or a.attack>now then
-        a.dormant=nil
-        if not a.active and marked then W.First(a,now) end
-        a.active=true
-        a.stop=nil
-        a.lastContact=now
-        if marked then
-            local rate,why=0,'aggression'
-            if approach or pursuing then rate,why=C.ApproachRate,'approach'
-            elseif close and x.distance<=C.Close then rate,why=C.CloseRate,'close'
-            elseif close then rate,why=C.NearRate,'near' end
-            if close and armed(x.weapon) then rate=rate+C.ArmedRate; why=why..'+armed' end
-            local gain=rate*dt
-            if aiming then gain=gain+C.MarkAimRate*aim; why=why..'+aim' end
-            change(a,math.min(C.RateCap*dt,gain),why,now)
-        else
-            a.reason='aggression'
-            if pursuing and chase>0 then change(a,C.ChaseRate*chase,'pursuit',now) end
-            if aiming and aim>0 then change(a,C.AimRate*aim,'aim',now) end
-        end
-    elseif marked and a.dormant then
-        -- A stationary remote target has not yet joined or left a pursuit.
-        a.reason='awaiting approach'
-    elseif a.active and (marked or not a.markUntil) and now-(a.lastContact or -100)<=C.Lost then
-        a.reason='brief pause'
+    local pursuing=x.visible and x.moving and (x.closing or x.focus)
+    local close=x.distance and x.distance<=C.Near*2
+    if a.retired and (x.aim or pursuing or (close and x.moving and x.closing)) then
+        change(a,math.max(a.score,math.min(a.peak or 0,75))-a.score,'return',now)
+        a.retired=nil; a.stoppedAt=nil; a.active=true; W.First(a,now)
+    end
+    if not a.retired and (a.attack>now or x.aim or pursuing or close) then
+        a.active=true; a.stop=nil; a.stoppedAt=nil
+        local rate=(x.aim and C.MarkAimRate or 0)+(pursuing and C.ApproachRate or 0)
+        if x.distance and x.distance<=C.Near and armed(x.weapon) then rate=rate+C.ArmedRate end
+        change(a,math.min(C.RateCap,rate)*dt,'pursuit',now)
+        a.peak=math.max(a.peak or 0,a.score)
     else
-        if a.active or a.boost or a.due then W.StopPursuit(a,'disengaged') end
-        change(a,-C.Decay*dt,'disengaged',now)
+        if a.active then W.StopPursuit(a,'disengaged') end
+        a.retired=true; change(a,-C.Decay*dt,'disengaged',now)
     end
 end
 

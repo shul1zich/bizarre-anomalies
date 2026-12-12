@@ -115,11 +115,14 @@ local function installCamera()
     restoreCamera()
     cameraHook('CalcView','homigrad-view',function(_,_,_,fov,znear,zfar) return view(fov,znear,zfar) end)
     cameraHook('RenderScene','jopa',function(_,_,fov)
+        if BZ.RenderingAbilityView then return true end
         local v=view(fov); if not v then return end
         v.x=0; v.y=0; v.w=ScrW(); v.h=ScrH(); v.drawviewmodel=state.role==2 and not state.targetRag; v.drawhud=true; v.dopostprocess=true; v.drawmonitors=true
         local b=state.mode~=5 and state.b or NULL; local p=LocalPlayer(); local oldP=IsValid(p) and p.norender; local oldB=IsValid(b) and b.norender
         if IsValid(p) then p.norender=true end; if IsValid(b) then b.norender=true end
+        BZ.RenderingAbilityView=true
         local ok,err=pcall(render.RenderView,v)
+        BZ.RenderingAbilityView=nil
         if IsValid(p) then p.norender=oldP end; if IsValid(b) then b.norender=oldB end
         if not ok then ErrorNoHalt('[BZR Puppet Camera] '..tostring(err)..'\n'); restoreCamera(); return end
         return true

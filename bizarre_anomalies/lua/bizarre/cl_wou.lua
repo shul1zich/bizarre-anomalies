@@ -1,7 +1,7 @@
 local W,C=BZ.WOU,BZ.WOUConfig
 if W.ClearClient then W.ClearClient() end
 local ID='BZ.WOU'
-local owner,slow,jam
+local owner,slow,jam,compass
 local function active(p) return IsValid(p) and p==LocalPlayer() and p:Alive() end
 function W.FateLocked(p) return active(p) and owner~=nil and owner.fate>CurTime() end
 
@@ -10,7 +10,7 @@ local function stop(name)
     timer.Remove(ID..'.'..name)
 end
 local function clearOwner()
-    owner=nil
+    owner=nil; compass=nil
     hook.Remove('HUDPaint',ID)
     for _,k in ipairs({'ambient','grant','sense','fate'}) do stop(k) end
 end
@@ -20,6 +20,7 @@ function W.ClearClient()
     slow=nil; jam=nil
     hook.Remove('HG_MovementCalc_2',ID)
     hook.Remove('StartCommand',ID)
+    hook.Remove('SetupMove',ID)
     timer.Remove(ID..'.slow')
     timer.Remove(ID..'.jam')
 end
@@ -38,8 +39,15 @@ local function commands(p,cmd)
     elseif jam and jam.ends>CurTime() and jam.w==p:GetActiveWeapon() then cmd:RemoveKey(IN_ATTACK) end
 end
 local function updateCommands()
-    if jam or (owner and owner.fate>CurTime()) then hook.Add('StartCommand',ID,commands)
-    else hook.Remove('StartCommand',ID) end
+    if jam or (owner and owner.fate>CurTime()) then
+        hook.Add('StartCommand',ID,commands)
+        hook.Add('SetupMove',ID,function(p,mv,cmd)
+            if active(p) and jam and jam.ends>CurTime() and jam.w==p:GetActiveWeapon() then
+                if cmd then cmd:RemoveKey(IN_ATTACK) end
+                if mv.GetButtons and mv.SetButtons and bit then mv:SetButtons(bit.band(mv:GetButtons(),bit.bnot(IN_ATTACK))) end
+            end
+        end)
+    else hook.Remove('StartCommand',ID); hook.Remove('SetupMove',ID) end
 end
 
 net.Receive('bz_wou_cue',function()
@@ -80,7 +88,7 @@ net.Receive('bz_wou_weapon',function()
         if w.PlayAnim and w.ShouldUseFakeModel and w:ShouldUseFakeModel() then w:PlayAnim('idle',1,true) end
     end
     if w:GetOwner()~=LocalPlayer() then return end
-    if ends>0 or abort then
+    do
         w:SetClip1(clip)
         if chamber==0 then w.drawBullet=nil else w.drawBullet=chamber==1 end
     end
@@ -167,11 +175,9 @@ function W.DrawHUD()
     poly(d.core,plum)
     label('WONDER OF U','title',0,-2,paper)
     local marked=owner.mark>now
-    local stamp=marked and string.format('МЕТКА  %.1f с',owner.mark-now) or 'CALAMITY'
+    local stamp=marked and 'СКРЫТАЯ МЕТКА' or 'CALAMITY'
+    if owner.omen>now then stamp=owner.strength>0 and 'ПРЕДЧУВСТВИЕ' or 'ТИШИНА' end
     label(stamp,'sub',0,16,marked and rose or gold)
-    if marked and owner.mark-now>C.MarkDuration-1.6 then
-        label('МЕТКА НАЛОЖЕНА','clock',0,-51,gold)
-    end
     for i=-2,2 do
         local h=5-math.abs(i)*1.5
         line(i*5,-21-h,i*5,-21+h,gold)
@@ -193,27 +199,107 @@ end
 local function fade(left,length)
     return math.Clamp(math.min(left,length-left)*3,0,1)
 end
+-- Smooth only the world bearing. Apply the actual view yaw on every paint,
+-- including Z-City freelook. A tapered crescent and diamond point outwards.
+local arc={}
+for i=-16,16 do
+    local t=i/16
+    arc[#arc+1]={math.sin(t*0.62),math.cos(t*0.62),1-t*t}
+end
+local function omen(now,left)
+    if not compass then compass={yaw=owner.bearing,level=0,time=now} end
+    local c=compass
+    local dt=math.max(0,now-c.time)
+    c.time=now
+    local k=1-math.exp(-dt*13)
+    if owner.strength>0 then
+        if c.level<0.03 then c.yaw=owner.bearing end
+        c.yaw=c.yaw+math.AngleDifference(owner.bearing,c.yaw)*k
+    end
+    c.level=c.level+(owner.strength-c.level)*k
+    if c.level<0.03 then return end
+    local yaw=math.rad(math.AngleDifference(c.yaw,EyeAngles().y))
+    local u,v=-math.sin(yaw),-math.cos(yaw)
+    local cx,cy=ScrW()/2,ScrH()/2
+    local scale=math.Clamp(math.min(cx,cy)/480,0.72,1.8)
+    local breath=0.5+0.5*math.cos(left*3.4)
+    local radius=math.min(cx,cy)*0.335+scale*breath*3
+    local opacity=fade(left,C.Omen)*math.min(1,c.level)*(0.63+0.1*c.level+0.07*breath)
+    local px,py
+    for _,point in ipairs(arc) do
+        local x,y=u*point[2]-v*point[1],v*point[2]+u*point[1]
+        local xx,yy=cx+x*radius,cy+y*radius
+        if px then
+            local f=point[3]*opacity
+            surface.SetDrawColor(96,31,49,112*f)
+            surface.DrawLine(px,py,xx,yy)
+            surface.SetDrawColor(221,115,119,170*f)
+            surface.DrawLine(px+x*scale,py+y*scale,xx+x*scale,yy+y*scale)
+            surface.SetDrawColor(255,219,157,235*f*f)
+            surface.DrawLine(px+x*scale*2,py+y*scale*2,xx+x*scale*2,yy+y*scale*2)
+        end
+        px,py=xx,yy
+    end
+    local x,y=cx+u*(radius+10*scale),cy+v*(radius+10*scale)
+    surface.SetDrawColor(255,222,163,255*opacity)
+    for side=-1,1,2 do
+        local dx,dy=-v*side*5*scale,u*side*5*scale
+        surface.DrawLine(x+dx,y+dy,x+u*10*scale,y+v*10*scale)
+        surface.DrawLine(x+dx,y+dy,x-u*5*scale,y-v*5*scale)
+    end
+end
 local function atmosphere()
     local p=LocalPlayer()
     if not active(p) then clearOwner(); updateCommands(); return end
     local now=CurTime()
     local f,o=owner.fate-now,owner.omen-now
-    if f<=0 and o<=0 then hook.Remove('HUDPaint',ID); updateCommands(); return end
+    if f<=0 and o<=0 then compass=nil; hook.Remove('HUDPaint',ID); updateCommands(); return end
     if f>0 then
         local strength=fade(f,C.Fate)*(18+4*math.cos(f*2))
         edge(1,strength); edge(3,strength)
     elseif owner.fate~=0 then owner.fate=0; updateCommands() end
-    if o>0 and owner.sector>0 then
-        edge(owner.sector,fade(o,C.Omen)*(12+owner.strength*11)*(1+0.18*math.cos(o*4)))
-    end
+    if o>0 then omen(now,o) else compass=nil end
 end
 net.Receive('bz_wou_state',function()
     if not net.ReadBool() then clearOwner(); updateCommands(); return end
     owner={omen=net.ReadFloat(),omenCD=net.ReadFloat(),fate=net.ReadFloat(),fateCD=net.ReadFloat(),
-        sector=net.ReadUInt(3),strength=net.ReadUInt(2),mark=net.ReadFloat()}
+        strength=net.ReadUInt(2),mark=net.ReadFloat(),bearing=net.ReadFloat()}
     if owner.fate<=CurTime() then stop('fate') end
-    if owner.omen<=CurTime() then stop('sense') end
+    if owner.omen<=CurTime() then stop('sense'); compass=nil end
     if math.max(owner.omen,owner.fate)>CurTime() then hook.Add('HUDPaint',ID,atmosphere)
     else hook.Remove('HUDPaint',ID) end
     updateCommands()
 end)
+
+-- Z-City DrawAmmoMetods.Default calls owner:GetAmmoCount directly. A dropped
+-- or NPC-owned SWEP may still render during a RenderView / ownership transition.
+W.guardedAmmo=W.guardedAmmo or setmetatable({},{__mode='k'})
+local guardedAmmo=W.guardedAmmo
+W.ammoWrappers=W.ammoWrappers or setmetatable({},{__mode='k'})
+local wrapped=W.ammoWrappers
+local function guardAmmo(def)
+        local methods=def and def.DrawAmmoMetods
+        if type(methods)~='table' or type(methods.Default)~='function' or guardedAmmo[methods]==methods.Default or wrapped[methods.Default] then return end
+        local original=methods.Default
+        local wrapper=function(w,...)
+            if not IsValid(w) then return end
+            local owner=w:GetOwner()
+            if not IsValid(owner) or type(owner.GetAmmoCount)~="function" then return end
+            return original(w,...)
+        end
+        methods.Default=wrapper; guardedAmmo[methods]=wrapper; wrapped[wrapper]=true
+end
+local function patchAmmoHUD()
+    if not weapons or not weapons.GetStored then return end
+    guardAmmo(weapons.GetStored('homigrad_base'))
+    if weapons.GetList then for _,w in ipairs(weapons.GetList()) do guardAmmo(w); if w.ClassName then guardAmmo(weapons.GetStored(w.ClassName)) end end end
+    if ents and ents.GetAll then for _,e in ipairs(ents.GetAll()) do if IsValid(e) and e:IsWeapon() then guardAmmo(e) end end end
+end
+hook.Add('InitPostEntity','BZ.WOU.AmmoHUDGuard',patchAmmoHUD)
+hook.Add('OnReloaded','BZ.WOU.AmmoHUDGuard',patchAmmoHUD)
+if weapons then
+    patchAmmoHUD()
+    hook.Add('OnEntityCreated','BZ.WOU.AmmoHUDGuard',function(e)
+        if IsValid(e) and e:IsWeapon() then guardAmmo(e) end
+    end)
+end

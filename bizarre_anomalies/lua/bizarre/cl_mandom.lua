@@ -44,12 +44,15 @@ net.Receive('bz_mandom_camera',function()
     -- Temporarily replace the two known callbacks, restoring exact originals afterwards.
     installCameraHook('CalcView','homigrad-view',function(_,_,_,fov,znear,zfar) return cameraView(fov,znear,zfar) end)
     installCameraHook('RenderScene','jopa',function(_,_,fov)
+        if BZ.RenderingAbilityView then return true end
         local v=cameraView(fov)
         if not v then return end
         v.x=0; v.y=0; v.w=ScrW(); v.h=ScrH(); v.drawviewmodel=false; v.drawhud=true; v.dopostprocess=true; v.drawmonitors=true
         local p=LocalPlayer(); local old=IsValid(p) and p.norender
         if IsValid(p) then p.norender=true end
+        BZ.RenderingAbilityView=true
         local ok,err=pcall(render.RenderView,v)
+        BZ.RenderingAbilityView=nil
         if IsValid(p) then p.norender=old end
         if not ok then ErrorNoHalt('[BZR MANDOM Camera] '..tostring(err)..'\n'); stopCamera(); return end
         return true

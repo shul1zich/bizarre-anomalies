@@ -36,6 +36,9 @@ command('bz_wou_status','[owner userid] [target userid]',function(args,out)
     if args[2] and not target then out('Игрок не найден.'); return end
     out('scheduler=%s incidents=%d environment scans=%d',tostring(timer.Exists('BZ.WOU')),#W.events,W.scans)
     out('temporary=%d/%d flights=%d/%d paths=%d/%d',W.CountFlights(),C.TempGlobal,#W.flights,C.MaxFlights,W.paths,C.MaxPaths)
+    local cars=0
+    for _,r in ipairs(W.flights) do if r.id=='road_accident' then cars=cars+1 end end
+    out('cars=%d server_timers=%d',cars,timer.Exists('BZ.WOU') and 1 or 0)
     for p,s in pairs(W.owners) do
         if not owner or owner==p then
             out('owner=%d OMEN %.1f (CD %.1f) FATE %.1f (CD %.1f)',p:UserID(),remaining(s.omen,now),
@@ -51,6 +54,7 @@ command('bz_wou_status','[owner userid] [target userid]',function(args,out)
                     out('target=%d score=%.2f pursuit=%s reason=%s gain=%s loss=%s defense=%.1f first=%s',
                         q:UserID(),a.score,tostring(a.active),a.stop or a.reason,a.lastGain or '-',a.lastLoss or '-',
                         remaining(a.defense,now),a.initiator or '-')
+                    out('awakened=%s peak=%.1f',tostring(a.awakened),a.peak or 0)
                     out('marked=%s mark=%.1f distance=%.1f weapon=%s gun=%s reload=%s shots=%d hits=%d rejected=%s',
                         tostring(W.Marked(a,now)),remaining(a.markUntil,now),
                         (BZ.Body(q):WorldSpaceCenter()-BZ.Body(p):WorldSpaceCenter()):Length(),
@@ -60,6 +64,13 @@ command('bz_wou_status','[owner userid] [target userid]',function(args,out)
                         a.aim,a.chase,remaining(a.attack,now),tostring(W.Boosted(a,now)),
                         a.due and string.format('%.2f',remaining(a.due,now)) or '-',
                         remaining(v.gap,now),remaining(v.critical,now),remaining(v.safe,now))
+                    out('jam=%.2f clip=%s input_blocks=%d last_command=%s',v.jam and remaining(v.jam.ends,now) or 0,IsValid(w) and w.Clip1 and tostring(w:Clip1()) or '-',a.inputBlocks or 0,tostring(a.commandBlocked))
+                    out('held_blocks=%d chamber=%s reserve=%s',v.heldBlocks or 0,
+                        IsValid(w) and tostring(w.drawBullet) or '-',
+                        W.Gun(w) and w:GetPrimaryAmmoType()>=0 and tostring(q:GetAmmoCount(w:GetPrimaryAmmoType())) or '-')
+                    out('requests=%d directed=%d engine_post=%d phys_setup=%d vetoes=%d ammo=%s',v.requests or 0,
+                        a.requested or 0,v.enginePost or 0,v.physSetup or 0,v.vetoes or 0,a.ammo or '-')
+                    out('trigger=%s last_defense_cd=%.1f projectile=%s',a.activation or '-',remaining(s.lastReady,now),a.projectile or '-')
                     out('pending=%s selected=%s cancelled=%s history=%s',v.pending and v.pending.e.id or '-',
                         a.chosen or '-',a.cancel or '-',table.concat(a.history,', '))
                     out('reaction=%s source=%s path=%s refused=%s contacts=%d',a.reaction or '-',a.source or '-',
@@ -86,7 +97,11 @@ command('bz_wou_setscore','<owner userid> <target userid> <value>',function(args
     local a=pair(args,out,true)
     if not a then return end
     a.score=math.Clamp(n,0,100)
-    a.reason='admin'
+    a.awakened=a.score>0; a.active=a.awakened; a.peak=a.score
+    a.defense=0; a.firstUnmarked=nil; a.firstMarked=nil; a.preview=nil
+    a.hostile=CurTime(); a.attack=CurTime()+30; a.retired=nil; a.stop=nil
+    if a.active then W.First(a,CurTime()) else W.StopPursuit(a,'admin reset') end
+    a.stoppedAt=nil; a.activation='admin'; a.reason='admin'
     out('score=%.2f pursuit=%s',a.score,tostring(a.active))
     return true
 end)
@@ -95,20 +110,20 @@ local descriptions={
     stumble='идёт по земле',cough='может кашлять',dizziness='нет сильной дезориентации',
     hand_spasm='целится из HG',loss_of_balance='бежит',leg_failure='в движении',
     bad_landing='в воздухе, затем приземление',wound_reopening='есть открытая рана',
-    loss_of_grip='лестница или перенос предмета',blackout='критическая физиология рядом с порогом шока',
-    steering_slip='водитель движущегося Glide',misfire='заряженный HG, следующая попытка выстрела',
+    loss_of_grip='лестница или перенос предмета',blackout='уже есть кровопотеря, боль или шок',
+    steering_slip='водитель движущегося Glide',misfire='заряженный HG, следующая попытка выстрела',magazine_failure='пустой магазин',empty_hope='пустой магазин и резерв',
     weapon_jam='заряженный HG, следующая попытка выстрела',weapon_failure='заряженный HG, следующая попытка выстрела',
     reload_failure='идёт штатная перезарядка HG',weapon_drop='доступный предмет в инвентаре HG',
-    accidental_discharge='движение с совместимым заряженным HG без PhysBullet',
+    accidental_discharge='заряженный HG, в том числе PhysBullet',
     door_slam='открытая дверь на пути',door_impact='рядом поворотная дверь',
     door_collapse='подходящая закрытая дверь карты',breaking_glass='рядом разрушаемое стекло',
     falling_object='свободная траектория падения',heavy_object_fall='свободное место для тяжёлого предмета',
     flying_disaster='свободная дуга полёта',road_accident='ровная полоса под открытым небом',
-    betrayal_of_weapon='холодное оружие HG в руках',unfortunate_discharge='заряженный HG, только выпадение',
-    return_to_sender='бросок HG в сторону владельца',chain_reaction='свободный путь для двух предметов',
+    betrayal_of_weapon='холодное оружие HG в руках',unfortunate_discharge='заряженный HG, выпадение и выстрел',loose_weapon='свободное оружие рядом',
+    return_to_sender='бросок гранаты HG',returning_weapon='бросок ent_throwable (топор/копьё)' ,chain_reaction='свободная траектория для серии предметов',
     grenade_slip='обычный бросок HG',medicine_drop='медикамент HG в руках',
     friendly_fire='третий игрок с заряженным HG без недавнего конфликта',
-    tripping_object='бег рядом с малым предметом',rolling_object='катящийся предмет на уклоне',
+    tripping_object='бег рядом с малым предметом',rolling_object='физический предмет на свободной траектории',
     explosive_accident='недавно задетый объект карты без посторонних рядом'
 }
 command('bz_wou_list','',function(args,out)
@@ -128,6 +143,7 @@ local function test(force)
         local a=pair(args,out,force)
         if not a then return end
         local v=W.Victim(a.q)
+        if force and v.pending then W.Cancel(v.pending.a,'admin replacement') end
         if force and e.category=='world' then v.cache=nil end
         local ok,why=W.Attempt(a,v,CurTime(),e.id,force,nil,actor)
         if not ok then
@@ -137,10 +153,14 @@ local function test(force)
             local action=e.trigger=='shot' and 'попытка выстрела' or 'приземление'
             if e.trigger=='grenade' then
                 action=e.id=='grenade_slip' and 'бросок гранаты HG' or 'бросок гранаты HG в сторону владельца'
+            elseif e.trigger=='throwable' then action='метание оружия HG'
             elseif e.trigger=='friendly' then
                 action='естественное наведение игрока '..v.pending.obj.p:UserID()..' на преследователя'
             end
             out('%s armed / ожидается %s, до %.1f с',e.id,action,v.pending.expires-CurTime())
+        elseif e.physical or e.id=='loose_weapon' or e.id=='unfortunate_discharge' or e.id=='betrayal_of_weapon' then
+            out('%s / %s',e.id,a.path or 'prepared')
+        elseif e.id=='medicine_drop' or e.id=='weapon_drop' then out('%s / hg.drop requested',e.id)
         else out('%s executed',e.id) end
         return true
     end

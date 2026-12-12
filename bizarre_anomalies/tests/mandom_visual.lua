@@ -50,9 +50,15 @@ hook.Add('CalcView','homigrad-view',noop)
 net.ReadAngle=EyePos
 function LerpAngle(k,b,v) return b end
 LerpVector=LerpAngle
-render.RenderView=function(view) assert(p.norender and not view.drawviewer and view.drawhud) end
+local renders=0
+render.RenderView=function(view)
+    renders=renders+1
+    assert(renders==1 and p.norender and not view.drawviewer and view.drawhud)
+    assert(h.RenderScene.jopa(nil,nil,90),'nested RenderScene was not consumed')
+end
 r.bz_mandom_camera()
-assert(h.RenderScene.jopa(nil,nil,90) and not p.norender)
+assert(h.RenderScene.jopa(nil,nil,90) and not p.norender and renders==1 and not BZ.RenderingAbilityView)
+render.RenderView=noop
 now=8.675; check('ПЕРЕМОТКА','04')
 r.bz_mandom_fx_end()
 assert(h.RenderScene.jopa==noop and h.CalcView['homigrad-view']==noop)

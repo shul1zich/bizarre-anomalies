@@ -8,6 +8,7 @@ local function yes() return true end
 local function noop() end
 function ErrorNoHalt(s) error(s) end
 function IsValid(v) return type(v)=='table' and v.valid==true end
+function isstring(v) return type(v)=='string' end
 function isnumber(v) return type(v)=='number' end
 function isfunction(v) return type(v)=='function' end
 function include(name) dofile('lua/'..name) end
@@ -15,13 +16,18 @@ function math.Clamp(x,l,h) return math.min(h,math.max(l,x)) end
 function math.AngleDifference(a,b) return (a-b+180)%360-180 end
 function math.Rand(a,b) return (a+b)/2 end
 local mt={}
-mt.__index=mt
+mt.__index=function(v,k) if k==1 then return v.x elseif k==2 then return v.y elseif k==3 then return v.z end return mt[k] end
 function Vector(x,y,z) return setmetatable({x=x or 0,y=y or 0,z=z or 0},mt) end
 function isvector(v) return getmetatable(v)==mt end
 function mt.__add(a,b) return Vector(a.x+b.x,a.y+b.y,a.z+b.z) end
 function mt.__sub(a,b) return Vector(a.x-b.x,a.y-b.y,a.z-b.z) end
 function mt.__unm(a) return Vector(-a.x,-a.y,-a.z) end
 function mt.__mul(a,n) return Vector(a.x*n,a.y*n,a.z*n) end
+function mt.__div(a,n) return a*(1/n) end
+function mt:Forward() return Vector(1,0,0) end
+function mt:Right() return Vector(0,1,0) end
+function mt:Up() return Vector(0,0,1) end
+function mt:RotateAroundAxis() end
 function mt:Dot(b) return self.x*b.x+self.y*b.y+self.z*b.z end
 function mt:LengthSqr() return self:Dot(self) end
 function mt:Length() return math.sqrt(self:LengthSqr()) end
@@ -31,7 +37,7 @@ function mt:DistToSqr(b) return (self-b):LengthSqr() end
 function mt:Angle() return {y=math.deg(math.atan(self.y,self.x))} end
 function Angle(x,y,z) return Vector(x,y,z) end
 vector_origin=Vector()
-IN_ATTACK=1; IN_ATTACK2=2; IN_USE=4
+IN_RELOAD=8; IN_ATTACK=1; IN_ATTACK2=2; IN_USE=4
 MASK_SHOT=1174421507; MOVETYPE_WALK=2; MOVETYPE_LADDER=9; MOVETYPE_NONE=0
 DMG_BULLET=1; DMG_BUCKSHOT=2; DMG_CLUB=4; DMG_SLASH=8
 DMG_CRUSH=16; DMG_BLAST=32; DMG_BURN=64; DMG_FALL=128
@@ -51,7 +57,7 @@ timer={Create=function(id,_,_,f) timers[id]=f end,Remove=function(id) timers[id]
     Exists=function(id) return timers[id]~=nil end,Simple=function(_,fn) fn() end}
 concommand={Add=function(k,f) cmds[k]=f end}
 local debugOn=false
-function CreateConVar() return {GetBool=function() return debugOn end} end
+function CreateConVar() return {GetBool=function() return debugOn end,SetBool=function(_,v) debugOn=v end} end
 function GetConVar() return {GetBool=yes} end
 function GetGlobalBool() return false end
 function RecipientFilter() return {AddPVS=noop,AddPlayer=noop} end
@@ -79,7 +85,7 @@ local P={}; P.__index=P
 function P:Alive() return self.alive end
 function P:UserID() return self.id end
 function P:GetClass() return 'player' end
-P.IsPlayer=yes; P.IsWeapon=no; P.IsBot=no; P.IsFrozen=no; P.IsAdmin=no
+P.IsPlayer=yes; P.IsNPC=no; P.IsWeapon=no; P.IsBot=no; P.IsFrozen=no; P.IsAdmin=no
 function P:PrintMessage(_,s) self.msg=s end
 P.IsBerserk=no; P.ViewPunch=noop; P.GetMaterial=function() return '' end
 P.IsOnGround=function(self) return not self.air end
@@ -100,7 +106,9 @@ function P:KeyDown(k) return self.keys[k] end
 function P:GetNetVar(k,d) return self[k] or d end
 P.GetNWFloat=P.GetNetVar; P.GetNW2Bool=P.GetNetVar
 function P:SetNetVar(k,v) self[k]=v end
-function P:GetAmmoCount() return 54 end
+function P:GetAmmoCount() return self.reserve or 54 end
+function P:SetAmmo(n) self.reserve=n end
+function P:GiveAmmo(n) self.reserve=(self.reserve or 0)+n end
 function P:TakeDamageInfo(d) hook.Run('EntityTakeDamage',self,d) end
 local function make(id,x)
     local p=setmetatable({valid=true,id=id,alive=true,vel=Vector(),pos=Vector(x,0,0),
@@ -114,6 +122,13 @@ local base={IsPlayer=no,IsWeapon=yes,CanUse=yes,CanPrimaryAttack=yes,GetTable=fu
     GetNextPrimaryFire=function() return 0 end,Clip1=function(w) return w.clip end,
     GetPrimaryAmmoType=function() return 1 end,IsZoom=function(w) return w.zoom end,
     PrimaryShootEmpty=function(w) w.click=true end,Reload=noop,ReloadEnd=noop}
+function base:SetClip1(n) self.clip=n end
+function base:SetNWInt(k,n) self[k..'_nw']=n end
+function base:TakePrimaryAmmo(n) self.clip=self.clip-n end
+function base:KeyDown(k) return self.owner:KeyDown(k) end
+base.PrimaryShootPre=noop; base.PrimaryShootPost=noop; base.EmitShoot=noop; base.PrimarySpread=noop
+base.PlaySnd=noop; base.AutomaticDraw=true; base.ShootAnimMul=2; base.shot2=0; base.shot=0
+base.Primary={Automatic=false}
 function base:Remove() self.valid=false end
 function base:GetTrace() return {},self.owner:GetShootPos(),{Forward=function() return self.owner.look end} end
 function base:FireBullet() self.bullets=(self.bullets or 0)+1 end
@@ -121,9 +136,16 @@ function base:PrimaryShoot() self:FireBullet(); self.clip=self.clip-1 end
 function base:Shoot() self:PrimaryShoot() end
 function base:PrimaryAttack() return self:Shoot() end
 weapons={GetStored=function() return base end}
+weapons_Get=weapons.GetStored
+net.Broadcast=noop
+CHAN_AUTO=0; CHAN_ITEM=1
+local nativeFixture=os.getenv('BZ_ZCITY_FIXTURE')
+if nativeFixture then
+    SWEP=base; dofile(nativeFixture); SWEP=nil
+end
 function P:Give(class)
     local w=setmetatable({owner=self,valid=true,class=class,clip=8,drawBullet=true,
-        ishgweapon=class=='gun',Primary={Wait=0.1,Ammo='mock'}},{__index=base})
+        ishgweapon=class=='gun',Primary={Wait=0.1,Next=0,Ammo='mock'}},{__index=base})
     self.inventory.Weapons[class]=w
     self.active=w
     if class=='weapon_bz_wou' then BZ.WOU.Equip(w,self) end
@@ -160,858 +182,449 @@ local function tick()
     now=now+C.Scan
     timers['BZ.WOU']()
 end
-check(not next(timers) and scans==0,'runtime is lazy')
-check(#W.events==35 and not W.registry.magazine_drop,'registry')
-check(W.Give(p) and W.Give(p),'grant')
-local s=W.owners[p]
-local w=s.w
-check(W.Activate(w,'omen') and s.strength==0 and s.sector==0,'empty omen')
-check(not W.Activate(w,'fate') and not W.FateLocked(p) and s.fateCD==0,'empty fate is free')
-trace=function() return {Hit=true,Entity=other,HitPos=other:WorldSpaceCenter()} end
-check(W.Activate(w,'fate') and W.FateLocked(p) and s.fateCD==now+50,'targeted fate')
-check(s.mark==s.pairs[other] and s.mark.score==35 and s.mark.markUntil==now+30,'personal mark')
-trace=nil
-check(hook.Run('PlayerCanLegAttack',p)==false and hook.Run('PlayerSwitchWeapon',p,w,gun)==true,'fate restriction')
-local cmd={keys={[1]=true,[2]=true},RemoveKey=function(self,k) self.keys[k]=nil end,
-    SetImpulse=noop,SelectWeapon=function(self,val) self.w=val end}
-hook.Run('StartCommand',p,cmd)
-check(not next(cmd.keys) and cmd.w==w,'locked commands')
-W.CancelActive(p)
-check(not W.FateLocked(p) and not W.Activate(w,'fate'),'cancel ends lock and keeps cooldown')
-check(W.Marked(s.pairs[other],now) and not W.Boosted(s.pairs[other],now),'mark independent of fate')
-W.Unmark(s); s.pairs[other]=nil
-for i=1,10 do tick() end
-check(not s.pairs[q] and scans==0,'proximity alone')
-gun.zoom=true
-for i=1,3 do tick() end
-local a=s.pairs[q]
-check(a.score==0,'brief aim')
-for i=1,10 do tick() end
-check(eq(a.score,5.7),'timed aim')
-trace=function() return {Hit=true} end
-tick()
-check(a.active and eq(a.score,5.7),'short sight gap')
-tick(); check(not a.active and a.score<5.7,'wall breaks aim')
-trace=nil; gun.zoom=false
-p.vel=Vector(120,0,0); q.vel=Vector(120,0,0)
-for i=1,22 do p.pos=p.pos+p.vel*0.2; q.pos=q.pos+q.vel*0.2; tick() end
-check(not a.active and a.score==0,'parallel corridor')
-p.vel=Vector(); q.vel=Vector()
-for i=1,4 do tick() end
-q.vel=Vector(90,0,0)
-for i=1,20 do q.pos=q.pos+q.vel*0.2; tick() end
-a=s.pairs[q]
-check(a.active and eq(a.score,12.5),'confirmed closing pursuit')
-q.vel=Vector(-100,0,0); q.pos=q.pos+q.vel*C.Scan; tick()
-check(not a.active and eq(a.score,11.7),'retreat')
-q.vel=Vector()
-local function freshPair()
-    if s.pairs[q] then W.Cancel(s.pairs[q],'new test') end
-    s.pairs[q]=nil
-    a=W.Pair(s,q)
+-- v0.12.4 regression: actual state transition, native gun hooks and projectiles.
+check(#W.events==39,'39 registered incidents')
+local function reset()
+    W.Reset(); now=now+100
+    p.alive=true; q.alive=true; other.alive=true
+    p.pos=Vector(400,0,0); q.pos=Vector(); other.pos=Vector(200,0,0)
+    p.FakeRagdoll=nil; q.FakeRagdoll=nil; p.organism.otrub=nil; q.organism.otrub=nil
+    q.look=Vector(1,0,0); q.vel=Vector(); q.keys={}; q.reserve=54
+    gun=q:Give('gun'); trace=nil
+    check(W.Give(p),'grant')
+    return W.owners[p]
 end
-freshPair()
-local function damage(attacker,weapon,dtype)
-    return {GetAttacker=function() return attacker end,GetInflictor=function() return weapon end,
-        GetDamage=function() return 20 end,IsDamageType=function(_,mask) return math.floor(mask/dtype)%2==1 end,
-        SetDamage=noop,SetDamageForce=noop}
+local function mark(s)
+    trace=function() return {Hit=true,Entity=q,HitPos=q:WorldSpaceCenter()} end
+    check(W.Activate(s.w,'fate'),'mark cast')
+    trace=nil
+    return s.pairs[q]
 end
-q.keys[1]=true
-local b={Src=q:GetShootPos(),Dir=q.look,Attacker=q}
-local dmg=damage(q,gun,DMG_BULLET)
-for i=1,12 do
-    hook.Run('EntityFireBullets',q,b)
-    hook.Run('HG.Plugin.List[PhysBullet].Hooks[BulletPostSetup]',b)
-    hook.Run('EntityTakeDamage',p,dmg)
+local function input(t,pressed,reload)
+    t.keys[IN_ATTACK]=pressed; t.keys[IN_RELOAD]=reload
+    local cmd={KeyDown=function(_,k) return t.keys[k] end,RemoveKey=function(_,k) t.keys[k]=false end}
+    hook.Run('StartCommand',t,cmd)
 end
-check(a.score==40 and hits==12,'pellets credited once, damage untouched')
-now=now+0.9; hook.Run('EntityTakeDamage',p,dmg)
-check(a.score==40,'automatic gate')
-now=now+0.11; hook.Run('EntityFireBullets',q,b); hook.Run('EntityTakeDamage',p,dmg)
-check(a.score==80,'new window')
-now=now+1.1; redirect=true; hook.Run('EntityTakeDamage',p,dmg); redirect=false
-check(a.score==80,'mirror')
-check(BZ.Damage.Replay(p,dmg) and a.score==80,'replay')
-forced=true; hook.Run('EntityTakeDamage',p,dmg); forced=false
-hook.Run('EntityTakeDamage',p,damage(q,gun,DMG_BLAST))
-check(a.score==80,'forced and area damage')
-hook.Run('EntityTakeDamage',p,dmg)
-check(a.score==100 and q:Alive(),'maximum is not a kill')
-p.active=p:Give('gun')
-hook.Run('PlayerSwitchWeapon',p,w,p.active); tick()
-check(W.owners[p]==s and a.score==100,'passive through holster')
-hg.Fake(p); p.organism.otrub=true
-now=now+1.1
-freshPair()
-hook.Run('EntityTakeDamage',p.FakeRagdoll,dmg)
-check(a.score==40 and W.owners[p]==s,'unconscious ragdoll owner')
-OverrideSpawn=true; hook.Run('PlayerSpawn',p); OverrideSpawn=nil
-check(W.owners[p]==s,'technical spawn')
-p.FakeRagdoll=nil; p.organism.otrub=nil; p.active=w
-freshPair()
-W.Aggression(a,true,'shot',now); W.Aggression(a,false,'shotHit',now)
-check(a.score==0 and a.defense==now+8,'self defense')
-now=now+7; W.Aggression(a,true,'hit',now)
-now=now+7; W.Aggression(a,false,'shotHit',now)
-check(a.score==0,'renewed protection')
-now=now+1.2; W.Aggression(a,false,'shotHit',now)
-check(a.score==40,'new aggression')
-now=now+55
-check(not W.Activate(w,'fate') and not W.Boosted(a,now),'untargeted threshold 45')
-W.CancelActive(p); now=now+41
-W.Aggression(a,false,'shotHit',now)
-check(W.Activate(w,'fate') and W.Boosted(a,now),'existing pursuer boosted')
-local a2=W.Pair(s,other)
-W.Aggression(a2,false,'shotHit',now); a2.score=100
-check(not W.Boosted(a2,now),'new pursuer excluded')
-W.StopPursuit(a,'retreat'); W.Aggression(a,false,'shot',now)
-check(not W.Boosted(a,now),'no re-entry')
-W.CancelActive(p)
-check(W.Activate(w,'omen') and s.strength==3 and s.sector>=1 and s.sector<=4,'coarse omen')
-for _,packet in ipairs(sent) do
-    if packet.name=='bz_wou_state' then
-        check(packet.to==p and #packet==8 and type(packet[8])=='number' and type(packet[6])=='number','private single-sector message')
-    end
+local s=reset(); local a=mark(s)
+check(a.score==0 and not a.active and not a.awakened and W.Marked(a,now),'silent mark')
+for i=1,30 do W.StepIntent(a,{weapon=gun,distance=20,aim=true,visible=true,moving=true,closing=true},now+i,1) end
+check(a.score==0 and not a.due,'aim and proximity stay dormant')
+input(q,true); gun:PrimaryAttack()
+check(gun.clip==8 and gun.click and a.score==60 and a.awakened,'marked first native shot blocked')
+now=now+1; W.UpdateEffects(W.Victim(q),now); q.keys={}; W.Aggression(a,false,'shot',now)
+check(a.score==100 and a.peak==100,'repeat attack critical')
+now=now+1; W.StepIntent(a,{retreat=true},now,1)
+check(a.score==98 and not a.active and a.retired,'retreat decay')
+W.StepIntent(a,{weapon=gun,retreat=true},now+15,15)
+check(a.score==68,'gradual decay')
+W.StepIntent(a,{weapon=gun,visible=true,moving=true,closing=true,focus=true},now+16,1)
+check(a.score>=75 and a.active,'return restores memory')
+s=reset(); input(q,true); gun:PrimaryAttack()
+a=s.pairs[q]; check(a and a.awakened and a.score==100 and gun.clip==7 and not gun.click,'unmarked first native shot goes through')
+s=reset(); a=mark(s); W.Aggression(a,true,'shot',now); W.Aggression(a,false,'shot',now)
+check(not a.awakened and not a.active and not s.mark,'owner started fight exemption')
+-- Admin tests do not require automatic activation; test actual input hooks.
+debugOn=true
+local function force(id,actor)
+    local args={'1','2',id}; if actor then args[4]=tostring(actor) end
+    cmds.bz_wou_force(nil,nil,args)
+    local v=W.Victim(q); check(v.pending and v.pending.e.id==id,'armed '..id)
 end
-W.CancelActive(p)
-local v=W.Victim(q)
-local function setup()
-    now=now+70
-    W.scans=0; v.cache=nil; W.PhysicsTick()
-    a.active=true; a.score=100; a.attack=now+1
-    q.active=gun; q.air=false; q.vel=Vector(120,0,0); q.keys[1]=true
-    W.StepVictim(v,now)
-end
-local function attempt(id) return W.Attempt(a,v,now,id) end
-setup()
-check(attempt('misfire') and v.pending and gun.Shoot~=base.Shoot,'conditional shot')
-local count=gun.clip
-check(gun:PrimaryAttack()==false and gun.clip==count and not gun.bullets and gun.click,'no shot emitted')
-check(gun.Shoot==base.Shoot and not v.pending,'adapter restored')
-check(not attempt('stumble'),'shared gap')
-now=now+3.9; W.StepVictim(v,now)
-check(not attempt('misfire'),'per-type cooldown')
-check(attempt('loss_of_balance') and IsValid(q.FakeRagdoll),'native ragdoll')
-now=now+12
-check(not attempt('cough'),'no stun lock')
-q.FakeRagdoll=nil; hook.Run('Fake Up',q); a.active=true
-check(not attempt('cough'),'recovery grace')
-now=now+4.1
-check(attempt('cough') and cough=='Cough','native cough')
-setup()
-check(attempt('weapon_jam'),'arm jam')
-now=now+6.1; W.StepVictim(v,now)
-check(not v.pending and gun.Shoot==base.Shoot,'timeout')
-setup()
-check(attempt('weapon_failure'),'arm failure')
-hook.Run('HGReloading',gun)
-check(not v.pending and gun.Shoot==base.Shoot,'reload invalidation')
-gun.reload=now+2; gun.LastReload=now
-check(attempt('reload_failure') and not gun.reload and gun.clip==count,'reload aborted without ammo mutation')
-setup()
-check(attempt('weapon_drop') and drop==gun and gun.clip==count,'drop exact entity')
-setup()
-check(not attempt('wound_reopening') and not attempt('blackout'),'healthy physiology')
-q.organism.wounds={{1.5,0,0,'leg'}}
-check(attempt('wound_reopening') and #q.organism.wounds==1 and q.organism.wounds[1][1]>1.5,'existing wound')
-setup()
-q.organism.blood=2750; q.organism.shock=38
-check(attempt('blackout') and hg.organism.paincheck(q.organism),'native critical shock threshold')
-now=now+4
-check(not attempt('blackout') and v.critical>now,'critical cooldown')
-setup()
-check(not attempt('bad_landing'),'no fake landing')
-q.air=true
-check(attempt('bad_landing') and v.pending~=nil,'conditional landing')
-hook.Run('OnPlayerHitGround',q,false,false,220)
-check(IsValid(q.FakeRagdoll) and not v.pending,'real landing')
-q.FakeRagdoll=nil; hook.Run('Fake Up',q)
-setup()
-check(W.Give(other),'second owner')
-local second=W.Pair(W.owners[other],q)
-second.score=99; second.active=true
-check(attempt('misfire') and not W.Attempt(second,v,now,'cough'),'only one reservation')
-W.StopPursuit(a,'left')
-check(not v.pending and gun.Shoot==base.Shoot,'cancel on disengagement')
-check(W.Attempt(second,v,now,'cough'),'independent state')
-a.active=true
-check(not attempt('dizziness'),'common victim cooldown')
-p.alive=false; hook.Run('PlayerDeath',p)
-check(not W.owners[p] and W.owners[other] and second.score==99,'isolated owner death')
-now=now+40; W.scans=0
-check(W.Attempt(second,v,now,'misfire'),'queued before disconnect')
-hook.Run('PlayerDisconnected',q)
-check(not W.owners[other].pairs[q] and not W.victims[q] and gun.Shoot==base.Shoot,'disconnect cleanup')
-hook.Run('PreCleanupMap')
-check(not next(W.owners) and not next(W.victims) and not next(timers),'map reset')
-check(hooks.EntityTakeDamage['homigrad-damage']==nativeDamage,'native handler restored')
--- Fixture for contextual events. Native physics and Source I/O are deliberately mocked.
-p.alive=true
-check(W.Give(p),'fresh grant')
-s=W.owners[p]; w=s.w
-a=W.Pair(s,q); v=W.Victim(q)
-check(a.score==0 and not a.active,'new life')
-local function obj(class,x,z)
-    local e={valid=true,owned=false,pos=q.pos+Vector(x or 35,0,z or 40),mass=3,model='props/ball.mdl',
-        state=2,mag=0,commands={},IsSolid=yes,IsPlayer=no,IsPlayerHolding=no,GetPhysicsAttacker=noop,
-        GetNoDraw=no,GetParent=noop,GetOwner=noop,GetCreator=noop,CreatedByMap=yes,
-        GetName=function() return '' end,GetClass=function() return class end,
-        GetModel=function(self) return self.model end,GetPhysicsObjectCount=function() return 1 end,
-        GetVelocity=function() return Vector() end,IsMotionEnabled=yes,IsGravityEnabled=yes,
-        Wake=noop,GetMass=function(self) return self.mass end,GetPhysicsObject=function(self) return self end,
-        NearestPoint=function(self) return self.pos end,BoundingRadius=function() return 10 end,
-        WorldSpaceCenter=function(self) return self.pos end,Health=function() return 10 end,
-        GetKeyValues=function(self) return {material='0',explodemagnitude=self.mag} end}
-    function e:GetInternalVariable(k) if k=='m_eDoorState' then return self.state end end
-    function e:Fire(action) self.commands[#self.commands+1]=action end
-    function e:SetVelocity(vel) self.push=vel end
-    function e:AddCallback(_,fn) self.callback=fn; return 1 end
-    function e:RemoveCallback() self.callback=nil end
-    function e:ApplyForceCenter(force) self.push=force end
+s=reset(); force('empty_hope'); input(q,true); gun:PrimaryAttack()
+check(gun.clip==0 and q.reserve==0 and not gun.bullets and gun.Clip1_nw==0,'empty hope real clip, reserve and native NWInt')
+s=reset(); force('weapon_jam'); input(q,true); gun:PrimaryAttack()
+local v=W.Victim(q); check(v.jam and v.jam.manual and gun.clip==8,'manual jam')
+input(q,false,true); check(v.jam.ends<=now+0.65,'R starts clearing'); now=now+0.7; W.UpdateEffects(v,now)
+check(not v.jam,'jam clears')
+-- Direct projectile reflection: no spawned intercept prop, same grenade and fuse.
+local function projectile(class)
+    local e={valid=true,owner=q,owner2=q,timer=now+4,pos=q:EyePos()+Vector(55,0,0),vel=Vector(650,0,0),
+        GetClass=function() return class end,GetPhysicsObject=function(self) return self end,
+        IsMotionEnabled=yes,WorldSpaceCenter=function(self) return self.pos end,
+        GetVelocity=function(self) return self.vel end,SetVelocity=function(self,v) self.vel=v end,
+        SetOwner=function(self,v) self.engineOwner=v; self.ownerCleared=true end,SetCollisionGroup=function(self,v) self.group=v end}
     return e
 end
-function hgIsDoor(e) return e:GetClass()=='prop_door_rotating' end
-function DoorIsOpen2(e) return e.state~=0 end
-function hgBlastThatDoor(e) e.fell=true end
-local door=obj('prop_door_rotating')
-objects={door}
-setup()
-BZ.Doors.Manages=yes
-check(not attempt('door_slam'),'paradox exclusion')
-BZ.Doors.Manages=no; v.cache=nil
-check(attempt('door_slam') and door.commands[1]=='Close','slam native input')
-setup()
-door.state=0
-check(attempt('door_impact') and door.commands[2]=='Open','impact native input')
-setup()
-check(attempt('door_collapse') and door.fell,'eligible detached door')
-local glass=obj('func_breakable')
-objects={glass}
-setup()
-check(attempt('breaking_glass') and glass.commands[1]=='Break','real glass')
-setup()
-glass.mag=10
-check(not attempt('explosive_accident'),'no environmental trigger')
-W.Struck(glass,dmg)
-objects={glass,other}
-check(not attempt('explosive_accident'),'bystander exclusion')
-objects={glass}
-check(attempt('explosive_accident') and glass.commands[2]=='Break','isolated real map trigger')
-local prop=obj('prop_physics',25,8)
-objects={prop}
-setup()
-prop.GetOwner=function() return other end
-check(not attempt('tripping_object'),'owned object protected')
-prop.GetOwner=noop; v.cache=nil
-check(attempt('tripping_object') and prop.push.x>0,'small object in path')
-setup()
-trace=function(x)
-    if x.start==prop.pos then return {Hit=true,HitNormal=Vector(0,0,1)} end
-    return {Hit=false}
+s=reset(); force('return_to_sender'); local grenade=projectile('ent_hg_grenade_m67'); local fuse=grenade.timer
+W.ObserveThrow(grenade); W.StepThrowables(now); check(W.redirects[grenade] and #W.flights==0,'native grenade scheduled, no prop')
+now=now+.11; W.StepRedirects(now)
+check(grenade.vel.x<0 and grenade.timer==fuse and grenade.owner==q,'same grenade reflected; fuse unchanged')
+s=reset(); force('grenade_slip'); grenade=projectile('ent_hg_grenade_m67'); W.ObserveThrow(grenade); W.StepThrowables(now)
+check(grenade.vel:Length()<20 and not W.redirects[grenade],'slip falls directly')
+s=reset(); force('returning_weapon'); local axe=projectile('ent_throwable'); axe.wep='weapon_hg_axe'
+W.ObserveThrow(axe); W.StepThrowables(now); now=now+.11; W.StepRedirects(now)
+check(axe.vel.x<0 and axe.vel:Length()>=500 and axe.wep=='weapon_hg_axe' and axe.ownerCleared and axe.owner==q,'native throwable reflected with collision owner cleared, native attacker preserved')
+for _,class in ipairs({'ent_hg_grenade_flashbang','ent_hg_grenade_pipebomb','ent_hg_smokenade'}) do
+    s=reset(); force('return_to_sender'); grenade=projectile(class); W.ObserveThrow(grenade); W.StepThrowables(now); now=now+.11; W.StepRedirects(now)
+    check(grenade.vel.x<0 and grenade.owner==q and grenade.ownerCleared,'reflected '..class)
 end
-prop.pos=q.pos+Vector(35,0,102)
-check(not attempt('falling_object'),'owner in path')
-p.pos=q.pos+Vector(650,0,0)
-check(attempt('falling_object') and math.abs(prop.push.z)<0.01,'gravity fall from real source')
-setup()
-prop.mass=40
-a.score=99
-check(not attempt('heavy_object_fall'),'heavy limited to 100')
-a.score=100
-check(attempt('heavy_object_fall'),'heavy ledge')
-setup()
-prop.mass=5; prop.pos=q.pos+Vector(45,0,8)
-trace=function(x)
-    if x.start==prop.pos then return {Hit=true,HitNormal=Vector(-0.2,0,0.98)} end
-    return {Hit=false}
-end
-check(attempt('rolling_object') and prop.push.x<0,'downhill')
-objects={}; trace=nil
-setup()
-check(attempt('stumble') and v.slow,'stumble')
-local mul={1}; hook.Run('HG_MovementCalc_2',mul,q)
-check(mul[1]<1 and mul[1]>0,'movement remains enabled')
-setup()
-check(attempt('leg_failure') and v.slow and not q.FakeRagdoll,'flat leg failure')
-setup()
-q.organism.disorientation=0
-check(attempt('dizziness') and q.organism.disorientation>0,'physiology signal')
-setup()
-gun.zoom=true
-check(attempt('hand_spasm'),'aimed spasm')
-setup()
-gun.GetCarrying=function() return prop end
-gun.SetCarrying=function(self) self.released=true end
-check(attempt('loss_of_grip') and gun.released,'native hand release')
-gun.GetCarrying=nil
-setup()
-q.keys[1]=false
-local oldTrace=gun.GetTrace
-check(attempt('accidental_discharge') and gun.clip==count-1 and gun.GetTrace==oldTrace and not W.artificial[q],
-    'one native action and scoped restoration')
-setup()
-check(attempt('weapon_jam') and gun:Shoot()==false and v.jam.ends==now+C.Jam,'jam blocks actual attempt')
-setup()
-check(attempt('weapon_failure') and gun:Shoot()==false and v.jam.ends==now+C.Failure,'temporary failure')
-setup()
-local car={valid=true,GetDriver=function() return q end,forwardSpeed=190,UpdateSteering=noop,GetClass=function() return 'glide_test' end}
-q.vehicle={valid=true,GetParent=function() return car end}
-check(attempt('steering_slip') and car.steeringNeedNoise==now+C.Steer,'Glide driver')
-q.vehicle=nil; setup()
-check(car.steeringNeedNoise==nil,'steering restoration')
-check(not attempt('breaking_glass'),'empty room')
-check(attempt('misfire'),'before rewind')
-W.Displaced(q)
-check(not v.pending and gun.Shoot==base.Shoot and not a.active,'skip cancels pending')
-setup()
-check(attempt('misfire'),'prepare swap')
-hook.Run('PlayerSwitchWeapon',q,gun,w)
-check(not v.pending and gun.Shoot==base.Shoot,'swap cancels pending')
-setup()
-check(attempt('misfire'),'prepare removal')
-hook.Run('EntityRemoved',gun)
-check(not v.pending and gun.Shoot==base.Shoot,'entity removal')
-setup()
-cmds.bz_wou_test(nil,nil,{'1','2','cough'})
-check(not v.pending and v.last<now,'debug disabled')
-debugOn=true
-cmds.bz_wou_test(q,nil,{'1','2','cough'})
-check(v.last<now,'ordinary player cannot test')
-cmds.bz_wou_test(nil,nil,{'1','2','cough'})
-check(v.last==now and a.options,'authorized debug')
--- v0.12.2. Drive the registered commands with score zero and no pursuit.
--- Keep all previous normal-path assertions above, including their cooldowns.
-do
-    local done={}
-    local admin=other
-    admin.IsAdmin=yes
-    local function force(id,refused)
-        local args={'1','2',id}
-        a.active=false; a.score=0; a.attack=0
-        v.gap=now+3; v.critical=now+25; v.cool[id]=now+15
-        admin.msg=nil
-        cmds.bz_wou_force(admin,nil,args)
-        check(admin.msg and admin.msg:find(id,1,true),'force feedback '..id)
-        if refused then check(admin.msg:find('refused'),admin.msg); return end
-        check(admin.msg:find('executed') or admin.msg:find('armed'),admin.msg)
-        if not W.registry[id].trigger then check(a.chosen==id,'executed '..id) end
-        done[id]=true
-    end
-    local lines={}
-    admin.PrintMessage=function(_,_,text) lines[#lines+1]=text; admin.msg=text end
-    cmds.bz_wou_list(admin,nil,{})
-    check(#lines==36,'list of registered events')
-    cmds.bz_wou_setscore(admin,nil,{'1','2','144'})
-    check(a.score==100,'clamped score')
-    cmds.bz_wou_setscore(q,nil,{'1','2','0'})
-    check(a.score==100 and q.msg,'non-admin denied')
-    cmds.bz_wou_setscore(admin,nil,{'1','2','-1'})
-    check(a.score==0,'clamped low score')
-    q.organism.disorientation=0; q.organism.shock=38; q.organism.wounds={{1.5,0,0,'leg'}}
-    setup(); forced=true; force('cough',true); forced=false
-    setup(); force('cough'); force('cough')
-    for _,id in ipairs({'stumble','leg_failure','dizziness','hand_spasm','wound_reopening','blackout'}) do
-        setup(); force(id)
-    end
-    setup(); gun.GetCarrying=function() return prop end; force('loss_of_grip'); gun.GetCarrying=nil
-    setup(); force('loss_of_balance')
-    check(q.FakeRagdoll,'real event used in force')
-    force('cough',true)
-    q.FakeRagdoll=nil; hook.Run('Fake Up',q)
-    setup(); q.air=true; force('bad_landing')
-    hook.Run('OnPlayerHitGround',q,false,false,220)
-    check(a.chosen=='bad_landing' and q.FakeRagdoll,'forced landing')
-    q.FakeRagdoll=nil; hook.Run('Fake Up',q)
-    setup(); q.vehicle={valid=true,GetParent=function() return car end}
-    force('steering_slip'); q.vehicle=nil
-    for _,id in ipairs({'weapon_jam','weapon_failure','misfire'}) do
-        setup(); local clip=gun.clip
-        force(id)
-        check(v.pending.force and admin.msg:find('ожидается'),'armed '..id)
-        W.Scan(now,C.Scan); W.StepVictim(v,now)
-        check(gun:Shoot()==false and not v.pending and gun.clip==clip and a.chosen==id,'trigger '..id)
-    end
-    setup(); force('misfire'); debugOn=false; W.StepVictim(v,now)
-    check(not v.pending and gun.Shoot==base.Shoot,'debug exit disarms pending')
-    debugOn=true
-    setup(); force('reload_failure',true); gun.reload=now+2; gun.LastReload=now; force('reload_failure')
-    setup(); force('weapon_drop'); check(drop==gun and not q.active,'real drop')
-    setup(); q.keys[1]=false; force('accidental_discharge')
-    setup(); objects={door}; door.state=2; force('door_slam')
-    setup(); door.state=0; force('door_impact')
-    setup(); force('door_collapse')
-    setup(); objects={glass}; glass.mag=0; force('breaking_glass')
-    setup(); glass.mag=10; W.Struck(glass,dmg); force('explosive_accident')
-    setup(); objects={prop}; prop.pos=q.pos+Vector(25,0,8); force('tripping_object')
-    trace=function(x)
-        if x.start==prop.pos then return {Hit=true,HitNormal=Vector(-0.2,0,0.98)} end
-        return {Hit=false}
-    end
-    setup(); prop.pos=q.pos+Vector(45,0,8); force('rolling_object')
-    setup(); prop.pos=q.pos+Vector(35,0,102); force('falling_object')
-    setup(); prop.mass=40; force('heavy_object_fall')
-    trace=nil; objects={}
-    -- All physics here is stubbed. An impulse is observable; Source contacts
-    -- are delivered explicitly and are not evidence of an in-game collision.
-    local creations={}
-    local function physical(e)
-        e.SetModel=function(self,path) self.model=path end
-        e.SetAngles=noop; e.SetPos=function(self,vv) self.pos=vv end
-        e.GetModelBounds=function(self)
-            local h=self.model:find('car00') and Vector(100,42,32) or Vector(6,6,6)
-            return -h,h
-        end
-        e.WorldSpaceAABB=function(self) local lo,hi=self:GetModelBounds(); return self.pos+lo,self.pos+hi end
-        e.Spawn=function(self)
-            if self.model:find('car00') then self.mass=1100
-            elseif self.model:find('fridge') or self.model:find('washer') or self.model:find('washingmachine')
-                or self.model:find('cabinet') then self.mass=65 end
-        end
-        e.Activate=noop; e.EmitSound=noop; e.StopSound=noop; e.Remove=function(self) self.valid=false end
-        e.GetCollisionGroup=function(self) return self.group or 11 end
-        e.SetCollisionGroup=function(self,g) self.group=g end
-        e.AddAngleVelocity=function(self,vv) self.spin=vv end
-        return e
-    end
-    function ents.Create(cls)
-        check(cls=='prop_physics','only plain temporary props')
-        local e=physical(obj(cls)); creations[#creations+1]=e; return e
-    end
-    local indoor=false
-    local function sky(x)
-        if x.endpos.z>x.start.z then return {Hit=true,HitSky=not indoor} end
-        return {Hit=true,HitWorld=true,HitNormal=Vector(0,0,1),HitPos=Vector(x.start.x,x.start.y,0)}
-    end
-    trace=sky
-    other.pos=Vector(-1100,0,0)
-    setup(); force('road_accident')
-    local car=creations[#creations]
-    check(car.push:Length()>600 and W.CountFlights()==1,'car launched once')
-    force('road_accident',true)
-    car.callback(car,{HitEntity=q,Speed=300})
-    check(not q.FakeRagdoll,'impact deferred outside VPhysics')
-    W.PhysicsTick()
-    check(q.FakeRagdoll and a.contacts==1,'actual hit enables fall')
-    q.FakeRagdoll=nil; hook.Run('Fake Up',q)
-    setup(); indoor=true; force('road_accident',true); indoor=false
-    check(not car.valid and W.CountFlights()==0,'temporary lifetime')
-    setup(); force('chain_reaction')
-    local chain=W.flights[1]
-    check(#chain.bodies==2 and chain.bodies[1].ent.push and not chain.bodies[2].ent.push,'one impulse chain')
-    force('flying_disaster')
-    check(W.CountFlights()==3,'three owner slots')
-    force('flying_disaster',true)
-    W.CleanupFlights(p)
-    check(W.CountFlights()==0 and prop.valid,'cleanup preserves map objects')
-    setup(); force('falling_object'); check(a.source=='temporary','light fallback')
-    setup(); force('heavy_object_fall'); check(a.source=='temporary','heavy fallback')
-    setup(); local hull=util.TraceHull
-    util.TraceHull=function() return {StartSolid=true} end
-    force('flying_disaster',true)
-    check(W.CountFlights()==0,'blocked no spawn')
-    util.TraceHull=hull
-    W.paths=C.MaxPaths; W.pathReset=now+.2; force('falling_object',true)
-    setup(); local ammo=gun.clip
-    force('unfortunate_discharge')
-    check(drop==gun and gun.clip==ammo,'real drop only')
-    setup()
-    local bat=physical(obj('weapon_bat'))
-    bat.owner=q; bat.GetOwner=function(self) return self.owner end
-    bat.ismelee2=true; bat.GetInAttack=yes; bat.SetInAttack=function(self,value) self.attack=value end
-    bat.GetLastAttack=function(self) return self.stamp end
-    q.inventory.Weapons.weapon_bat=bat; q.active=bat
-    force('betrayal_of_weapon')
-    check(drop==bat and bat.attack==false,'melee dropped and interrupted')
-    bat.owner=nil; W.PhysicsTick(); W.PhysicsTick()
-    check(bat.spin and bat.push and bat.group==0,'physical return of same item')
-    W.CleanupFlights(q); check(bat.valid and bat.group==11 and not bat.callback,'real item retained')
-    setup()
-    local med=q:Give('weapon_medkit_sh')
-    med.Heal=noop; med.ScrappersSlot='Medicine'; med.modeValues={0.6,1}
-    force('medicine_drop')
-    check(drop==med and med.modeValues[1]==0.6,'medicine identity and amount')
-    local roll=math.random
-    math.random=function(n) return n and 1 or 0.01 end
-    local function input(t,pressed)
-        local key=pressed
-        local command={KeyDown=function(_,k) return key and k==IN_ATTACK end,
-            RemoveKey=function(_,k) if k==IN_ATTACK then key=false end end}
-        hook.Run('StartCommand',t,command)
-        return key
-    end
-    setup(); q.active=med; drop=nil
-    check(not input(q,true) and drop==med and v.cool.medicine_drop==now+12,'wounded use interrupted before Heal')
-    setup(); q.active=med; drop=nil; med.modeValues={0}
-    check(input(q,true) and not drop,'spent medicine ignored')
-    setup(); trace=nil
-    local third=other:Give('gun')
-    other.pos=q.pos+Vector(200,0,0); other.look=Vector(-1,0,0)
-    force('friendly_fire')
-    check(v.pending.expires==now+5 and W.assists[other] and admin.msg:find('наведение'),'five-second window')
-    now=now+5.01; W.StepVictim(v,now)
-    check(not v.pending and not W.assists[other] and third.clip==8,'no natural aim')
-    setup()
-    W.Conflict(q,other,now); force('friendly_fire',true)
-    setup()
-    local raw=third.GetTrace
-    third.GetTrace=function(self) return {Entity=q},other:EyePos(),{Forward=function() return other.look end} end
+-- Neutral third party can aim using already-held weapon. Native firing consumes ammo.
+local function third(auto,clip)
+    local g=other:Give('gun'); g.Primary.Automatic=auto; g.Primary.RealAutomatic=auto; g.clip=clip or 8
+    other.look=Vector(-1,0,0); other.keys={}
     trace=function(x)
         if x.start:DistToSqr(x.endpos)<1 then return {Hit=false} end
-        return {Hit=true,Entity=q}
+        return {Hit=true,Entity=q,HitPos=q:WorldSpaceCenter()}
     end
-    cmds.bz_wou_force(admin,nil,{'1','2','friendly_fire','3'})
-    check(v.pending and v.pending.obj.p==other,'optional explicit participant')
-    local beforeClip=third.clip
-    input(other,false); input(other,false)
-    check(third.clip==beforeClip-1 and third.bullets==1 and not W.assists[other],'one natural shot')
-    check(v.friendUntil==now+35 and W.victims[other].friendUntil==now+35 and not W.artificial[other],'dual cooldown')
-    setup()
-    hook.Run('WeaponEquip',third,other); input(other,false)
-    check(third.bullets==2,'normal equip path')
-    setup(); trace=nil
-    other.active=nil; input(other,false); other.active=third
-    hook.Run('PlayerSwitchWeapon',other,nil,third); input(other,false)
-    check(v.pending and third.bullets==2,'blocked sight')
-    W.Conflict(other,q,now); now=now+.1; input(other,false)
-    check(not W.assists[other] and third.bullets==2,'late conflict cancels')
-    setup(); other.active=nil; input(other,false)
-    other.active=third; third.deploy=now+1.4
-    hook.Run('PlayerSwitchWeapon',other,nil,third); input(other,false)
-    local drawn=now
-    now=now+1.5; third.deploy=nil; input(other,false)
-    check(v.pending and v.pending.expires==drawn+5,'slow deploy keeps original five-second window')
-    W.Cancel(a,'test'); third.GetTrace=raw; other.pos=Vector(-1100,0,0)
-    local thrown
-    base.Throw=function(self,mul)
-        local e=obj(self.ENT)
-        hook.Run('OnEntityCreated',e)
-        e.owner=q; e.owner2=q; e.timer=now; e.pos=q:EyePos()
-        e.GetVelocity=function() return Vector(mul,0,0) end
-        thrown=e
-    end
-    local grenade=q:Give('grenade')
-    grenade.ENT='ent_hg_grenade_m67'; grenade.InThrowing=true
-    p.pos=q.pos+Vector(300,0,0)
-    trace=function(x)
-        if math.abs(x.start.x-x.endpos.x)<0.1 and x.start.z>x.endpos.z then return sky(x) end
-        return {Hit=false}
-    end
-    setup(); q.active=grenade; input(q,false)
-    force('grenade_slip')
-    grenade:Throw(800)
-    check(thrown.push and thrown.push:Length()<20 and thrown.owner==q and thrown.timer==now and not v.pending,'initial velocity only')
-    setup(); q.active=grenade; force('return_to_sender')
-    grenade:Throw(800)
-    check(not thrown.push and W.CountFlights()==1 and W.flights[1].grenade==thrown,'physical interception only')
-    setup(); q.active=grenade
-    grenade:Throw(800)
-    check(thrown.push and W.CountFlights()==0 and a.chosen=='grenade_slip','normal slip, no simultaneous return')
-    check(W.SlipChance(44)==0 and W.SlipChance(45)==.2 and W.SlipChance(60)==.35 and W.SlipChance(75)==.5 and W.SlipChance(100)==.7,'slip thresholds')
-    setup(); trace=function() return {Hit=true,Entity=p} end
-    bat.owner=q; q.active=bat; bat.stamp=now+.27; drop=nil
-    local tries=s.attempts
-    hook.Run('PlayerPostThink',q); hook.Run('PlayerPostThink',q)
-    check(drop==bat and s.attempts==tries+1 and a.chosen=='betrayal_of_weapon','one defense per bat swing')
-    W.CleanupFlights(q)
-    setup(); a.score=0; a.nextShot=nil
-    local clip=gun.clip
-    input(q,true)
-    check(gun:PrimaryAttack()==false and a.score==15 and gun.clip==clip and a.chosen=='misfire','reactive shot before launch')
-    check(v.cool.misfire==now+4 and s.defenseReady==now+2.5,'actual short cooldown')
-    now=now+4; W.StepVictim(v,now)
-    check(attempt('misfire') and gun:Shoot()==false,'repeat at exactly 4 seconds')
-    setup()
-    for _,row in ipairs({{15,'misfire',4},{30,'weapon_jam',8},{55,'weapon_failure',15}}) do
-        a.score=row[1]
-        check(attempt(row[2]) and gun:Shoot()==false and v.cool[row[2]]==now+row[3],'threshold '..row[2])
-        setup()
-    end
-    for _,row in ipairs({{0,.1},{20,.3},{45,.5},{75,.7},{100,.9}}) do
-        a.score=row[1]; check(eq(W.DefenseChance(a,now),row[2]),'defense probability')
-    end
-    a.boost=now+2
-    check(W.DefenseChance(a,now)==.95,'FATE cap')
-    a.defense=now+5
-    input(q,true); gun:PrimaryAttack()
-    check(gun.clip==clip-1 and not v.jam,'self-defense shot allowed')
-    setup(); input(q,true); hook.Run('PlayerSwitchWeapon',q,gun,bat)
-    check(gun.Shoot==base.Shoot and not W.guards[q],'guard detaches')
-    -- Actual launch permitted while a native light stun is still recorded.
-    setup(); a.score=0; a.nextShot=nil; q.organism.lightstun=now+.2
-    local beforeAttempts=s.attempts
-    hook.Run('EntityFireBullets',gun,{Src=q:EyePos(),Dir=q.look,Attacker=q,Inflictor=gun})
-    check(a.score==15 and s.attempts==beforeAttempts and not v.jam,'native transient stun credits launch, protects victim')
-    q.organism.lightstun=nil
-    setup()
-    local targetPos=p.pos
-    p.pos=q.pos+Vector(36,0,0)
-    gun.GetTrace=function() return {},q:EyePos()+q.look*65,{Forward=function() return q.look end} end
-    trace=function(x)
-        if x.start.x==q:EyePos().x then return {Hit=true,Entity=p} end
-        return {StartSolid=true,Hit=true}
-    end
-    input(q,true)
-    check(gun:PrimaryAttack()==false and v.jam,'point blank muzzle beyond body uses unobstructed eye hit')
-    setup()
-    trace=function() return {StartSolid=true,Hit=true} end
-    input(q,true); clip=gun.clip; gun:PrimaryAttack()
-    check(gun.clip==clip-1 and not v.jam,'no pre-shot protection through a solid')
-    gun.GetTrace=oldTrace
-    setup()
-    trace=function() return {Hit=true,Entity=p} end
-    local hands=q:Give('weapon_hands_sh')
-    hands.attacked=now+.2; a.score=0
-    hook.Run('PlayerPostThink',q)
-    check(q.FakeRagdoll and a.chosen=='loss_of_balance','real fist stamp can trigger low-score defense')
-    q.FakeRagdoll=nil; hook.Run('Fake Up',q)
-    setup(); q.InLegKick=now+.3
-    hook.Run('PlayerPostThink',q)
-    check(q.FakeRagdoll and a.chosen=='loss_of_balance','native kick timing')
-    q.FakeRagdoll=nil; q.InLegKick=nil; hook.Run('Fake Up',q)
-    setup()
-    p.pos=targetPos; trace=sky
-    local one=physical(obj('prop_physics',0,74))
-    one.pos=q.pos+Vector(0,140,74)
-    local loose=physical(obj('prop_physics',0,74))
-    loose.pos=q.pos+Vector(0,100,74); loose.CreatedByMap=no
-    objects={loose,one}
-    force('flying_disaster')
-    check(one.push and not loose.push and a.source=='map','map prop preferred')
-    setup(); one.IsMotionEnabled=no
-    force('flying_disaster')
-    check(loose.push and a.source=='loose','frozen prop excluded')
-    setup(); q.carryent2=loose
-    force('flying_disaster')
-    check(a.source=='temporary','HG-held prop excluded')
-    q.carryent2=nil; objects={}
-    local position=creations[#creations]
-    local firstVector=position.push
-    q.vel=Vector(0,390,0); now=now+.02; W.PhysicsTick()
-    check(position.push==firstVector,'course unchanged after dodge')
-    local ownerLimit=C.TempOwner
-    C.TempOwner=12
-    local global=C.TempGlobal
-    C.TempGlobal=1
-    force('flying_disaster',true)
-    C.TempGlobal=global; C.TempOwner=ownerLimit
-    local limit=C.MaxFlights; C.MaxFlights=1
-    force('flying_disaster',true)
-    C.MaxFlights=limit
-    W.CleanupFlights(q)
-    check(not position.valid and one.valid and loose.valid,'participant removal keeps borrowed props')
-    trace=nil; math.random=roll
-    for _,e in ipairs(W.events) do check(done[e.id],'missing force test '..e.id) end
-    print('WOU forced incident commands with matching fixtures',#W.events)
-    admin.PrintMessage=nil; admin.IsAdmin=nil
+    return g
 end
-debugOn=false
-setup()
-check(attempt('misfire'),'armed before Lua reload')
-hook.Run('OnReloaded')
-check(not next(timers) and gun.Shoot==base.Shoot,'Lua reload')
-check(W.Give(p),'new owner')
-local lost=W.owners[p].w
-lost.owner=other
-W.OwnerChanged(lost)
-check(not next(timers) and not W.owners[other],'no automatic transfer')
--- Replay the report with authoritative traces and the native Z-City hook
--- signatures, not a direct assignment to a.active or a.due.
-do
-    local function reset(distance,armed)
-        W.Reset()
-        trace=nil; forced=false
-        p.pos=Vector(distance,0,0); q.pos=Vector(); q.vel=Vector(); p.vel=Vector()
-        p.look=Vector(-1,0,0); q.look=Vector(1,0,0)
-        q.active=armed and gun or nil; gun.zoom=false; gun.reload=nil; gun.owner=q
-        q.keys={}; q.FakeRagdoll=nil; q.organism.disorientation=0
-        now=now+60
-        check(W.Give(p),'grant for mark')
-        s=W.owners[p]; w=s.w
+s=reset(); local g=third(false); force('friendly_fire',3); input(other,false)
+check(g.clip==7 and g.bullets==1 and not W.bursts[other],'one semi-auto shot')
+s=reset(); g=third(true); force('friendly_fire',3); input(other,false)
+check(g.clip==7 and W.bursts[other],'auto first shot and queue')
+for i=1,4 do now=now+.15; W.StepBursts(now) end
+check(g.clip==5 and g.bullets==3 and not W.bursts[other],'exactly three auto shots')
+s=reset(); g=third(true,2); force('friendly_fire',3); input(other,false)
+for i=1,4 do now=now+.15; W.StepBursts(now) end
+check(g.clip==0 and g.bullets==2,'limited by actual ammo')
+s=reset(); g=third(true); a=mark(s); trace=function(x) if x.start:DistToSqr(x.endpos)<1 then return {Hit=false} end return {Hit=true,Entity=q} end
+input(other,false); check(g.clip==8,'dormant mark never causes friendly fire')
+W.Aggression(a,false,'shot',now); W.Aggression(a,false,'shot',now+1); now=now+2
+local random=math.random; math.random=function(n) return n and 1 or 0.01 end
+input(other,false); math.random=random
+check(g.clip==7,'normal friendly fire without equip event')
+-- Exercise the real Z-City grenade Throw and tomahawk CustomAttack2,
+-- with engine entities/physics mocked. The actual native initialization order is preserved.
+if BZNativeGrenadeThrow and BZNativeTomahawkThrow then
+    local created
+    local oldCreate=ents.Create
+    ents.Create=function(class)
+        local e=projectile(class); e.owner=nil; e.owner2=nil; e.timer=nil; e.vel=Vector(); e.MaxSpeed=1500
+        e.Spawn=noop; e.EmitSound=noop; e.SetPos=function(self,pos) self.pos=pos end; e.SetAngles=noop; e.AddAngleVelocity=noop
+        e.GetOwner=function(self) return self.engineOwner end; e.IsPlayer=no
+        created=e; hook.Run('OnEntityCreated',e); return e
     end
-    local function mark()
-        trace=function(ray)
-            check(ray.mask==MASK_SHOT and ray.filter[1]==p and ray.filter[3]==w,'server aim trace')
-            return {Hit=true,Entity=q,HitPos=q:WorldSpaceCenter()}
-        end
-        local ok=W.Activate(w,'fate')
-        trace=nil
-        return ok
-    end
-    reset(1001)
-    check(not mark() and s.fateCD==0,'range')
-    trace=function() return {Hit=true,HitWorld=true} end
-    check(not W.Activate(w,'fate') and s.fateCD==0,'blocked')
-    forced=true; check(not mark() and s.fateCD==0,'forced target'); forced=false
-    reset(250)
-    check(mark() and s.mark==s.pairs[q] and s.mark.score==35 and not mark(),'single mark')
-    local marked=s.mark
-    local due=marked.due
-    check(due>=now+0.5 and due<=now+1.5 and W.Boosted(marked,now),'early marked window')
-    -- Isolate scoring from an early random disarm. Release before testing the first draw.
-    W.Victim(q).safe=now+1.1
-    check(sent[#sent].to==p and sent[#sent][8]==now+30 and #sent[#sent]==8,'private expiration')
-    debugOn=true; other.IsAdmin=yes
-    local status={}
-    other.PrintMessage=function(_,_,line) status[#status+1]=line end
-    cmds.bz_wou_status(other,nil,{'1','2'})
-    local report=table.concat(status)
-    check(report:find('marked=true') and report:find('distance=250') and report:find('due=') and report:find('shots=0 hits=0'),'status fields')
-    other.PrintMessage=nil; other.IsAdmin=nil; debugOn=false
-    tick(); check(eq(marked.score,35.4),'near only')
-    q.pos=Vector(141,0,0); q.look=Vector(-1,0,0)
-    tick(); check(eq(marked.score,36.4) and marked.active and marked.due==due,'close instead of near')
-    hook.Run('PlayerSwitchWeapon',q,nil,gun)
-    tick(); check(eq(marked.score,37.4),'cancelled switch not scored')
-    q.active=gun; tick()
-    check(eq(marked.score,60) and marked.due==due,'actual draw +20 and armed +8/s')
-    -- Rate limiting and no duplicate bonus for Z-City's synthetic switch.
-    hook.Run('WeaponEquip',gun,q); hook.Run('PlayerSwitchInFake',q,nil,gun)
-    tick(); check(eq(marked.score,62.6),'duplicate hook')
-    W.Victim(q).safe=0
-    repeat tick() until now>=due
-    check(marked.chosen or W.Victim(q).pending,'100 percent first opportunity')
-    now=s.fate+.01; tick()
-    check(not W.FateLocked(p) and W.Marked(marked,now) and not W.Boosted(marked,now),'mark remains after boost')
-    now=marked.markUntil; tick(); check(not s.mark and not W.Marked(marked,now) and s.fateCD>now,'separate expiry')
-    reset(180); check(mark(),'grant test')
-    local fresh=q:Give('gun')
-    q.active=nil
-    hook.Run('WeaponEquip',fresh,q); hook.Run('PlayerSwitchWeapon',q,nil,fresh); hook.Run('PlayerSwitchInFake',q,nil,fresh)
-    q.active=fresh; hook.Run('StartCommand',q,cmd)
-    check(s.mark.score==55 and not W.equipChecks[q],'confirmation between scans')
-    tick()
-    check(eq(s.mark.score,57),'menu grant auto equip counted once')
-    W.Victim(q).safe=now+1
-    q.active=nil; tick(); q.active=fresh; tick()
-    check(eq(s.mark.score,59.4),'draw anti spam')
-    q.inventory.Weapons.gun=gun
-    reset(450,true); check(mark() and not s.mark.active,'no distant aura')
-    tick(); check(s.mark.score==35 and not s.mark.due,'no remote automatic incident')
-    q.vel=Vector(170,0,0); q.pos=Vector(34,0,0); tick()
-    check(s.mark.active and s.mark.reason=='approach' and s.mark.due,'marked approach')
-    W.Victim(q).safe=now+1.5
-    q.pos=Vector(230,0,0); gun.zoom=true
-    for i=1,5 do q.pos=q.pos+Vector(10,0,0); tick() end
-    local before=s.mark.score; q.pos=q.pos+Vector(10,0,0); tick()
-    check(eq(s.mark.score-before,5),'continuous cap 25/s')
-    reset(160,true); check(mark() and s.mark.score==35,'already equipped at mark')
-    marked=s.mark; due=marked.due
-    local function fire()
-        hook.Run('EntityFireBullets',gun,{Src=q:GetShootPos(),Dir=Vector(1,0,0),Inflictor=gun,Attacker=q})
-        hook.Run('HG.Plugin.List[PhysBullet].Hooks[BulletPostSetup]',{Shooter=q,Pos=q:GetShootPos(),Vel=Vector(1500,0,0),DistanceTraveled=0})
-    end
-    fire()
-    q.look=Vector(-1,0,0)
-    hook.Run('HomigradDamage',p,damage(q,gun,DMG_BULLET),2,p,25,{},{{}})
-    check(marked.score==75 and marked.shots==1 and marked.hits==1,'release + turn before damage')
-    W.Victim(q).safe=now+1
-    gun.reload=now+2; for i=1,4 do tick() end
-    check(marked.active and marked.due==due,'reload preserves first window')
-    gun.reload=nil; now=now+.25; fire()
-    hook.Run('HomigradDamage',p,damage(q,gun,DMG_BULLET),2,p,20,{},{{}})
-    check(marked.score==100 and marked.shots==2 and marked.hits==2,'two attacks')
-    q.vel=Vector(-140,0,0)
-    for i=1,3 do q.pos=q.pos+q.vel*C.Scan; tick() end
-    check(not marked.active and not marked.due and marked.score<100,'real retreat while marked')
-    reset(400,true)
-    hook.Run('EntityFireBullets',gun,{Src=q:GetShootPos(),Dir=Vector(0,1,0),Attacker=q})
-    check(not s.pairs[q],'off-axis engine ray gives no evidence')
-    hook.Run('HG.Plugin.List[PhysBullet].Hooks[BulletPostSetup]',{Shooter=q,Pos=q:GetShootPos(),Vel=Vector(5000,0,0)})
-    local attack=s.pairs[q]
-    check(attack.score==15,'valid PhysBullet after missed engine ray without held key')
-    q.active=nil; q.look=Vector(-1,0,0); now=now+1.2
-    hook.Run('HomigradDamage',p,damage(q,q,DMG_BULLET),0,p,20,{},{{}})
-    hook.Run('HomigradDamage',p,damage(q,q,DMG_BULLET),0,p,20,{},{{}})
-    check(attack.score==40 and attack.hits==1 and attack.shots==1,'late impact credited once')
-    W.Victim(q).safe=now+4
-    for i=1,18 do tick() end
-    check(attack.active and attack.attack>now,'memory while switched away')
-    q.vel=Vector(-170,0,0); q.pos=Vector(-35,0,0); tick()
-    check(not attack.active and attack.attack==0,'retreat before memory expires')
-    reset(400,true)
-    fire(); now=now+1.1; fire(); now=now+1.1
-    for i=1,2 do
-        hook.Run('HomigradDamage',p,damage(q,gun,DMG_BULLET),0,p,20,{},{{}})
-        now=now+1.1
-    end
-    check(s.pairs[q].score==80 and s.pairs[q].shots==2 and s.pairs[q].hits==2,'two overlapping launch associations')
-    reset(175,true)
-    q.look=Vector(-1,0,0)
-    hook.Run('HomigradDamage',p,damage(gun,gun,DMG_BULLET),0,p,10,{},{{}})
-    check(s.pairs[q].score==40,'weapon attacker, hit without launch')
-    reset(140,true)
-    W.artificial[q]=true
-    fire(); hook.Run('HomigradDamage',p,damage(q,gun,DMG_BULLET),0,p,20,{},{{}})
-    W.artificial[q]=nil
-    check(not s.pairs[q],'no artificial hostility')
-    reset(140); check(W.Give(q) and mark(),'two owners')
-    p.active=p:Give('gun'); now=now+10.1
-    hook.Run('HomigradDamage',q,damage(p,p.active,DMG_BULLET),0,q,25,{},{{}})
-    local defense=s.pairs[q]
-    check(not s.mark and defense.defense>now and not defense.active,'owner started combat, mark revoked')
-    local protection=W.owners[q].pairs[p]
-    check(protection.active and protection.score==40,'second owner passive')
-    q.active=gun
-    local old=defense.score
-    hook.Run('HomigradDamage',p,damage(q,gun,DMG_BULLET),0,p,20,{},{{}})
-    check(defense.score==old and not defense.active and protection.active,'defensive response')
-    reset(140)
-    local attacker=p:Give('gun')
-    hook.Run('HomigradDamage',q,damage(p,attacker,DMG_BULLET),0,q,20,{},{{}})
-    p.active=w
-    check(not mark() and s.fateCD==0,'cannot mark own victim')
-    reset(160); check(mark(),'mark before respawn')
-    hook.Run('PlayerDeath',q); hook.Run('PlayerSpawn',q)
-    check(not s.mark and not s.pairs[q] and sent[#sent][8]==0,'target death, HUD reset')
-    reset(160); check(mark(),'mark before owner death')
-    hook.Run('PlayerDeath',p)
-    check(not next(W.owners) and not next(timers),'owner cleanup')
-    reset(160); check(mark(),'mark before map cleanup'); hook.Run('PostCleanupMap')
-    check(not next(W.owners) and not next(W.victims),'map cleanup')
-    q.vel=Vector(); q.active=gun; q.look=Vector(1,0,0); p.pos=Vector(400,0,0)
+    local oldStored=weapons.GetStored
+    weapons.GetStored=function(class) if class=='weapon_hg_grenade_tpik' then return {Throw=BZNativeGrenadeThrow} end return oldStored(class) end
+    COLLISION_GROUP_WEAPON=1; COLLISION_GROUP_INTERACTIVE=2
+    q.Team=function() return 1 end; q.SteamID=function() return 'test' end; q.EmitSound=noop; q.AnimRestartGesture=noop
+    q.SetVelocity=function(self,v) self.vel=v end; q.SelectWeapon=noop; q.EyeAngles=function() return Angle(0,0,0) end
+    hg.eye=function(owner) return owner:EyePos() end
+    s=reset(); force('return_to_sender')
+    local gw=q:Give('weapon_hg_grenade_tpik'); gw.ENT='ent_hg_grenade_m67'; gw.lastOwner=q; gw.Throw=BZNativeGrenadeThrow
+    gw.GetEyeTrace=function() return nil,nil,{GetTranslation=function() return q:EyePos() end} end
+    gw.GetAngles=function() return Angle(0,0,0) end; gw.ThrowAdd=noop; W.GuardThrow(q,gw)
+    local fuse=now-1
+    gw:Throw(1200,fuse,nil,Vector(2,4,0),Angle(-40,0,0))
+    check(created and W.redirects[created] and created.timer==fuse and created.owner==q,'real native grenade Throw captured after initialization')
+    now=now+.11; W.StepRedirects(now)
+    check(created.vel.x<0 and created.timer==fuse and created.owner2==q,'real native grenade reversed, timer/attribution intact')
+    gw:Throw(0,fuse)
+    created.vel=Vector(120,0,0); W.StepThrowables(now)
+    check(not W.redirects[created] and not created.BZWOUReflected,'holster release is never a throw')
+    now=now+1; force('return_to_sender'); gw:Throw(600,fuse)
+    now=now+.06; W.StepRedirects(now)
+    check(created.vel.x<0 and created.timer==fuse,'native alternate throw returns after original impulse')
+    s=reset(); force('returning_weapon')
+    local tw=q:Give('weapon_tomahawk'); BZNativeTomahawkThrow(tw)
+    check(created:GetClass()=='ent_throwable' and created.wep=='weapon_tomahawk' and not IsValid(tw),'real native tomahawk creates projectile and removes original SWEP')
+    W.StepThrowables(now); created.pos=created.pos+created.vel*.11; now=now+.11; W.StepRedirects(now)
+    check(created.vel.x<0 and created.vel:Length()>=500 and created.owner==q,'real native tomahawk return')
+    weapons.GetStored=oldStored; ents.Create=oldCreate
 end
--- Validate time integration at server sampling rates unrelated to frame rate.
-for _,hz in ipairs({4,5,20,66}) do
-    local f=W.Pair({p=p,pairs={}},q)
-    for i=1,5*hz do W.StepIntent(f,{visible=true,aim=true},now+i/hz,1/hz) end
-    check(eq(f.score,12.9),'time normalization '..hz)
+-- Source-derived native ammo box. The real Use gives exactly AmmoCount.
+local box
+scripted_ents.GetStored=function(class) if class=='ent_ammo_test' then return {t={Base='ammo_base'}} end end
+hg.ammotypeshuy.mock.name='test'
+ents.Create=function(class)
+    box={valid=true,AmmoType='mock',SetPos=noop,Spawn=noop,GetPhysicsObject=function() return nil end,
+        EmitSound=noop,Remove=function(self) self.valid=false end,GetClass=function() return class end}
+    if BZNativeAmmoUse then box.Use=BZNativeAmmoUse else box.Use=function(self,actor) actor:GiveAmmo(self.AmmoCount); self:Remove() end end
+    return box
 end
-for _,band in ipairs(C.Bands) do
-    check(W.Band(band.min)==band,'band boundary')
+s=reset(); force('empty_hope'); input(q,true); gun:PrimaryAttack()
+check(box and box.AmmoCount==62 and gun.clip==0 and q.reserve==0,'native ammo spill exact 8+54')
+box:Use(q); check(q.reserve==62 and not IsValid(box),'native pickup restores exactly 62 rounds')
+-- Native melee Attack trace interception before caller applies damage.
+s=reset(); a=mark(s)
+local melee=q:Give('melee'); melee.ismelee2=true; melee.inattack=true
+melee.GetLastAttack=function() return now end; melee.GetInAttack=function(self) return self.inattack end
+melee.SetInAttack=function(self,b) self.inattack=b end
+melee.Attack=function() return {Entity=p,Hit=true} end
+local original=melee.Attack
+local getStored=weapons.GetStored
+weapons.GetStored=function(class) if class=='weapon_melee' then return {Attack=original} end return getStored(class) end
+W.GuardMelee(q,melee)
+check(melee:Attack(q,q,0,false,0)==nil and not melee.inattack and a.awakened,'marked native melee trace canceled before damage')
+W.ClearMelee(q); check(melee.Attack==original,'melee wrapper restored')
+weapons.GetStored=getStored
+-- v0.12.6 regressions for live feedback.
+s=reset(); cmds.bz_wou_setscore(nil,nil,{'1','2','100'}); a=s.pairs[q]
+check(a.awakened and a.active and a.score==100 and a.attack>now,'admin score actually awakens pursuit')
+local random=math.random; math.random=function(n) return n and 1 or 0.5 end
+input(q,true); gun:PrimaryAttack(); math.random=random
+check(gun.clip==8 and not gun.bullets and gun.click,'critical defense uses misfire before bullet, not ammo loss')
+s=reset(); a=mark(s); q.look=Vector(1,0.16,0):GetNormalized()
+input(q,true); gun:PrimaryAttack()
+check(a.awakened and gun.clip==8 and not gun.bullets,'marked near miss intercepted before bullet')
+s=reset(); q.look=Vector(1,0.16,0):GetNormalized(); input(q,true); gun:PrimaryAttack()
+check(s.pairs[q].score==100 and gun.clip==7,'unmarked near miss allowed and tracked')
+s=reset(); a=mark(s); hook.Run('PlayerPostThink',q); gun:PrimaryAttack()
+check(a.awakened and gun.clip==8 and not gun.bullets,'primary attack guard available before next command')
+s=reset(); cmds.bz_wou_setscore(nil,nil,{'1','2','100'}); grenade=projectile('ent_hg_grenade_m67')
+grenade.vel=Vector(0,650,0); local timerBefore=grenade.timer
+W.ObserveThrow(grenade); W.StepThrowables(now)
+check(W.redirects[grenade]~=nil,'automatic critical grenade return even with imperfect aim')
+now=now+.11; W.StepRedirects(now)
+check(grenade.vel.x<0 and grenade.timer==timerBefore,'automatic critical grenade reverses same entity')
+s=reset(); g=third(false); g.UsePhysBullets=true; force('friendly_fire',3); input(other,false)
+check(g.clip==7 and g.bullets==1,'friendly fire accepts PhysBullet-enabled gun')
+s=reset(); cmds.bz_wou_setscore(nil,nil,{'1','2','100'}); local med=q:Give('medicine'); med.ScrappersSlot='Medicine'; med.deploy=true
+-- No inheritance-specific Heal or inventory registration required for native medicine slot.
+q.inventory.Weapons.medicine=nil; drop=nil
+math.random=function(n) return n and 1 or 0.01 end; input(q,true); math.random=random
+check(drop==med and W.Victim(q).cool.medicine_drop>now,'native medicine equip/use drops despite deploy and missing cache')
+s=reset(); gun.UsePhysBullets=true; cmds.bz_wou_force(nil,nil,{'1','2','accidental_discharge'})
+check(gun.clip==7 and gun.bullets==1,'stationary PhysBullet weapon accidental discharge')
+s=reset(); local loose=q:Give('gun'); loose.owner=nil; loose.WorldSpaceCenter=function() return q:GetPos()+Vector(80,0,15) end
+loose.FireBullets=function(self,bullet) self.looseBullet=bullet end
+loose.SetAngles=noop; local pair=W.Pair(s,q)
+check(W.LooseShot(loose,q,pair) and loose.clip==7 and loose.Clip1_nw==7 and loose.looseBullet.Attacker==loose and not loose.owner,'loose weapon engine shot consumes one real round without fake owner')
+s=reset(); a=mark(s); gun.Shoot=false; gun.FireBullet=false
+local customFired=false; gun.PrimaryAttack=function() customFired=true end
+input(q,true); gun:PrimaryAttack()
+check(a.awakened and not customFired and gun.clip==0 and gun.Clip1_nw==0,'unsupported HG attack disarmed before firing')
+-- v0.12.8: regressions explicitly exercise input, not a manually invoked SWEP alone.
+s=reset(); a=mark(s); input(q,true)
+check(q.keys[IN_ATTACK]==false and a.inputBlocks==1 and gun.clip==8,'StartCommand physically strips first marked IN_ATTACK')
+check(W.Victim(q).jam and W.Victim(q).jam.ends>now,'authoritative jam survives command')
+s=reset(); input(q,true)
+check(q.keys[IN_ATTACK]==true and s.pairs[q].score==100,'first unmarked command stays unblocked')
+s=reset(); cmds.bz_wou_setscore(nil,nil,{'1','2','100'}); a=s.pairs[q]
+local oldRandom=math.random; math.random=function(n) return n and 1 or 0.5 end
+q.look=Vector(0,1,0); input(q,true)
+math.random=oldRandom
+check(q.keys[IN_ATTACK]==false and gun.clip==8,'active nearby pursuer cannot bypass misfire by missing widely')
+-- Native Fake and Fake Up must not erase the curse caused by that incident.
+local oldAttack=a.attack; hg.Fake(q)
+check(a.active and a.awakened and a.attack>=oldAttack,'own ragdoll preserves pursuit')
+W.StepIntent(a,{blocked='control'},now+1,1)
+check(a.active,'scan does not erase temporarily incapacitated target')
+q.FakeRagdoll=nil; hook.Run('Fake Up',q)
+check(a.active and a.due,'rising reschedules incidents')
+now=now+20; W.StepIntent(a,{distance=300,weapon=gun},now,1)
+check(a.active and a.score>=75,'brief stop near owner does not retire curse after attack timer')
+W.StepIntent(a,{retreat=true,distance=850},now+1,1)
+check(not a.active and a.retired,'genuine retreat still stops pursuit')
+-- Forced ammo changes synchronize the actual revolver cylinder in addition to Clip1.
+s=reset(); gun.Drum={1,1,1,1,0,-1}; gun.clip=4; gun.SendDrum=function(self) self.drumSent=true end
+force('magazine_failure'); input(q,true)
+check(not q.keys[IN_ATTACK] and gun.clip==0 and gun.Clip1_nw==0 and gun.Drum[1]==0 and gun.Drum[4]==0 and gun.drumSent,'revolver chambers empty on command, networked')
+-- Actual critical return is independent of an unrelated armed event and recovery grace.
+s=reset(); cmds.bz_wou_setscore(nil,nil,{'1','2','100'}); a=s.pairs[q]; force('misfire'); W.Victim(q).safe=now+10
+for _,cls in ipairs({'ent_hg_grenade','ent_hg_grenade_rgd5','ent_hg_grenade_type59','ent_hg_grenade_hl2grenade','ent_hg_grenade_flashbang','ent_hg_grenade_impact','ent_hg_molotov','ent_hg_smokenade','ent_hg_grenade_pipebomb','ent_hg_grenade_m67','ent_hg_grenade_shg'}) do
+    local proj=projectile(cls); proj.vel=Vector(0,650,0); local originalFuse=proj.timer
+    W.ObserveThrow(proj); W.StepThrowables(now)
+    check(W.redirects[proj]~=nil,'critical grenade independent of pending misfire: '..cls)
+    now=now+.11; W.StepRedirects(now)
+    check(proj.vel.x<0 and proj.timer==originalFuse,'same grenade reflected: '..cls)
 end
-check(not W.Band(14.999) and W.Band(15).min==15,'early misfire band')
-local orig=W.events
-W.events={}
-for i=1,13 do
-    W.events[i]={id='synthetic'..i,tier=i<=12 and 1 or 2,min=20,weight=1,check=yes}
+-- Friendly-fire fallback uses real command injection when native override refuses before consuming ammo.
+s=reset(); g=third(false); force('friendly_fire',3)
+local nativeShoot=g.Shoot; g.Shoot=function(self,override) if not self.owner.keys[IN_ATTACK] then return false end return nativeShoot(self,override) end
+local function cmdFor(t)
+    return {KeyDown=function(_,k) return t.keys[k] end,RemoveKey=function(_,k) t.keys[k]=false end,AddKey=function(_,k) t.keys[k]=true end}
 end
-math.randomseed(7381)
-local xx={v={history={},cool={},critical=0},a={score=20,cool={},history={}},now=now}
-local minor=0
-for i=1,6000 do if W.Choose(xx).e.tier==1 then minor=minor+1 end end
-check(minor>4900 and minor<5300,'tier probabilities independent of category count')
-for i=1,12 do W.events[i].check=no end
-check(W.Choose(xx).e.tier==2,'normalized over remaining tier')
-W.events[13].check=no
-check(not W.Choose(xx),'no fallback damage')
-W.events=orig
--- 64 players and 512 objects in a synthetic dense room.
-for i=4,64 do make(i,100-i) end
-for i=1,512 do objects[i]=obj('prop_physics',30,8) end
-check(W.Give(p),'load grant')
-s=W.owners[p]
-for _,t in ipairs(list) do
-    if t~=p then
-        local pair=W.Pair(s,t)
-        pair.active=true; pair.score=80; pair.attack=now+3; pair.due=now; pair.waitBand=W.Band(80)
-    end
-end
-local before=scans
+hook.Run('StartCommand',other,cmdFor(other))
+check(other.keys[IN_ATTACK] and W.friendInput[other] and g.clip==8,'EVADE-style fallback adds real attack input without early ammo deduction')
+g:PrimaryAttack(); W.StepFriendlyInput(now+.02)
+check(g.clip==7 and g.bullets==1 and not W.friendInput[other],'fallback verifies actual native shot and ends after one')
+
+-- SetupMove independently covers an earlier hook consuming StartCommand.
+s=reset(); a=mark(s); q.keys[IN_ATTACK]=true
+hook.Run('SetupMove',q,{},cmdFor(q))
+check(not q.keys[IN_ATTACK] and a.inputBlocks==1,'SetupMove fallback removes input before weapon processing')
+-- Firearm defense and autonomous world scheduler are independent clocks.
+s=reset(); cmds.bz_wou_setscore(nil,nil,{'1','2','100'}); a=s.pairs[q]; a.due=now
+local oldAttempt=W.Attempt; local requested={}
+W.Attempt=function(_,_,_,id) requested[#requested+1]=id or 'generic'; return id=='flying_disaster' end
+local oldRand=math.random; math.random=function(n) return n and 1 or 0.5 end
+input(q,true); check(a.due==now,'shot defense does not move autonomous deadline')
+W.StepPair(a,now); check(#requested>=1 and requested[#requested]=='flying_disaster','critical physical scheduler tries alternatives even after a misfire')
+W.Attempt=oldAttempt; math.random=oldRand
+-- v0.12.8 / server to HUD contract and retained targets.
+s=reset(); check(W.Activate(s.w,'omen') and not s.focus and s.strength==0,'quiet OMEN')
+a=W.Pair(s,q); W.Aggression(a,false,'shot',now)
+local rival=W.Pair(s,other); W.Aggression(rival,false,'shot',now)
+a.due=now+30; rival.due=now+30
+q.pos=Vector(392,240,0); other.pos=Vector(390,-300,0)
 tick()
-check(scans-before<=C.MaxWorldScans,'bounded scene scans')
-for _,victim in pairs(W.victims) do
-    check(not victim.cache or #victim.cache.list<=C.MaxProps,'bounded object cache')
+local msg=sent[#sent]
+check(s.focus==a and s.bearing==90 and msg.name=='bz_wou_state' and msg.to==p
+    and #msg==8 and msg[8]==90 and msg[6]==3,'private, quantized OMEN direction')
+other.pos=Vector(390,-232,0); tick()
+check(s.focus==a,'similar threats do not flicker')
+q.pos=Vector(140,5,0); tick()
+check(s.bearing==180,'direction follows moving target')
+q.alive=false; tick()
+check(s.focus==rival and s.bearing==270,'switches immediately after death')
+other.alive=false; tick(); check(not s.focus and s.strength==0,'no ghost threat')
+-- Owner vulnerability, timing and input restoration.
+s=reset(); a=mark(s); hook.Run('PlayerPostThink',q); input(q,true)
+gun:Shoot(true); gun:PrimaryAttack()
+check(not gun.bullets and gun.clip==8 and not W.guards[q],'override blocked during jam')
+now=now+1; W.UpdateEffects(W.Victim(q),now)
+check(rawget(gun,'Shoot')==nil and rawget(gun,'PrimaryAttack')==nil,'inherited methods restored without wrappers')
+s=reset(); p.organism.blood=2300
+input(q,true); gun:PrimaryAttack(); a=s.pairs[q]
+check(gun.clip==7 and a.score==100,'LAST never vetoes first unmarked attack')
+now=now+1; math.random=function(n) return n and 1 or .999 end
+input(q,true); gun:PrimaryAttack()
+check(gun.clip==7 and s.lastReady>now and a.reaction:find('LAST'),'wounded owner one emergency response')
+now=now+1; input(q,true); gun:PrimaryAttack(); math.random=oldRand
+check(gun.clip==6,'emergency cooldown is not immunity')
+p.organism.blood=5000
+s=reset(); a=mark(s)
+q.look=Vector(1,.3,0):GetNormalized(); p.pos=Vector(1800,0,0)
+input(q,true)
+check(not a.awakened and q.keys[IN_ATTACK],'distant stray shot cannot wake hidden mark')
+s=reset(); a=mark(s); trace=function(t) return {Hit=true,HitPos=t.start+Vector(20,0,0)} end
+input(q,true); check(not a.awakened,'opaque obstacle truncates attack ray')
+s=reset(); a=mark(s); forced=true; input(q,true); forced=false
+check(not a.awakened,'puppet commands do not awaken')
+s=reset(); a=mark(s); W.Aggression(a,true,'swing',now)
+cmds.bz_wou_setscore(nil,nil,{'1','2','100'})
+check(a.defense==0 and a.active and W.Allowed(a,W.Victim(q),now),'admin activation clears earlier exemption')
+-- Exercise the normal reactive pool, with deterministic weighted rolls.
+for _,choice in ipairs({{0.005,'empty_hope',0,0},{0.04,'magazine_failure',0,54},{0.07,'weapon_failure',8,54},{0.14,'weapon_jam',8,54}}) do
+    s=reset(); cmds.bz_wou_setscore(nil,nil,{'1','2','100'}); a=s.pairs[q]
+    math.random=function(n) return n and 1 or choice[1] end
+    input(q,true); math.random=oldRand
+    check(a.chosen==choice[2] and not q.keys[IN_ATTACK] and gun.clip==choice[3] and q.reserve==choice[4],choice[2]..' through live input')
 end
+s=reset(); force('empty_hope'); q.SetAmmo=noop; input(q,true)
+check(q.reserve==54 and box.AmmoCount==8,'failed reserve mutation cannot duplicate pickup')
+q.SetAmmo=nil
+s=reset(); force('weapon_jam'); input(q,true); local jamGun=gun
+local alt=q:Give('gun'); q.look=Vector(-1,0,0); input(q,true); alt:PrimaryAttack()
+check(alt.clip==7 and W.Victim(q).jam.weapon==jamGun,'jam limited to matching weapon')
+q.active=jamGun; input(q,true); check(not q.keys[IN_ATTACK],'switch back still jammed')
+hook.Run('PostEntityFireBullets',q,{Attacker=q})
+check(W.Victim(q).enginePost==1,'separate engine post counter')
+-- Another active pursuer with an already held HG weapon can participate.
+s=reset(); g=third(true); cmds.bz_wou_setscore(nil,nil,{'1','2','100'})
+cmds.bz_wou_setscore(nil,nil,{'1','3','100'})
+input(other,false); check(g.clip==7 and W.bursts[other],'two pursuers, automatic friendly fire')
+trace=function(t) return {Hit=true,HitPos=t.start} end
+now=now+.18; W.StepBursts(now)
+check(g.clip==7 and not W.bursts[other],'cover interrupts remaining burst')
+s=reset(); g=third(true); g.NumBullet=8; force('friendly_fire',3); input(other,false)
+check(g.clip==7 and not W.bursts[other],'automatic pellet weapon uses one shell')
+s=reset(); g=third(true); force('friendly_fire',3); input(other,false)
+hook.Run('PlayerDisconnected',q); check(not W.bursts[other],'leaving target cancels queued burst synchronously')
+s=reset(); g=third(false); force('friendly_fire',3); now=now+6; W.StepVictim(W.Victim(q),now)
+check(not W.assists[other] and not W.Victim(q).pending and g.clip==8,'friendly expires without trigger')
+-- Physical loose weapon, original instance through collision restoration.
+s=reset(); a=W.Pair(s,q); W.Aggression(a,false,'shot',now)
+local floorGun=q:Give('gun'); floorGun.owner=nil; q.active=gun
+floorGun.WorldSpaceCenter=function() return Vector(90,0,15) end
+floorGun.GetPhysicsObject=function(self) return self end
+floorGun.GetParent=noop; floorGun.IsPlayerHolding=no; floorGun.IsMotionEnabled=yes
+floorGun.FireBullets=function(self,b) self.fired=(self.fired or 0)+1 end
+floorGun.GetCollisionGroup=function(self) return self.group end; floorGun.group=7
+floorGun.SetCollisionGroup=function(self,id) self.group=id end
+floorGun.SetVelocity=function(self,v) self.vel=v end
+floorGun.Wake=noop; floorGun.AddAngleVelocity=noop
+floorGun.AddCallback=function(self,_,fn) self.cb=fn;return 5 end
+floorGun.RemoveCallback=function(self) self.cb=nil end
+objects={floorGun}
+check(W.Attempt(a,W.Victim(q),now,'loose_weapon',true),'select real loose weapon')
+W.PhysicsTick(); W.PhysicsTick(); W.PhysicsTick()
+check(floorGun.fired==1 and floorGun.clip==7 and floorGun.vel.x<0 and floorGun.cb,'one engine shot and physical flight')
+floorGun.owner=other; W.PhysicsTick()
+check(floorGun.valid and floorGun.group==7 and not floorGun.cb and floorGun.owner==other,'pickup releases flight, preserves owner')
+objects={}
+-- With two owners the global victim gap survives removal of the first.
+s=reset(); a=W.Pair(s,q); W.Aggression(a,false,'shot',now)
+check(W.Give(other),'second owner')
+local second=W.Pair(W.owners[other],q); W.Aggression(second,false,'shot',now)
+W.Victim(q).gap=now+1
+check(not W.Allowed(second,W.Victim(q),now) and a~=second,'distinct scores and shared global gap')
+hook.Run('PlayerDeath',p)
+check(W.owners[other] and second.active and W.Victim(q).gap>now,'second owner survives first owner death')
+-- Generated props, callbacks and real lifecycle through the scheduler.
+s=reset(); a=W.Pair(s,q); W.Aggression(a,false,'shot',now)
+local realCreate=ents.Create
+local generated={}
+ents.Create=function(class)
+    assert(class=='prop_physics')
+    local size=Vector(8,8,8)
+    local e={valid=true,SetModel=noop,SetAngles=noop,Spawn=noop,Activate=noop,IsSolid=yes,Wake=noop,
+        GetModelBounds=function() return -size,size end,SetPos=function(self,pos) self.pos=pos end,
+        WorldSpaceAABB=function(self) return self.pos-size,self.pos+size end,
+        GetPhysicsObjectCount=function() return 1 end,GetPhysicsObject=function(self) return self end,
+        IsMotionEnabled=yes,IsGravityEnabled=yes,GetMass=function() return 30 end,
+        SetVelocity=function(self,vel) self.vel=vel end,AddCallback=function(self,_,fn) self.observe=fn;return 1 end,
+        RemoveCallback=function(self) self.observe=nil end,Remove=function(self) self.valid=false end}
+    generated[#generated+1]=e
+    return e
+end
+local victim=W.Victim(q)
+check(not W.Finite(Vector(0/0,0,0),5000) and not W.Finite(Vector(0,math.huge,0),5000),'reject nonfinite velocities')
+ents.GetEdictCount=function() return 8100 end
+check(not W.FlightRoom({a=a},1),'edict headroom')
+ents.GetEdictCount=nil
+other.pos=Vector(2000,0,0)
+local acted,why=W.Attempt(a,victim,now,'flying_disaster',true)
+check(acted and W.CountFlights()==1 and generated[1].vel:Length()<=1150,'bounded empty-map flight '..tostring(why))
+generated[1].observe(nil,{HitEntity=q,Speed=450})
+check(not q.FakeRagdoll and a.contacts==1,'collision callback only records contact')
+W.PhysicsTick(); check(q.FakeRagdoll,'physics processed outside callback')
+q.FakeRagdoll=nil; hook.Run('Fake Up',q)
+now=now+5; W.PhysicsTick()
+check(not generated[1].valid and not generated[1].observe and W.CountFlights()==0,'expiry cleans observer and generated prop')
+check(W.Attempt(a,victim,now,'heavy_object_fall',true),'heavy object above target')
+local num=#generated
 hook.Run('ZB_EndRound')
-check(not next(timers) and not next(W.owners) and not next(W.victims),'round end')
-print('WOU server checks',n,'/ draws MINOR',minor,'of 6000 / players',#list,'props',#objects,'queries',scans-before)
+check(not generated[num].valid and #W.flights==0 and not timers['BZ.WOU'],'round cleanup stops scheduler and removes props')
+-- Repeated creation / collision observer cleanup and empty-map simulation.
+s=reset(); a=W.Pair(s,q); W.Aggression(a,false,'shot',now)
+check(not W.Attempt(a,W.Victim(q),now,'blackout',true),'no blackout in healthy player')
+q.organism.pain=70; q.organism.shock=39
+check(W.Attempt(a,W.Victim(q),now,'blackout',true) and hg.organism.paincheck(q.organism),'critical native shock threshold')
+q.organism.pain=0; q.organism.shock=0
+debugOn=false
+other.pos=Vector(1800,0,0)
+for i=1,100 do
+    if q.FakeRagdoll then q.FakeRagdoll=nil; hook.Run('Fake Up',q) end
+    now=now+1.3
+    W.Tick(); W.PhysicsTick(); W.StepChains(now)
+    assert(#W.flights<=C.MaxFlights and W.CountFlights()<=C.TempOwner)
+end
+W.Reset()
+for _,e in ipairs(generated) do assert(not e.observe and not e.valid) end
+check(#generated>5 and not next(W.chains),'bounded 100-step simulation and teardown')
+debugOn=true; ents.Create=realCreate
+if BZNativeDrop then
+    s=reset(); cmds.bz_wou_setscore(nil,nil,{'1','2','100'})
+    local native,delayed=hg.drop,{}
+    local simple=timer.Simple
+    timer.Simple=function(_,fn) delayed[#delayed+1]=fn end
+    local hands=q:Give('weapon_hands_sh')
+    local item=q:Give('medicine'); item.modeValues={3}; item.Heal=noop
+    item.SetOwner=function(self,owner) self.owner=owner end
+    hg.drop=BZNativeDrop; isentity=IsValid; ishgweapon=no
+    q.LocalEyeAngles=function() return Angle(0,0,0) end
+    q.DoAnimationEvent=noop; q.SelectWeapon=noop
+    q.SetActiveWeapon=function(self,w) self.active=w end
+    q.DropWeapon=function(self,w,_,velocity) drop=w; self.inventory.Weapons[w.class]=nil; w.speed=velocity end
+    input(q,true)
+    check(#delayed==1 and not q.keys[IN_ATTACK] and item.owner==q,'suppression before deferred native drop')
+    table.remove(delayed,1)(); table.remove(delayed,1)()
+    check(q.active==hands and drop==item and not item.owner and item.modeValues[1]==3
+        and not q.inventory.Weapons.medicine and item.speed.x==85,'real hg.drop, same item and original state')
+    hg.drop=native; timer.Simple=simple
+    s=reset(); a=mark(s); gun.Shoot=BZNativeDrumShot; gun.ShiftDrum=BZNativeShift
+    gun.Drum={1,1,0,0,0,0}; gun.clip=2
+    gun.SetLastShootTime=noop; gun.SetNWString=noop; gun.GetNWInt=function() return 0 end
+    math.Round=function(x) return math.floor(x+.5) end
+    table.Copy=function(t) local c={}; for k,v in pairs(t) do c[k]=v end; return c end
+    weapons.Get=weapons.GetStored
+    input(q,true); gun:PrimaryAttack()
+    check(gun.Drum[1]==1 and gun.clip==2 and not gun.bullets,'prevent native revolver before ShiftDrum')
+    now=now+1; W.UpdateEffects(W.Victim(q),now)
+    q.look=Vector(-1,0,0); W.StopPursuit(a,'retreat'); gun:PrimaryAttack()
+    check(gun.Drum[6]==-1 and gun.clip==1 and gun.bullets==1,'real Z-City Shoot and ShiftDrum resume after jam')
+end
+W.Reset(); check(not next(W.owners) and not next(W.bursts) and not next(W.redirects),'cleanup')
+print('WOU v0.12.8 checks passed:',n,nativeFixture and '(Z-City source fixture: shooting, Throw, CustomAttack2, ammo Use, drop, revolver)' or '(mock)')

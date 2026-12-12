@@ -16,8 +16,11 @@ local sw,sh=1600,900
 function ScrW() return sw end
 function ScrH() return sh end
 function Material(k) return k end
+local yaw,lines=0,{}
+function EyeAngles() return {y=yaw} end
+function math.AngleDifference(a,b) return (a-b+180)%360-180 end
 local drawCalls=0
-surface={SetMaterial=noop,CreateFont=noop,SetDrawColor=noop,DrawPoly=noop,DrawLine=noop,
+surface={SetMaterial=noop,CreateFont=noop,SetDrawColor=noop,DrawPoly=noop,DrawLine=function(...) lines[#lines+1]={...} end,
     DrawTexturedRect=function() drawCalls=drawCalls+1 end,
     DrawTexturedRectRotated=function() drawCalls=drawCalls+1 end}
 draw={NoTexture=noop,SimpleText=function(s,_,x,y)
@@ -38,10 +41,19 @@ local function receive(id,...)
     assert(#queue==0,'extra data')
 end
 dofile('lua/bizarre/sh_wou.lua')
+local hudCalls=0
+local methods={Default=function(wep) hudCalls=hudCalls+1; return wep:GetOwner():GetAmmoCount(1) end}
+weapons={GetStored=function() return {DrawAmmoMetods=methods} end}
 dofile('lua/bizarre/cl_wou.lua')
+local invalidOwner={valid=true}; local loose={valid=true,GetOwner=function() return invalidOwner end}
+methods.Default(loose); assert(hudCalls==0,'NPC owner ammo HUD guard')
+invalidOwner.GetAmmoCount=function() return 12 end; assert(methods.Default(loose)==12 and hudCalls==1,'normal ammo HUD intact')
 local W=BZ.WOU
 W.DrawHUD()
 assert(not next(labels))
+local once=methods.Default
+hooks.OnReloaded()
+assert(once==methods.Default,'no nested ammo wrapper after reload')
 receive('state',true,7,27,0,0,0,0,0)
 hooks.HUDPaint()
 assert(drawCalls==0,'empty omen gave false signal')
@@ -50,16 +62,29 @@ for _,size in ipairs({{800,600},{1366,768},{1920,1080},{3440,1440}}) do
     labels={}
     W.DrawHUD()
     assert(#labels==6 and labels[1]=='OMEN' and labels[3]=='CALAMITY MARK')
-    assert(labels[5]=='WONDER OF U' and labels[6]=='CALAMITY')
+    assert(labels[5]=='WONDER OF U' and labels[6]=='ТИШИНА')
 end
 now=3
-receive('state',true,7,27,0,0,2,2,0)
-hooks.HUDPaint()
-assert(drawCalls==1,'one quadrant')
-receive('state',true,7,27,13,53,4,3,33)
+receive('state',true,7,27,0,0,2,0,90)
+local function point()
+    lines={}; hooks.HUDPaint()
+    assert(#lines==100)
+    local tip=lines[#lines-1]
+    return tip[3]-sw/2,tip[4]-sh/2
+end
+local x,y=point()
+assert(x<0 and math.abs(y)<1,'left')
+yaw=90; x,y=point(); assert(y<0 and math.abs(x)<1,'ahead')
+yaw=180; x,y=point(); assert(x>0 and math.abs(y)<1,'right')
+yaw=-90; x,y=point(); assert(y>0 and math.abs(x)<1,'behind')
+receive('state',true,7,27,0,0,0,0,0)
+now=3.5; lines={}; hooks.HUDPaint()
+assert(#lines==0,'lost target fades completely')
+receive('state',true,7,27,13,53,3,33,-90)
+now=3
 labels={}; W.DrawHUD()
 assert(labels[3]=='INEVITABLE FATE' and labels[4]:find('10.0',1,true))
-assert(labels[6]=='МЕТКА  30.0 с' and labels[7]=='МЕТКА НАЛОЖЕНА')
+assert(labels[6]=='ПРЕДЧУВСТВИЕ' and not labels[7])
 assert(W.FateLocked(p) and hooks.StartCommand)
 local cmd={keys={[1]=true,[2]=true},RemoveKey=function(self,k) self.keys[k]=nil end,
     SelectWeapon=function(self,val) self.w=val end}
@@ -71,7 +96,7 @@ hooks.HUDPaint()
 assert(not W.FateLocked(p) and not hooks.StartCommand and not hooks.HUDPaint)
 labels={}; W.DrawHUD()
 assert(labels[2]:find('13.0',1,true) and labels[4]:find('39.0',1,true))
-assert(labels[3]=='CALAMITY MARK' and labels[6]=='МЕТКА  19.0 с' and not labels[7])
+assert(labels[3]=='CALAMITY MARK' and labels[6]=='СКРЫТАЯ МЕТКА' and not labels[7])
 receive('state',true,0,27,0,53,0,0,0)
 labels={}; W.DrawHUD(); assert(labels[6]=='CALAMITY')
 receive('effect','slow',15,0.5)

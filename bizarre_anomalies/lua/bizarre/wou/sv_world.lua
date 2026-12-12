@@ -43,9 +43,12 @@ function W.World(v,now,boost)
     W.scans=W.scans+1
     -- Keep a bounded, sorted shortlist even in a large pile of props.
     -- Calculate each distance once. Map entities sort before loose props.
-    local list,rank={},{}
+    local list,rank,loose={},{},{}
     for _,e in ipairs(ents.FindInSphere(pos,C.WorldRadius)) do
         local class=e:GetClass()
+        if #loose<C.MaxChecks and e:IsWeapon() and (W.Gun(e) or e.ismelee2) and not IsValid(e:GetOwner()) then
+            loose[#loose+1]=e
+        end
         if (props[class] or doorClasses[class] or class=='func_breakable' or class=='func_breakable_surf')
             and not fixed(e,props[class]) then
             local key=e:WorldSpaceCenter():DistToSqr(pos)+(e:CreatedByMap() and 0 or C.WorldRadius^2)
@@ -60,7 +63,7 @@ function W.World(v,now,boost)
             end
         end
     end
-    v.cache={list=list,pos=pos,expires=now+C.WorldCache/(boost and C.Boost or 1)}
+    v.cache={list=list,loose=loose,pos=pos,expires=now+C.WorldCache/(boost and C.Boost or 1)}
     return list
 end
 
@@ -200,40 +203,51 @@ world('tripping_object',2,35,'prop',function(x,e,pt)
     return true,1.8
 end,function(x,e) return impulse(e,x.tripping,48) end,20)
 
-world('rolling_object',2,40,'prop',function(x,e,pt)
-    local ph=movable(e)
-    if not ph or ph:GetMass()>25 or e:BoundingRadius()>34 then return false end
-    local name=string.lower(e:GetModel() or '')
-    if not (name:find('wheel',1,true) or name:find('ball',1,true) or name:find('tire',1,true)
-        or name:find('can001',1,true) or name:find('bottle',1,true)) then return false end
-    local n=slope(e,pt)
-    if not n or n.z>0.998 then return false end
-    local dir=(n*n.z-Vector(0,0,1)):GetNormalized()
-    if dir:Dot((x.pos-pt):GetNormalized())<0.7 or not clearPath(e,pt,pt+dir*22,2) then return false end
-    x.roll=dir
-    return true
-end,function(x,e) return impulse(e,x.roll,16) end,24)
-
--- Only an existing low-magnitude map breakable recently struck by this player.
--- Z-City expItems spawn uncontrolled secondary fires/fragments, so exclude them.
-world('explosive_accident',4,100,'glass',function(x,e,pt)
-    if e~=x.v.struck or x.v.struckUntil<x.now or e:GetClass()~='func_breakable'
-        or e:Health()<=0 or e:GetName()~='' then return false end
-    local mag=magnitude(e)
-    if mag<=0 or mag>35 or pt:DistToSqr(x.pos)>130^2 then return false end
-    for _,other in ipairs(ents.FindInSphere(pt,640)) do
-        if other~=e and other~=x.p and (other:IsPlayer() or other:IsNPC() or other:IsVehicle() or other:IsRagdoll()
-            or other:GetClass():find('breakable',1,true) or other:GetClass():find('grenade',1,true)
-            or (hg.expItems and hg.expItems[other:GetModel()]) or BZ.Doors.Manages(other)) then return false end
+-- Do not treat arbitrary props as explosives. Accept breakables and
+-- physics objects with a real, bounded Source explosion configured by the map.
+local function explosive(e)
+    if not IsValid(e) then return false end
+    local class=e:GetClass()
+    if class=='func_breakable' or class=='func_physbox' then
+        local power=magnitude(e)
+        return power>0 and power<=35
     end
-    return true
-end,function(_,e) e:Fire('Break','',0); return true end,60,0.12)
+    if not props[class] then return false end
+    local kv=e:GetKeyValues() or {}
+    local power=tonumber(kv.explodedamage or e:GetInternalVariable('m_explodeDamage')) or 0
+    local radius=tonumber(kv.exploderadius or e:GetInternalVariable('m_explodeRadius')) or 0
+    return power>0 and power<=35 and radius>0 and radius<=160
+end
+W.Register{id='explosive_accident',category='world',tier=4,min=100,cooldown=60,weight=0.12,
+    check=function(x)
+        local e=x.v.struck
+        if not IsValid(e) or (x.v.struckUntil or 0)<x.now then return false,'no recent impact on map explosive' end
+        if not explosive(e) or fixed(e) or e:Health()<=0 or e:GetName()~=''
+            or (hg.expItems and hg.expItems[e:GetModel()]) then return false,'unsafe or unsupported explosive' end
+        local pt=nearby(e,x)
+        if not pt or pt:DistToSqr(x.pos)>130^2 then return false,'explosive obstructed or distant' end
+        for _,other in ipairs(ents.FindInSphere(pt,640)) do
+            if other~=e and other~=x.p and (other:IsPlayer() or other:IsNPC() or other:IsVehicle() or other:IsRagdoll()
+                or other:GetClass():find('breakable',1,true) or other:GetClass():find('grenade',1,true)
+                or other:GetClass()=='func_physbox' or props[other:GetClass()]
+                or (hg.expItems and hg.expItems[other:GetModel()]) or BZ.Doors.Manages(other)) then
+                return false,'bystander or chain hazard'
+            end
+        end
+        return true,e
+    end,
+    run=function(x,e)
+        W.reserved[e]=x.now+60
+        x.v.struck=nil
+        e:Fire('Break','',0)
+        return true
+    end}
 
 function W.Struck(e,d)
-    if not IsValid(e) or e:GetClass()~='func_breakable' or d:GetDamage()<=0 or BZ.Damage.IsReplaying() then return end
+    if not IsValid(e) or d:GetDamage()<=0 or BZ.Damage.IsReplaying() then return end
     local p=BZ.PlayerOfBody(d:GetAttacker())
     local v=W.victims[p]
-    if v and not W.artificial[p] and W.Live(p) and not W.Forced(p,CurTime())
+    if v and not W.artificial[p] and W.Live(p) and explosive(e) and not W.Forced(p,CurTime())
         and d:IsDamageType(DMG_CLUB+DMG_SLASH+DMG_BULLET+DMG_BUCKSHOT) then
         v.struck=e; v.struckUntil=CurTime()+1.25
     end
