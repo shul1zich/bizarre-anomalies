@@ -9,6 +9,13 @@ local modes={rare='door_paradox_1_rare',all='door_paradox_2_all'}
 local events={'PlayerUse','KeyPress','KeyRelease','PlayerDisconnected','PlayerDeath','EntityRemoved','PreCleanupMap','PostCleanupMap','ShutDown','AcceptInput','CanProperty','EntityTakeDamage','hg_CanDestroyDoor','PhysgunPickup','GravGunPickupAllowed','AllowPlayerPickup'}
 local state
 local serial=0
+-- Read-only queries for other anomalies. No implicit start or scan.
+function D.Manages(e)
+    return state~=nil and (state.entries[e]~=nil or state.props[e]~=nil or state.replicas[e]~=nil)
+end
+function D.Controls(p)
+    return state~=nil and (state.inversions[p]~=nil or state.rituals[p]~=nil)
+end
 local function activeFlag(mode,on) SetGlobalBool('BZ.Event.'..modes[mode],on) end
 local function intact(e)
     return IsValid(e) and not e:GetNoDraw() and e:GetSolid()~=SOLID_NONE and (not e.IsSolid or e:IsSolid())
@@ -238,6 +245,7 @@ local function teleport(s,p,e)
     local incoming=pair.from.normal*(-side)
     local yaw=math.NormalizeAngle(view.y+math.AngleDifference(outward:Angle().y,incoming:Angle().y))
     local angle=ambush and Angle(0,outward:Angle().y,0) or Angle(view.p,yaw,0)
+    if BZ.WOU and BZ.WOU.Displaced then BZ.WOU.Displaced(p) end
     p:SetPos(dest); p:SetLocalVelocity(vector_origin); p:SetEyeAngles(angle)
     return false -- prevent normal Use; no changes to locks or door inputs
 end
@@ -336,6 +344,7 @@ local function knockback(p,dir,speed,ragdoll)
             return
         end
     end
+    if BZ.WOU and BZ.WOU.Displaced then BZ.WOU.Displaced(p) end
     if BZ.Body(p)==p then p:SetVelocity(impulse) end
 end
 local function restoreReplica(s,e)

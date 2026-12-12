@@ -29,7 +29,7 @@ local function setChanged(p,cache,method,k,v)
     if cache[k]~=v then cache[k]=v; p[method](p,'BZ.Rage.'..k,v) end
 end
 local function rushDoor(p,mv)
-    if not peakDoorOwners[p] then return end
+    if not peakDoorOwners[p] or (BZ.WOU and BZ.WOU.FateLocked and BZ.WOU.FateLocked(p)) then return end
     local s=owners[p]
     if not s or s.phase~=2 or s.level<1 or CurTime()>=s.deadline or not valid(p) or busy(p)
         or BZ.Body(p)~=p or not p:IsOnGround() or p:InVehicle()

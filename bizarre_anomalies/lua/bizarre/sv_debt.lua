@@ -267,6 +267,7 @@ function D.Apply(p)
 end
 -- Explicit activation; granting the anomaly alone never absorbs damage.
 function D.Activate(p)
+    if BZ.WOU and BZ.WOU.FateLocked and BZ.WOU.FateLocked(p) then return false end
     if BZ.Erasure and BZ.Erasure.IsActive(p) then return false end
     if BZ.Evade and BZ.Evade.IsCaptured and BZ.Evade.IsCaptured(p) then return false end
     local s=owners[p]; if not s or s.phase~=0 or not valid(p) then return false end

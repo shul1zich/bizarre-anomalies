@@ -447,7 +447,7 @@ end
 -- Native Z-City kick performs its push, impact sound and hg.Fake outside
 -- EntityTakeDamage. Resolve its actual hit trace before those side effects.
 -- Wrap only the native kick's 0.33 callback and only its synchronous trace.
-local erasureKick=false; local evadeKick=false
+local erasureKick=false; local evadeKick=false; local wouKick=false
 local kickWrapped=setmetatable({},{__mode='k'})
 local kickTables=setmetatable({},{__mode='k'})
 local kickMeta,kickOriginal,kickWrapper
@@ -458,6 +458,7 @@ local function wrapKick(p)
     local original=callbacks[0.33]
     if kickWrapped[original] then return end
     local wrapped=function(attacker,...)
+        if wouKick and BZ.WOU and BZ.WOU.FateLocked(attacker) then return end
         if not next(running) and not erasureKick then return original(attacker,...) end
         if BZ.Erasure and BZ.Erasure.IsActive(attacker) then return end
         local trace=util.TraceHull; local checked=false
@@ -514,9 +515,9 @@ releaseKickGuard=function()
 end
 
 function E.SetErasureKickGuard(on,source)
-    local before=erasureKick or evadeKick
-    if source=='evade' then evadeKick=on else erasureKick=on end
-    local after=erasureKick or evadeKick
+    local before=erasureKick or evadeKick or wouKick
+    if source=='evade' then evadeKick=on elseif source=='wou' then wouKick=on else erasureKick=on end
+    local after=erasureKick or evadeKick or wouKick
     if after and not before then installKickGuard()
     elseif before and not after then releaseKickGuard() end
 end

@@ -1,0 +1,230 @@
+local W,C=BZ.WOU,BZ.WOUConfig
+local doorClasses={prop_door_rotating=true,func_door=true,func_door_rotating=true}
+local props={prop_physics=true,prop_physics_multiplayer=true}
+local function fixed(e)
+    return not IsValid(e) or e:GetNoDraw() or not e:IsSolid() or IsValid(e:GetParent())
+        or W.reserved[e] and W.reserved[e]>CurTime() or BZ.Doors.Manages(e)
+        or BZ.Mandom.IsProtected(e) or IsValid(e:GetOwner()) or IsValid(e:GetCreator())
+        or IsValid(e.owner) or (e.CPPIGetOwner and IsValid(e:CPPIGetOwner()))
+        or not e:CreatedByMap()
+end
+local function nearby(e,x)
+    if fixed(e) then return end
+    local center=e:WorldSpaceCenter()
+    if center:DistToSqr(x.pos)>C.WorldRadius^2 then return end
+    local tr=util.TraceLine({start=x.p:WorldSpaceCenter(),endpos=center,mask=MASK_SOLID,filter=x.p})
+    return (not tr.Hit or tr.Entity==e) and center
+end
+local function movable(e)
+    if not props[e:GetClass()] or e:IsPlayerHolding() or e:GetPhysicsObjectCount()~=1
+        or (hg.expItems and hg.expItems[e:GetModel()]) or e.organism or e.inventory
+        or constraint.HasConstraints(e) or IsValid(e:GetPhysicsAttacker(5)) then return end
+    local ph=e:GetPhysicsObject()
+    if IsValid(ph) and ph:IsMotionEnabled() and ph:IsGravityEnabled()
+        and ph:GetVelocity():LengthSqr()<35^2 and ph:GetMass()>=0.5 then return ph end
+end
+local function slope(e,center)
+    local tr=util.TraceLine({start=center,endpos=center-Vector(0,0,e:BoundingRadius()+12),filter=e,mask=MASK_SOLID})
+    if tr.Hit and tr.HitNormal.z>0.6 then return tr.HitNormal end
+end
+local function clearPath(e,a,b,size)
+    local ext=Vector(size,size,size)
+    local tr=util.TraceHull({start=a,endpos=b,mins=-ext,maxs=ext,filter=e,mask=MASK_SOLID})
+    return not tr.StartSolid and not tr.Hit
+end
+
+-- Cache entity references only. Every candidate gets fresh checks before use.
+function W.World(v,now,boost)
+    local pos=v.q:GetPos()
+    local c=v.cache
+    if c and c.expires>now and pos:DistToSqr(c.pos)<72^2 then return c.list end
+    if W.scans>=C.MaxWorldScans then return {} end
+    W.scans=W.scans+1
+    local list={}
+    for _,e in ipairs(ents.FindInSphere(pos,C.WorldRadius)) do
+        local class=e:GetClass()
+        if (props[class] or doorClasses[class] or class=='func_breakable' or class=='func_breakable_surf')
+            and not fixed(e) then
+            list[#list+1]=e
+            if #list>=C.MaxProps then break end
+        end
+    end
+    v.cache={list=list,pos=pos,expires=now+C.WorldCache/(boost and C.Boost or 1)}
+    return list
+end
+
+local function candidate(x,kind)
+    if not x.objects then
+        x.objects={}
+        local list=W.World(x.v,x.now,W.Boosted(x.a,x.now))
+        local checks=0
+        for _,e in ipairs(list) do
+            if IsValid(e) then
+                local class=e:GetClass()
+                local k=doorClasses[class] and 'door' or props[class] and 'prop' or 'glass'
+                local pt=nearby(e,x)
+                if pt then
+                    x.objects[k]=x.objects[k] or {}
+                    x.objects[k][#x.objects[k]+1]={e=e,pt=pt}
+                end
+                checks=checks+1
+                if checks>=C.MaxChecks then break end
+            end
+        end
+    end
+    return x.objects[kind] or {}
+end
+
+local function world(id,tier,min,kind,valid,apply,cd,weight)
+    W.Register{id=id,category='world',tier=tier,min=min,cooldown=cd,weight=weight,
+        check=function(x)
+            for _,r in ipairs(candidate(x,kind)) do
+                local ok,mul=valid(x,r.e,r.pt)
+                if ok then return true,r.e,mul end
+            end
+            return false,'no suitable '..kind
+        end,
+        run=function(x,e)
+            if not apply(x,e) then return false end
+            if IsValid(e) then W.reserved[e]=x.now+(cd or C.RepeatGap) end
+            return true
+        end}
+end
+
+local function doorway(x,e,pt)
+    if not hgIsDoor or not hgIsDoor(e) or e:GetInternalVariable('m_bLocked') or e.LockedDoor
+        or e:GetInternalVariable('m_bIsLocked') or e.DuctTape or not DoorIsOpen2 then return false end
+    local v=e:GetInternalVariable(e:GetClass()=='prop_door_rotating' and 'm_eDoorState' or 'm_toggle_state')
+    if e:GetClass()=='prop_door_rotating' then
+        if v~=0 and v~=2 then return false end
+    elseif v~=0 and v~=1 then return false end
+    local rel=pt-x.p:WorldSpaceCenter()
+    local used=x.v.door==e and x.v.useUntil>x.now
+    return math.abs(rel.z)<54 and rel:Length2D()<105 and (used or
+        x.speed>55 and rel:GetNormalized():Dot(x.vel:GetNormalized())>0.32)
+end
+world('door_slam',1,20,'door',function(x,e,pt)
+    return doorway(x,e,pt) and DoorIsOpen2(e) and e:NearestPoint(x.pos):DistToSqr(x.pos)>24^2,3
+end,function(_,e) e:Fire('Close','',0); return true end,19)
+
+world('door_impact',2,45,'door',function(x,e,pt)
+    return e:GetClass()=='prop_door_rotating' and doorway(x,e,pt)
+        and e:NearestPoint(x.p:WorldSpaceCenter()):DistToSqr(x.p:WorldSpaceCenter())<42^2,2.5
+end,function(_,e)
+    e:Fire(DoorIsOpen2(e) and 'Close' or 'Open','',0)
+    return true
+end,24)
+
+world('door_collapse',3,80,'door',function(x,e,pt)
+    return W.doorReady<=x.now and hgBlastThatDoor and e:GetClass()=='prop_door_rotating'
+        and doorway(x,e,pt) and not DoorIsOpen2(e) and util.IsValidProp(e:GetModel())
+        and e:GetName()=='' and hook.Run('hg_CanDestroyDoor',e,x.p)~=false
+end,function(x,e)
+    W.doorReady=x.now+C.DoorGap
+    hgBlastThatDoor(e,Vector(0,0,-12))
+    return true
+end,60,0.3)
+
+local function magnitude(e)
+    local kv=e:GetKeyValues() or {}
+    return tonumber(kv.explodemagnitude or kv.ExplodeMagnitude or e:GetInternalVariable('m_iExplodeMagnitude')) or 0
+end
+world('breaking_glass',2,35,'glass',function(x,e,pt)
+    if pt:DistToSqr(x.p:WorldSpaceCenter())>95^2 or magnitude(e)>0 then return false end
+    if e:GetClass()=='func_breakable_surf' then return e:GetInternalVariable('m_bIsBroken')==false end
+    local mat=tonumber(e:GetKeyValues().material or e:GetInternalVariable('m_Material'))
+    return e:GetClass()=='func_breakable' and mat==0 and e:Health()>0
+end,function(_,e)
+    if e:GetClass()=='func_breakable_surf' then e:Fire('Shatter','0.5 0.5 32',0)
+    else e:Fire('Break','',0) end
+    return true
+end,28)
+
+local function impulse(e,dir,amount)
+    local ph=movable(e)
+    if not ph then return false end
+    ph:Wake()
+    ph:ApplyForceCenter(dir*ph:GetMass()*amount)
+    return true
+end
+local function falling(x,e,pt,heavy)
+    local ph=movable(e)
+    if not ph or pt.z-x.pos.z<78 or pt.z-x.pos.z>178 then return false end
+    local mass=ph:GetMass()
+    if heavy and (mass<30 or mass>95) or not heavy and mass>18 then return false end
+    local radius=math.min(26,e:BoundingRadius()*0.55)
+    local lateral=Vector(pt.x-x.pos.x,pt.y-x.pos.y,0)
+    if lateral:Length()>76 or radius>24 then return false end
+    -- A real unsupported ledge directly beside the object's support. Only give
+    -- it a small horizontal nudge. Gravity and collisions do the rest.
+    if not slope(e,pt) then return false end
+    for _,d in ipairs({Vector(1,0,0),Vector(-1,0,0),Vector(0,1,0),Vector(0,-1,0)}) do
+        local edge=pt+d*(radius+9)
+        if (lateral+d*(radius+9)):Length()<55 and clearPath(e,pt,edge,radius*0.45)
+            and clearPath(e,edge,edge-Vector(0,0,45),radius*0.4) then
+            x.fallDir=d
+            return true
+        end
+    end
+    return false
+end
+for _,heavy in ipairs({false,true}) do
+    local big=heavy
+    world(big and 'heavy_object_fall' or 'falling_object',big and 4 or 2,big and 100 or 40,'prop',
+        function(x,e,pt) return falling(x,e,pt,big) end,
+        function(x,e) return impulse(e,x.fallDir,38) end,big and 40 or 20)
+end
+
+world('tripping_object',2,35,'prop',function(x,e,pt)
+    if not x.ground or x.speed<100 or math.abs(pt.z-x.pos.z)>16 then return false end
+    local ph=movable(e)
+    if not ph or ph:GetMass()>6 or e:BoundingRadius()>18 then return false end
+    local aim=x.pos+x.vel:GetNormalized()*34
+    local diff=Vector(aim.x-pt.x,aim.y-pt.y,0)
+    if diff:Length()<6 or diff:Length()>22 or not clearPath(e,pt,pt+diff,2) then return false end
+    x.tripping=diff:GetNormalized()
+    return true,1.8
+end,function(x,e) return impulse(e,x.tripping,48) end,20)
+
+world('rolling_object',2,40,'prop',function(x,e,pt)
+    local ph=movable(e)
+    if not ph or ph:GetMass()>25 or e:BoundingRadius()>34 then return false end
+    local name=string.lower(e:GetModel() or '')
+    if not (name:find('wheel',1,true) or name:find('ball',1,true) or name:find('tire',1,true)
+        or name:find('can001',1,true) or name:find('bottle',1,true)) then return false end
+    local n=slope(e,pt)
+    if not n or n.z>0.998 then return false end
+    local dir=(n*n.z-Vector(0,0,1)):GetNormalized()
+    if dir:Dot((x.pos-pt):GetNormalized())<0.7 or not clearPath(e,pt,pt+dir*22,2) then return false end
+    x.roll=dir
+    return true
+end,function(x,e) return impulse(e,x.roll,16) end,24)
+
+-- Only an existing low-magnitude map breakable recently struck by this player.
+-- Z-City expItems spawn uncontrolled secondary fires/fragments, so exclude them.
+world('explosive_accident',4,100,'glass',function(x,e,pt)
+    if e~=x.v.struck or x.v.struckUntil<x.now or e:GetClass()~='func_breakable'
+        or e:Health()<=0 or e:GetName()~='' then return false end
+    local mag=magnitude(e)
+    if mag<=0 or mag>35 or pt:DistToSqr(x.pos)>130^2 then return false end
+    for _,other in ipairs(ents.FindInSphere(pt,640)) do
+        if other~=e and other~=x.p and (other:IsPlayer() or other:IsNPC() or other:IsVehicle() or other:IsRagdoll()
+            or other:GetClass():find('breakable',1,true) or other:GetClass():find('grenade',1,true)
+            or (hg.expItems and hg.expItems[other:GetModel()]) or BZ.Doors.Manages(other)) then return false end
+    end
+    return true
+end,function(_,e) e:Fire('Break','',0); return true end,60,0.12)
+
+function W.Struck(e,d)
+    if not IsValid(e) or e:GetClass()~='func_breakable' or d:GetDamage()<=0 or BZ.Damage.IsReplaying() then return end
+    local p=BZ.PlayerOfBody(d:GetAttacker())
+    local v=W.victims[p]
+    if v and not W.artificial[p] and W.Live(p) and not W.Forced(p,CurTime())
+        and d:IsDamageType(DMG_CLUB+DMG_SLASH+DMG_BULLET+DMG_BUCKSHOT) then
+        v.struck=e; v.struckUntil=CurTime()+1.25
+    end
+end
+function W.Used(p,e)
+    local v=W.victims[p]
+    if v and IsValid(e) and doorClasses[e:GetClass()] then v.door=e; v.useUntil=CurTime()+1 end
+end

@@ -155,6 +155,7 @@ local function returnTarget(v)
         if chosen then break end
     end
     if not chosen then return false end
+    if BZ.WOU and BZ.WOU.Displaced then BZ.WOU.Displaced(p) end
     if rag then
         local delta=chosen-origin
         for _,part in ipairs(parts) do part.ph:SetPos(part.pos+delta); if part.ph:IsMotionEnabled() then part.ph:Wake() end end
@@ -497,7 +498,10 @@ local function executeSkip(p,w,held)
         if not pos or not travelAllowed(q) or q:GetPos():DistToSqr(pos)<0.01 then return end
         local mins,maxs
         if q:Crouching() then mins,maxs=q:GetHullDuck() else mins,maxs=q:GetHull() end
-        if clearHull(q,q,pos,mins,maxs) then q:SetPos(pos) end
+        if clearHull(q,q,pos,mins,maxs) then
+            if BZ.WOU and BZ.WOU.Displaced then BZ.WOU.Displaced(q) end
+            q:SetPos(pos)
+        end
     end
     move(p,own)
     for _,v in ipairs(plan) do

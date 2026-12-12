@@ -4,6 +4,7 @@
 local M,C=BZ.Mirror,BZ.MirrorConfig
 local ID='BZ.Mirror.Active'
 local byPlayer,byWeapon,pending,hints,redirecting={},{},{},{},{}
+function M.IsRedirecting(p) return redirecting[p]==true end
 local ready=setmetatable({},{__mode='k'})
 local virtualBullets={}
 local exitGuardActive=false

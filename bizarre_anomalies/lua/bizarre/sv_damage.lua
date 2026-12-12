@@ -45,6 +45,9 @@ local function ensure()
         if wrapper~=mine then return original(ent,dmg) end
         if BZ.Mandom and BZ.Mandom.IsProtected(ent) then return true end
         if replay>0 then return rage(ent,dmg) end
+        -- Optional lock for already scheduled melee only. Replayed damage has
+        -- already branched above; ordinary hits keep the original router order.
+        if handlers.wou and handlers.wou(ent,dmg) then return true end
         -- An already scheduled unarmed hit must not bypass the DEBT lock.
         if BZ.Debt and BZ.Debt.IsLocked and BZ.Debt.IsLocked(dmg:GetAttacker()) then
             local inf=dmg:GetInflictor()
