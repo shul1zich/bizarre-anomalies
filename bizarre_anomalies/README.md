@@ -1,4 +1,13 @@
-## v0.11.0 — Fractures, rewind dials and Blood Rage
+## v0.11.0 — TIME ERASURE / Crimson Void
+
+- ЛКМ стирает время на 6 секунд, перезарядка 30 секунд. На входе остаются оригинальный звук и раскол экрана на 70 частей. Финальная вырезка и вырезка ПКМ идут вдвое быстрее при обычной скорости звука.
+- Тёмные поверхности и красные контуры рассчитываются по видимой сцене. Под ногами открывается одна область космоса. Реальный пол проявляется позади игрока и перед окончанием эффекта. При досрочном выходе пол возвращается сразу под финальной вырезкой. Коллизии карты сохранены.
+- ПКМ пропускает 3 секунды, перезарядка 25 секунд. Короткое нажатие сохраняет направление движения. Для прицельного пропуска удерживайте ПКМ от 0,22 секунды. Взгляд вперёд выбирает дальнюю доступную точку, наведение на пол позволяет остановиться раньше. Сервер повторяет расчёт при отпускании.
+- Для владельца и каждого игрока рядом дальность рассчитывается по его скорости за 3 секунды. Максимум — 1200 единиц Source. Радиус захвата остался 600 единиц. Расход патронов при симуляции также рассчитывается за 3 секунды.
+
+## История предыдущих сборок
+
+### v0.11.0 — Fractures, rewind dials and Blood Rage
 
 - TIME ERASURE keeps the original entry and lower HUD. World-space tears open over sampled static walls and floors. The galaxy also draws in the 2D sky pass. Up to 18 patches form incrementally, with one retiring set and two immediate mesh batches. Unchanged positions stop generating traces. Automatic exit heals the tears, early exit removes them under the existing cut. No world collision edits or new messages to observers.
 - MANDOM only changes the client lens, light motion blur and peripheral dials on the rewind camera. Set `bz_mandom_fx_enhanced 0` for the previous lightweight mode. No changes to inputs, timings, history, echoes or server logic.

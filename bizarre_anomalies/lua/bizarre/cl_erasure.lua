@@ -3,7 +3,8 @@ local ID='BZ.Erasure.Client'
 local active,finishAt,finishRole,instantCut
 local mat,fieldMat,ghostMat,cutMat,grade
 local preview
-local CUT=20*1001/24000
+local CUT_FPS=48000/1001
+local CUT=20/CUT_FPS
 local function startAmbient(s)
     if not sound or not sound.PlayFile then return end
     sound.PlayFile('sound/bizarre_anomalies/erasure/ambient.wav','noplay',function(ch)
@@ -19,7 +20,7 @@ local function drawCut(age,w,h)
     if age<0 or age>=CUT then return end
     cutMat=cutMat or Material('bizarre_anomalies/erasure_cut.png','smooth')
     if cutMat:IsError() then return end
-    local i=math.min(19,math.floor(age*24000/1001))
+    local i=math.min(19,math.floor(age*CUT_FPS))
     local x,y=(i%4)*512+2,math.floor(i/4)*288+2
     surface.SetMaterial(cutMat); surface.SetDrawColor(255,255,255,255)
     surface.DrawTexturedRectUV(0,0,w,h,(x+0.5)/2048,(y+0.5)/2048,(x+507.5)/2048,(y+283.5)/2048)
@@ -93,7 +94,6 @@ local function drawHUD()
         end
     end
     if not active then drawCut(age,w,h); return end
-    drawCut(age,w,h)
     if E.DrawWeaponHUD then E.DrawWeaponHUD(nil,true) end
 end
 local function ghost(v)
@@ -189,7 +189,7 @@ net.Receive('bz_erasure_fx',function()
 end)
 -- Local-only preview; no server position stream. Render only while held.
 local PID=ID..'.Preview'
-local ringMat,glowMat
+local ringMat,glowMat,pinMat
 function E.ClearPreview(w)
     if not preview or (w and preview.weapon~=w) then return end
     preview=nil; hook.Remove('PostDrawTranslucentRenderables',PID)
@@ -200,25 +200,25 @@ local function drawPreview(depth,sky,sky3d)
     if not IsValid(p) or not p:Alive() or not IsValid(v.weapon) or p:GetActiveWeapon()~=v.weapon
         or not p:KeyDown(IN_ATTACK2) or active or E.IsActive(p) or p:GetNWFloat('BZ.Erasure.SkipReady',0)>CurTime() or not E.CanTravel(p) then E.ClearPreview(); return end
     if not v.target then return end
-    v.shown=v.shown or v.target
-    -- Catch up fast after a flick. Never animate through another storey.
-    local dt=math.min(FrameTime(),0.06)
-    local delta=v.shown:DistToSqr(v.target)
-    if delta<0.25 or math.abs(v.shown.z-v.target.z)>18 then
-        v.shown=v.target
-    else
-        v.shown=LerpVector(1-math.exp(-dt*(delta>96*96 and 65 or 34)),v.shown,v.target)
-    end
     ringMat=ringMat or Material('bizarre_anomalies/erasure_marker.png','smooth')
     glowMat=glowMat or Material('sprites/light_glow02_add')
-    -- Anchor the bright core to the actual solution even while the halo follows.
-    local pos=v.shown+Vector(0,0,1.8)
+    -- Never interpolate through a wall after a flick. Pulse the ring in place.
+    local pos=v.target+Vector(0,0,1.8)
     local core=v.target+Vector(0,0,2)
     local pulse=0.85+0.15*math.sin(RealTime()*5)
     render.SetMaterial(ringMat)
     render.DrawQuadEasy(pos,Vector(0,0,1),44,44,Color(255,73,111,math.floor(240*pulse)),0)
     render.SetMaterial(glowMat)
     render.DrawSprite(core+Vector(0,0,4),18,18,Color(255,88,125,math.floor(155*pulse)))
+    -- At a nearby wall the ground can be below the viewport. Keep a slim
+    -- depth-tested marker at the very same XY without moving the reticle.
+    local range=v.target:DistToSqr(p:GetPos())
+    if range>16 and range<112^2 and v.aim.z> -0.35 then
+        local height=math.Clamp(p:EyePos().z-core.z-math.sqrt(range)*0.28,5,62)
+        pinMat=pinMat or Material('sprites/laserbeam')
+        render.SetMaterial(pinMat)
+        render.DrawBeam(core,core+Vector(0,0,height),1.25,0,1,Color(255,73,111,135*pulse))
+    end
 end
 function E.PreviewThink(w)
     local p=LocalPlayer()
@@ -226,24 +226,26 @@ function E.PreviewThink(w)
         or not p:KeyDown(IN_ATTACK2) or active or E.IsActive(p) or p:GetNWFloat('BZ.Erasure.SkipReady',0)>CurTime() or not E.CanTravel(p) then E.ClearPreview(w); return end
     local now=CurTime()
     if not preview or preview.weapon~=w then
-        E.ClearPreview(); preview={weapon=w,started=now,nextAt=0}; return
+        E.ClearPreview(); preview={weapon=w,started=now}; return
     end
     local v=preview
-    if now-v.started<C.HoldDelay or now<v.nextAt then return end
-    v.nextAt=now+0.065
+    if now-v.started<C.HoldDelay or v.tick==now then return end
+    v.tick=now
     local pos,aim,dist=p:GetPos(),p:EyeAngles():Forward(),E.SkipBudget(p,true)
-    if not v.target or pos:DistToSqr(v.origin)>1 or aim:DistToSqr(v.aim)>0.000025 or math.abs(dist-v.dist)>4 or now>=v.refresh then
-        v.origin,v.aim,v.dist,v.refresh=pos,aim,dist,now+0.20
+    local duck=p:Crouching()
+    if not v.target or pos:DistToSqr(v.origin)>0.01 or aim:DistToSqr(v.aim)>1e-8
+        or math.abs(dist-v.dist)>0.1 or duck~=v.duck or now>=v.refresh then
+        local first=not v.target
+        v.origin,v.aim,v.dist,v.duck,v.refresh=pos,aim,dist,duck,now+0.10
         v.target=E.AimedRoute(p)
-        if not v.shown then
-            v.shown=v.target
-            hook.Add('PostDrawTranslucentRenderables',PID,drawPreview)
-        end
+        if first then hook.Add('PostDrawTranslucentRenderables',PID,drawPreview) end
     end
 end
 -- Two independent cooldowns flanking a six-second clock. Cache the static
 -- vector geometry at screen size, including the clock graduations.
 local dial
+local skipTitle=string.format('ПРОПУСК %d с',C.SkipSeconds)
+local skipReady=string.format('ГОТОВО  /  КД %d с',C.SkipCooldown)
 local function layout(sw,sh)
     local scale=math.Clamp(math.min(sw/1500,sh/940),0.72,1.55)
     local x,y=math.floor(sw/2),math.floor(sh-86*scale)
@@ -332,8 +334,8 @@ function E.DrawWeaponHUD(w,fromGlobal)
     wing(d,-1,'СТИРАНИЕ',t and (locked and 'СТИРАЕТСЯ' or 'ЗАВЕРШИТЬ') or
         left>0 and seconds(left) or aiming and 'ЗАНЯТО' or 'ГОТОВО',fraction,
         t and rose or (left>0 or aiming) and ash or gold)
-    wing(d,1,'ПРОПУСК',right>0 and seconds(right) or t and 'ЗАНЯТО' or
-        aiming and (preview.target and 'ОТПУСТИТЬ' or 'ПРИЦЕЛ') or 'ГОТОВО',1-right/C.SkipCooldown,
+    wing(d,1,skipTitle,right>0 and seconds(right) or t and 'ЗАНЯТО' or
+        aiming and (preview.target and 'ОТПУСТИТЬ' or 'ПРИЦЕЛ') or skipReady,1-right/C.SkipCooldown,
         (right>0 or t) and ash or aiming and rose or gold)
     poly(d.rim,t and rose or gold); poly(d.body,ink); poly(d.core,wine)
     for i,mark in ipairs(d.ticks) do

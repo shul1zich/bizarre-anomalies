@@ -20,7 +20,7 @@ SWEP.ShowViewModel=false
 SWEP.ShowWorldModel=false
 SWEP.Primary={ClipSize=-1,DefaultClip=-1,Automatic=false,Ammo='none'}
 SWEP.Secondary={ClipSize=-1,DefaultClip=-1,Automatic=false,Ammo='none'}
-SWEP.Instructions='ЛКМ — стереть время. ПКМ — мгновенный пропуск; удержание — выбрать путь.'
+SWEP.Instructions='ЛКМ — стереть время на 6 с (КД 30 с). ПКМ — пропустить 3 с (КД 25 с). Нажмите для движения по инерции. Удерживайте и смотрите вперёд для максимальной дальности или укажите точку на полу. Отпустите для перемещения.'
 function SWEP:Initialize() self:SetHoldType('normal') end
 function SWEP:Deploy() self:SetHoldType('normal'); return true end
 function SWEP:Holster()

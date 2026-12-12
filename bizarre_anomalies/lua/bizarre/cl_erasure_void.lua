@@ -1,208 +1,182 @@
--- SHATTERED REALITY. Leave the BSP, players, props, doors and their depth
--- buffer to Source. All additional geometry is decorative and depth tested.
+-- TIME ERASURE. All projection and post-processing is local to the owner.
+-- Keep Source's world, depth, collision and HUD. No second view or BSP scan.
 local E=BZ.Erasure
-local mode=CreateClientConVar('bz_erasure_void','1',true,false,'Shattered Reality (0: normal map with crimson filter)',0,1)
-local state,space,rt,rtMat,rtW,rtH
+local mode=CreateClientConVar('bz_erasure_void','1',true,false,'Crimson void (0: normal map with crimson filter)',0,1)
+local state,space,rt,rtMat,rtW,rtH,scene
 local SHATTER=0.58
-local glow,white,outline
-local function scatter(origin)
-    local list={}
-    for i=1,36 do
-        local az=i*2.39996323
-        local radius=math.Rand(64,330)
-        local pos=origin+Vector(math.cos(az)*radius,math.sin(az)*radius,math.Rand(12,134))
-        list[i]={pos=pos,phase=az,size=math.Rand(1.2,3.8),tint=Color(243,76,108,0)}
-    end
-    return list
-end
-local function drawDust(s)
-    local t=CurTime()-s.t0
-    local fade=math.Clamp(t*2,0,1)
-    glow=glow or Material('sprites/light_glow02_add')
-    white=white or Material('color')
-    render.SetMaterial(white)
-    for i,m in ipairs(s.motes) do
-        local a=m.phase+t*0.8
-        local pos=m.pos+Vector(math.sin(a)*8,math.cos(a)*7,math.sin(m.phase+t)*9)
-        local c=m.tint
-        c.a=math.floor(fade*(100+58*math.sin(2*a)))
-        if i<=12 then
-            local u=Vector(math.cos(a),math.sin(a),0)*m.size
-            local v=Vector(-math.sin(a)*math.sin(a),math.cos(a)*math.sin(a),math.cos(a))*m.size
-            local l,r,top,tip=pos-u,pos+u,pos+v*1.65,pos-v*0.42
-            render.DrawQuad(l,top,r,tip,c)
-            render.DrawQuad(tip,r,top,l,c)
-        else
-            if i==13 then render.SetMaterial(glow) end
-            render.DrawSprite(pos,m.size,m.size,c)
-        end
-    end
-end
-local tone={
-    ['$pp_colour_addr']=0.043,['$pp_colour_addg']=0.008,['$pp_colour_addb']=0.027,
-    ['$pp_colour_brightness']=-0.018,['$pp_colour_contrast']=0.86,
-    ['$pp_colour_colour']=0.53,['$pp_colour_mulr']=0.18,
-    ['$pp_colour_mulg']=0,['$pp_colour_mulb']=0.05
-}
-function E.KCGrade()
-    if state and state.t0 then DrawColorModify(tone) end
-end
--- A faint shifted difference of the real scene marks changes of luminance.
--- No entity search, outline model pass, custom depth buffer or scene re-render.
-local function edgeLight(w,h)
-    if not render.OverrideBlend or not render.GetScreenEffectTexture or not BLENDFUNC_REVERSE_SUBTRACT then return end
-    if not outline then
-        local tex=render.GetScreenEffectTexture(0)
-        if not tex then return end
-        outline=CreateMaterial('bz_shattered_edges_v1','UnlitGeneric',{
-            ['$basetexture']=tex:GetName(),['$ignorez']='1',['$vertexcolor']='1',['$vertexalpha']='1'})
-    end
-    render.UpdateScreenEffectTexture()
-    local d=math.max(1,math.floor(h/900+0.5))
-    surface.SetMaterial(outline)
-    surface.SetDrawColor(79,9,23,255)
-    render.OverrideBlend(true,BLEND_ONE,BLEND_ONE,BLENDFUNC_REVERSE_SUBTRACT)
-    surface.DrawTexturedRect(0,0,w,h)
-    render.OverrideBlend(true,BLEND_ONE,BLEND_ONE,BLENDFUNC_ADD)
-    surface.DrawTexturedRect(d,d,w,h)
-    render.OverrideBlend(false)
-end
--- Project irregular tears onto local BSP planes. Reject unsupported sections at
--- stairs, doors and ledges. Points never follow the camera, only the UVs do.
-local SKY='BZ.Erasure.Fractures'
-local function envelope(s,now)
-    return math.Clamp(math.min((now-s.t0)/0.42,(s.ends-now)/0.48),0,1)
-end
+local SKY='BZ.Erasure.VoidSky'
+
+-- Use the native sky pass, behind scenery. No fullscreen galaxy over the map.
 local function sky()
     local s=state
-    if not s or not s.t0 then return end
-    s.sky.a=math.floor(255*envelope(s,CurTime()))
+    if not s or not s.t0 or s.skyFrame==FrameNumber() then return end
+    s.skyFrame=FrameNumber()
+    s.sky.a=math.floor(255*math.Clamp(math.min(CurTime()-s.t0,s.ends-CurTime())/0.32,0,1))
     render.SetMaterial(space)
     render.DrawSphere(EyePos(),-8192,32,16,s.sky)
 end
-local function trace(a,b)
-    local tr=util.TraceLine({start=a,endpos=b,mask=MASK_SOLID_BRUSHONLY})
-    if tr.Hit and not tr.StartSolid and not tr.HitSky and tr.HitWorld~=false then return tr end
+
+-- Extract thin contours directly from the visible scene, including dynamic
+-- props. Four neighbours read the SAME frozen luminance image. Max minus
+-- centre is a one-sided edge, so flat surfaces cannot accumulate red light.
+local mono={
+    ['$pp_colour_addr']=0,['$pp_colour_addg']=0,['$pp_colour_addb']=0,
+    ['$pp_colour_brightness']=0,['$pp_colour_contrast']=1,
+    ['$pp_colour_colour']=0,['$pp_colour_mulr']=0,
+    ['$pp_colour_mulg']=0,['$pp_colour_mulb']=0
+}
+local function blend(src,dst,op)
+    render.OverrideBlend(true,src,dst,op,BLEND_ZERO,BLEND_ONE,BLENDFUNC_ADD)
 end
-local function patch(origin,i,now)
-    local a=i*2.39996323
-    local dir=Vector(math.cos(a),math.sin(a),0)
-    local wall=i%3==0
-    local pos=origin+Vector(0,0,52)
-    local tr
-    if wall then
-        tr=trace(pos,pos+dir*650+Vector(0,0,math.Rand(-15,144)))
-    else
-        local pivot=pos+dir*(i==1 and 28 or math.Rand(85,335))
-        tr=trace(pivot,pivot-Vector(0,0,175))
+local function contours()
+    local w,h=ScrW(),ScrH()
+    local d=math.Clamp(math.floor(h/900+0.5),1,3)
+    DrawColorModify(mono)
+    render.UpdateScreenEffectTexture()
+    render.SetMaterial(scene)
+    blend(BLEND_ONE,BLEND_ONE,BLENDFUNC_MAX)
+    render.DrawScreenQuadEx(-d,0,w,h)
+    render.DrawScreenQuadEx(d,0,w,h)
+    render.DrawScreenQuadEx(0,-d,w,h)
+    render.DrawScreenQuadEx(0,d,w,h)
+    blend(BLEND_ONE,BLEND_ONE,BLENDFUNC_REVERSE_SUBTRACT)
+    render.DrawScreenQuad()
+
+    -- Suppress blue/green, then amplify only the red edge. Retain a little
+    -- diffuse light for dark corridors, steps, stars and orientation.
+    draw.NoTexture()
+    blend(BLEND_DST_COLOR,BLEND_SRC_COLOR,BLENDFUNC_ADD)
+    surface.SetDrawColor(255,40,49,255)
+    surface.DrawRect(0,0,w,h)
+    surface.DrawRect(0,0,w,h)
+    blend(BLEND_ONE,BLEND_ONE,BLENDFUNC_ADD)
+    surface.SetMaterial(scene)
+    surface.SetDrawColor(48,11,17,255)
+    surface.DrawTexturedRect(0,0,w,h)
+    render.OverrideBlend(false)
+end
+function E.KCGrade()
+    local s=state
+    if not s or not s.t0 or s.failedGrade or s.graded==FrameNumber() then return end
+    s.graded=FrameNumber()
+    local ok,err=pcall(contours)
+    if not ok then
+        render.OverrideBlend(false)
+        -- Restore the saved scene if the driver rejected a blend mode.
+        render.SetMaterial(scene)
+        render.DrawScreenQuad()
+        s.failedGrade=true
+        print('[BZR ERASURE] contours disabled:',err)
     end
-    if not tr then return end
-    local n=tr.HitNormal
-    if wall and math.abs(n.z)>0.25 or not wall and n.z<0.72 then return end
-    local axis=n:Cross(wall and Vector(0,0,1) or dir)
-    axis:Normalize()
-    local side=axis:Cross(n)
-    local angle=wall and math.Rand(-1.3,1.3) or math.Rand(-0.8,0.8)
-    axis=axis*math.cos(angle)+side*math.sin(angle)
-    side=axis:Cross(n)
-    local length=math.Rand(32,64)
-    local width=wall and 13 or math.Rand(16,35)
-    local probe=n*3
-    local function supported(p)
-        local hit=trace(p+probe,p-probe)
-        return hit and hit.HitPos:DistToSqr(p)<1 and hit.HitNormal:Dot(n)>0.98
-    end
-    local points={}
-    for j=-3,3 do
-        local mid=tr.HitPos+axis*(j*length)+side*math.Rand(-22,22)
-        local span=width*(1-math.abs(j)/3)*math.Rand(0.55,1.45)
-        if supported(mid) and (span==0 or (supported(mid+side*span) and supported(mid-side*span))) then
-            points[j+4]={mid=mid+n*0.55,wing=side*span,rim=n*math.Rand(1,4),u=0.5+j*0.105,v=math.Rand(0.39,0.61)}
-        end
-    end
-    local links={}
-    for j=1,6 do
-        local b,c=points[j],points[j+1]
-        if b and c and supported((b.mid+c.mid)*0.5) then links[#links+1]={b,c} end
-    end
-    if #links>0 then return {at=now,origin=tr.HitPos,points=points,links=links,phase=a} end
 end
 
--- Seed at most one patch per step. Stop tracing when the local set is ready.
--- Refresh only after significant travel, retaining the previous set as it heals.
-local function seed(s,now)
-    if now<s.nextSeed then return end
+-- One planar tessellation, rooted in world coordinates. Neighbours share
+-- corner samples and each cell owns exactly two non-overlapping triangles.
+-- No independently spawned strips, retiring layers or reconstructed platforms.
+local STEP,RING=50,5
+local function smooth(k)
+    k=math.Clamp(k,0,1)
+    return k*k*(3-2*k)
+end
+local function sample(ix,iy,z)
+    -- Bounded jitter keeps the cells convex, even across a cache refresh.
+    local x=ix*STEP+math.sin(ix*31+iy*17)*8
+    local y=iy*STEP+math.cos(ix*23-iy*37)*8
+    local tr=util.TraceLine({start=Vector(x,y,z+22),endpos=Vector(x,y,z-52),mask=MASK_SOLID_BRUSHONLY})
+    if not tr.Hit or tr.StartSolid or tr.HitSky or tr.HitWorld==false or tr.HitNormal.z<0.76 then return false end
+    return {pos=tr.HitPos+Vector(0,0,0.65),normal=tr.HitNormal}
+end
+local function addFace(grid,a,b,c,phase)
+    if not a or not b or not c then return end
+    -- Never span separate stair treads or the lip of a drop.
+    if a.normal:Dot(b.normal)<0.99 or a.normal:Dot(c.normal)<0.99
+        or math.abs((b.pos-a.pos):Dot(a.normal))>1.5
+        or math.abs((c.pos-a.pos):Dot(a.normal))>1.5 then return end
+    local centre=(a.pos+b.pos+c.pos)*(1/3)
+    grid.faces[#grid.faces+1]={a.pos,b.pos,c.pos,centre=centre,phase=phase}
+end
+local function lattice(s,pos)
+    local ix,iy=math.floor(pos.x/STEP+0.5),math.floor(pos.y/STEP+0.5)
+    local grid=s.grid
+    local newLevel=not grid or math.abs(pos.z-grid.z)>36
+    if newLevel or grid.x~=ix or grid.y~=iy then
+        local rows={}
+        -- Only keep points in the new window, including cached misses.
+        for x=ix-RING,ix+RING do
+            local row={}
+            local old=not newLevel and grid.rows[x]
+            if old then
+                for y=iy-RING,iy+RING do row[y]=old[y] end
+            end
+            rows[x]=row
+        end
+        grid={x=ix,y=iy,z=newLevel and pos.z or grid.z,rows=rows,pending=true}
+        s.grid=grid
+    end
+    if not grid.pending then return grid end
+
+    -- Seed centre first under the shatter. Bound work even after a teleport.
+    local remaining=25
+    grid.pending=false
+    for ring=0,RING do
+        for x=ix-ring,ix+ring do
+            local row=grid.rows[x]
+            for y=iy-ring,iy+ring do
+                if row[y]==nil and (math.abs(x-ix)==ring or math.abs(y-iy)==ring) then
+                    if remaining==0 then grid.pending=true; break end
+                    row[y]=sample(x,y,grid.z)
+                    remaining=remaining-1
+                end
+            end
+            if grid.pending then break end
+        end
+        if grid.pending then break end
+    end
+    grid.faces={}
+    for x=ix-RING+1,ix+RING do
+        local prev,row=grid.rows[x-1],grid.rows[x]
+        for y=iy-RING+1,iy+RING do
+            local a,b,c,d=prev[y-1],row[y-1],row[y],prev[y]
+            local phase=math.sin(x*63+y*41)*25
+            if phase>0 then
+                addFace(grid,a,b,c,phase); addFace(grid,a,c,d,-phase)
+            else
+                addFace(grid,a,b,d,phase); addFace(grid,b,c,d,-phase)
+            end
+        end
+    end
+    return grid
+end
+local function drawFloor(s,now)
     local p=LocalPlayer()
     if not IsValid(p) then return end
     local pos=p:GetPos()
-    if s.anchor:DistToSqr(pos)>185^2 and s.index>9 then
-        s.anchor=pos; s.index=1
-        for _,q in pairs(s.faults) do q.retire=now end
-        s.old,s.faults=s.faults,{}
-        s.motes=scatter(pos)
+    local grid=lattice(s,pos)
+    -- Open from the feet, leave a continuous central void. The outer
+    -- fragments contract inward to expose the real map as the player moves.
+    local radius=220*smooth((now-s.t0)/0.42)*smooth((s.ends-now)/0.85)
+    if radius<=0 then return end
+    local n=0
+    for _,face in ipairs(grid.faces) do
+        local dx,dy=face.centre.x-pos.x,face.centre.y-pos.y
+        face.open=smooth((radius+face.phase-math.sqrt(dx*dx+dy*dy))/54)
+        if face.open>0.001 then n=n+1 end
     end
-    if s.index>18 then s.nextSeed=now+0.12; return end
-    local i=s.index
-    s.index=i+1; s.nextSeed=now+0.014
-    s.faults[i]=patch(s.anchor,i,now)
-end
-local function vertex(p,u,v,a)
-    mesh.Position(p); mesh.TexCoord(0,u,v); mesh.Color(255,185,217,a); mesh.AdvanceVertex()
-end
-local function bevel(p,lit,a)
-    mesh.Position(p)
-    if lit then mesh.Color(237,60,101,a) else mesh.Color(26,3,18,a) end
-    mesh.AdvanceVertex()
-end
-local function drawFaults(s,now)
-    seed(s,now)
-    local strength=envelope(s,now)
+    if n==0 then return end
     local eye=EyePos()
-    local count=0
-    for _,set in ipairs(s.sets) do
-        local list=s[set]
-        for i,q in pairs(list) do
-            local life=q.retire and 1-(now-q.retire)/0.38 or (now-q.at)/0.35
-            if life<=0 and q.retire then list[i]=nil
-            else
-                local f=math.Clamp(life,0,1)*strength
-                local open=f*f*(3-2*f)*(0.86+0.14*math.sin(now*3+q.phase))
-                q.alpha=math.floor(253*f)
-                q.du=math.Clamp((eye.x-q.origin.x)*0.00028,-0.16,0.16)
-                q.dv=math.Clamp((eye.y-q.origin.y)*0.00028,-0.2,0.2)
-                for _,v in pairs(q.points) do
-                    local wing=v.wing*open
-                    v.l,v.r=v.mid-wing,v.mid+wing
-                    v.top=v.l+v.rim*open
-                end
-                count=count+#q.links
-            end
-        end
-    end
-    if count==0 or strength<=0 then return end
-    -- Two depth-tested batches across both generations. A lifted dark lip
-    -- with a fine lit edge gives thickness to the exposed side of each tear.
     render.SetMaterial(space)
-    mesh.Begin(MATERIAL_TRIANGLES,count*2)
-    for _,set in ipairs(s.sets) do
-        for _,q in pairs(s[set]) do
-            for _,link in ipairs(q.links) do
-                local b,c=link[1],link[2]
-                local u,v,x,y=b.u+q.du,b.v+q.dv,c.u+q.du,c.v+q.dv
-                vertex(b.l,u,v-0.09,q.alpha); vertex(b.r,u,v+0.09,q.alpha); vertex(c.l,x,y-0.09,q.alpha)
-                vertex(c.l,x,y-0.09,q.alpha); vertex(b.r,u,v+0.09,q.alpha); vertex(c.r,x,y+0.09,q.alpha)
-            end
-        end
-    end
-    mesh.End()
-    render.SetMaterial(s.bevel)
-    mesh.Begin(MATERIAL_TRIANGLES,count*2)
-    for _,set in ipairs(s.sets) do
-        for _,q in pairs(s[set]) do
-            for _,link in ipairs(q.links) do
-                local b,c=link[1],link[2]
-                bevel(b.l,false,q.alpha); bevel(c.l,false,q.alpha); bevel(b.top,true,q.alpha)
-                bevel(c.l,false,q.alpha); bevel(c.top,true,q.alpha); bevel(b.top,true,q.alpha)
+    mesh.Begin(MATERIAL_TRIANGLES,n)
+    for _,face in ipairs(grid.faces) do
+        local k=face.open
+        if k>0.001 then
+            local alpha=math.floor(255*math.min(1,k*2))
+            for j=1,3 do
+                local v=k==1 and face[j] or LerpVector(k,face.centre,face[j])
+                -- A single projection across all faces, with slow parallax.
+                mesh.Position(v)
+                mesh.TexCoord(0,0.5+(v.x-eye.x)*0.00135,0.5+(v.y-eye.y)*0.00135)
+                mesh.Color(255,148,174,alpha)
+                mesh.AdvanceVertex()
             end
         end
     end
@@ -230,7 +204,8 @@ local function cracks()
     return lines
 end
 function E.KCDetails()
-    if not state then return end
+    if not state or state.worldFrame==FrameNumber() then return end
+    state.worldFrame=FrameNumber()
     if not state.t0 then
         state.cracks=state.cracks or cracks()
         fissure=fissure or Material('sprites/laserbeam')
@@ -247,8 +222,7 @@ function E.KCDetails()
         return
     end
     if not state.failed3D then
-        local ok,err=pcall(drawDust,state)
-        if ok then ok,err=pcall(drawFaults,state,CurTime()) end
+        local ok,err=pcall(drawFloor,state,CurTime())
         if not ok then state.failed3D=true; print('[BZR ERASURE] suspended world details:',err) end
     end
 end
@@ -320,8 +294,6 @@ local function drawShards(now)
 	end
 end
 
-
-
 function E.KCIsVoid() return state~=nil and state.t0~=nil end
 function E.KCStop()
     hook.Remove('PostDraw2DSkyBox',SKY)
@@ -331,19 +303,19 @@ function E.KCStart(session)
     E.KCStop()
     if not mode:GetBool() then return end
     local p=LocalPlayer(); if not IsValid(p) then return end
-    space=space or CreateMaterial('bz_shattered_faults_v2','UnlitGeneric',{
+    space=space or CreateMaterial('bz_crimson_void_v3','UnlitGeneric',{
         ['$basetexture']='bizarre_anomalies/kc_space',['$translucent']='1',
         ['$vertexcolor']='1',['$vertexalpha']='1',['$ignorez']='0',['$nocull']='1',['$nofog']='1'})
     if space:IsError() then return end
+    scene=scene or CreateMaterial('bz_crimson_scene_v3','UnlitGeneric',{
+        ['$basetexture']=render.GetScreenEffectTexture():GetName(),['$ignorez']='1',
+        ['$vertexcolor']='1',['$nofog']='1'})
+    if scene:IsError() then return end
     state={start=CurTime(),origin=p:GetPos(),ends=session.ends or CurTime()+BZ.ErasureConfig.Duration,
-        faults={},old={},sets={'old','faults'},index=1,nextSeed=0,sky=Color(255,155,192),
-        bevel=CreateMaterial('bz_shattered_rim_v1','UnlitGeneric',{
-            ['$basetexture']='vgui/white',['$translucent']='1',['$nocull']='1',
-            ['$vertexalpha']='1',['$vertexcolor']='1',['$ignorez']='0'})}
+        sky=Color(255,160,184)}
 end
 local function capture()
     if not state or state.t0 or CurTime()-state.start<0.36 then return end
-    state.origin=LocalPlayer():GetPos()
     state.cracks=nil
     local w,h=ScrW(),ScrH()
     if not rt or not rtMat or rtMat:IsError() or w~=rtW or h~=rtH then
@@ -359,21 +331,17 @@ local function capture()
     if not rt or not rtMat or rtMat:IsError() then error("shatter texture unavailable") end
     rtW,rtH=w,h
     render.CopyRenderTargetToTexture(rt)
-    state.anchor=state.origin; hook.Add('PostDraw2DSkyBox',SKY,sky)
-    state.shards=makeShards(); state.motes=scatter(state.origin); state.t0=CurTime()
+    hook.Add('PostDraw2DSkyBox',SKY,sky)
+    state.shards=makeShards(); state.t0=CurTime(); state.graded=FrameNumber()
 end
 function E.KCCapture()
     local ok,err=pcall(capture)
     if not ok then print('[BZR ERASURE] cosmic capture fallback:',err); E.KCStop() end
 end
 function E.KCDrawHUD()
-    if not state or not state.t0 then return end
-    if not state.failed2D and not state.shards then
-        local ok,err=pcall(edgeLight,ScrW(),ScrH())
-        if not ok then
-            if render.OverrideBlend then render.OverrideBlend(false) end
-            state.failed2D=true; print('[BZR ERASURE] suspended overlay:',err)
-        end
-    end
+    if not state or not state.t0 or state.hudFrame==FrameNumber() then return end
+    state.hudFrame=FrameNumber()
+    -- Fallback when postprocessing is disabled. Never grade the HUD or shards.
+    E.KCGrade()
     drawShards(CurTime())
 end

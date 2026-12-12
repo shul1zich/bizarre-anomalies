@@ -205,27 +205,34 @@ util.TraceHull=function(d)
     return {Hit=false}
 end
 util.TraceLine=function(d) return {HitPos=d.endpos} end
+assert(BZ.ErasureConfig.SkipSeconds==3 and BZ.ErasureConfig.SkipCooldown==25)
+assert(BZ.ErasureConfig.Duration==6 and BZ.ErasureConfig.Cooldown==30)
+x.vel=Vector(520,0,0)
+assert(E.SkipBudget(x,true)==1200 and E.SkipBudget(x,false)==1200)
+assert(E.SkipRoute(x,x.vel,2000).x==1200)
 x.vel=Vector(85,0,0)
-assert(E.SkipBudget(x,false)==510)
-assert(E.SkipRoute(x,x.vel,510).x==510)
-wall=101; assert(E.SkipRoute(x,x.vel,510).x==96); wall=nil
-cliff=101; assert(E.SkipRoute(x,x.vel,510).x==96); cliff=nil
-stair=101; assert(E.SkipRoute(x,x.vel,510).z==12); stair=nil
+assert(E.SkipBudget(x,false)==255)
+assert(E.SkipRoute(x,x.vel,255).x==255)
+wall=101; assert(E.SkipRoute(x,x.vel,255).x==96); wall=nil
+cliff=101; assert(E.SkipRoute(x,x.vel,255).x==96); cliff=nil
+stair=101; assert(E.SkipRoute(x,x.vel,255).z==12); stair=nil
 x.vel=Vector(0,0,0); assert(E.SkipBudget(x,false)==0)
 local gun={Primary={Wait=.1,Next=now+.11},clip=30,Shoot=noop,FireBullet=noop}
 function gun:Clip1() return self.clip end
 function gun:SetClip1(n) self.clip=n end
 function gun:SetNWInt(k,n) self.nwclip=n end
 y.weapon=gun; y.vel=Vector(40,0,0); y.pos=Vector(100,0,0)
-assert(E.SkipShotCount(gun,now)==30)
+assert(E.SkipShotCount(gun,now)==27)
 assert(E.BeginSkip(wx)); assert(not E.Toggle(wx))
 E.SkipThink(wx)
-assert(x.pos.x==0 and y.pos.x==340 and gun.clip==0 and gun.nwclip==0)
+assert(x.pos.x==0 and y.pos.x==220 and gun.clip==3 and gun.nwclip==3)
 assert(not E.BeginSkip(wx) and not h.StartCommand[ID])
 local last=packets[#packets]; assert(last.to==x and last.data[2][1]==3)
-advance(now+40.1); assert(not next(t))
+local startCD=now
+advance(startCD+24.99); assert(not E.BeginSkip(wx))
+advance(startCD+25); assert(not next(t))
 x.held=true; assert(E.BeginSkip(wx)); local packetCount=#packets; advance(now+.3); E.SkipThink(wx); assert(#packets==packetCount,'server sent a preview packet')
-x.held=false; h.KeyRelease[ID..'.SkipRelease'](x,IN_ATTACK2); assert(x.pos.x==510 and not h.KeyRelease[ID..'.SkipRelease'])
+x.held=false; h.KeyRelease[ID..'.SkipRelease'](x,IN_ATTACK2); assert(x.pos.x==255 and not h.KeyRelease[ID..'.SkipRelease'])
 E.Release(wx); assert(not next(t))
 print('INSTANT ERASURE: speed budget, wall, cliff, stairs, ammunition, private cut, independent cooldown, hold/release preview and removal OK')
 
@@ -239,3 +246,23 @@ dest=E.AimedRoute(x)
 assert(dest.x>=100.25 and dest.x<101)
 cliff=nil
 print('Aimed endpoint: refined within 0.75 units before wall and ledge OK')
+
+-- Non-floor hits and upward pitch use the entire horizontal budget.
+local aim=Vector(.6,0,.8)
+function x:EyeAngles() return {y=0,Forward=function() return aim end} end
+assert(E.AimedRoute(x).x==255)
+aim=Vector(.8,0,-.6)
+local hit={Hit=true,HitPos=Vector(85,0,0),HitNormal=Vector(0,0,1),Entity=world}
+util.TraceLine=function() return hit end
+assert(E.AimedRoute(x).x==85)
+hit.HitNormal=Vector(-1,0,0)
+assert(E.AimedRoute(x).x==255)
+wall=101; assert(E.AimedRoute(x).x>=100.25 and E.AimedRoute(x).x<101); wall=nil
+hit.HitNormal=Vector(0,0,1)
+hit.Entity={IsWorld=function() return false end,GetClass=function() return 'prop_physics' end}
+assert(E.AimedRoute(x).x==255)
+hit.Entity=world; hit.HitPos=Vector(85,0,-120); assert(E.AimedRoute(x).x==255)
+hit.HitPos=Vector(210,0,0); cliff=101; assert(E.AimedRoute(x).x<101); cliff=nil
+hit.Hit=false; assert(E.AimedRoute(x).x==255)
+aim=Vector(0,0,1); assert(E.AimedRoute(x).x==255)
+print('Held skip: horizontal budget, intentional floor, unsupported prop, other storey, wall, ledge and vertical view OK')

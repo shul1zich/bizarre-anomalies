@@ -32,7 +32,7 @@ local nativeRender=function() nativeDraws=nativeDraws+1 end
 local nativeBones=function() nativeDraws=nativeDraws+1 end
 local nativeEye=function() return {Entity=q} end
 hg={renderOverride=nativeRender,eyeTrace=nativeEye}; DrawPlayerRagdoll=nativeBones
-surface={PlaySound=function(s) played[#played+1]=s end,CreateFont=noop,SetMaterial=noop,SetDrawColor=noop,DrawTexturedRect=noop,DrawTexturedRectUV=function(...) cutFrames=(cutFrames or 0)+1 end,DrawRect=noop}
+surface={PlaySound=function(s) played[#played+1]=s end,CreateFont=noop,SetMaterial=noop,SetDrawColor=noop,DrawTexturedRect=noop,DrawTexturedRectUV=function(_,_,_,_,u,v) cutFrames=(cutFrames or 0)+1; lastCut=math.floor(u*4)+math.floor(v*2048/288)*4 end,DrawRect=noop}
 surface.DrawPoly=noop
 local hud={}; draw={NoTexture=noop,SimpleText=function(s) hud[#hud+1]=s end}
 function ScrW() return 1920 end; function ScrH() return 1080 end
@@ -73,11 +73,14 @@ deliver('bz_erasure_fx',{2,1,25,1,q,{x=100},{y=0},'models/player/kleiner.mdl',0,
 channel=audioChannel(); ambientCallback(channel); assert(channel.playing and channel.volume==0.65)
 now=21.2; h.PostDrawTranslucentRenderables[ID](false,false); h.PostDrawTranslucentRenderables[ID](false,false)
 assert(models==1 and drawn==2 and h.ModifyTinnitusFactor[ID](0)==38)
-h.HUDPaint[ID](); BZ.Erasure.DrawWeaponHUD({}); assert(#hud==7 and hud[2]=='СТИРАНИЕ' and hud[3]=='ЗАВЕРШИТЬ' and hud[6]=='ЗАНЯТО' and hud[7]=='3.8' and cutFrames==1)
+h.HUDPaint[ID](); BZ.Erasure.DrawWeaponHUD({}); assert(#hud==7 and hud[2]=='СТИРАНИЕ' and hud[3]=='ЗАВЕРШИТЬ' and hud[6]=='ЗАНЯТО' and hud[7]=='3.8' and not cutFrames and played[1]=='bizarre_anomalies/erasure/start.wav')
 assert(h.PlayerBindPress[ID](p,'slot1') and h.OnContextMenuOpen[ID]()==false)
 deliver('bz_erasure_fx',{99,0}); assert(not ghosts[1].removed)
 deliver('bz_erasure_fx',{2,0}); assert(channel.stopped and ghosts[1].removed and not h.ModifyTinnitusFactor[ID] and not h.PlayerBindPress[ID])
-now=22.2; h.Think[ID](); assert(not h.HUDPaint[ID])
+assert(played[2]=='bizarre_anomalies/erasure/end.wav')
+now=21.41; h.HUDPaint[ID](); assert(cutFrames==1 and lastCut==10)
+now=21.61; h.HUDPaint[ID](); assert(lastCut==19)
+now=21.62; h.Think[ID](); assert(not h.HUDPaint[ID] and #played==2)
 -- Observer-side presence and custom collision are scoped.
 deliver('bz_erasure_presence',{q,true})
 assert(h.PrePlayerDraw[VID](q)==true and h.ShouldCollide[VID](p,q)==false and q.shadow==false and hg.eyeTrace()==nil)
@@ -93,7 +96,9 @@ deliver('bz_erasure_fx',{3,0}); local lateChannel=audioChannel(); late(lateChann
 assert(lateChannel.stopped and not lateChannel.playing)
 print('TIME ERASURE client: target has no timer, owner-only ghosts and timer, sound cues, menu guard, collision prediction, stale end and cleanup OK')
 
-now=40; deliver('bz_erasure_fx',{4,3}); h.HUDPaint[ID](); now=41; h.Think[ID](); assert(not h.HUDPaint[ID]); print('INSTANT ERASURE client one-shot cut and cleanup OK')
+now=40; deliver('bz_erasure_fx',{4,3}); h.HUDPaint[ID](); assert(lastCut==0)
+now=40.21; h.HUDPaint[ID](); assert(lastCut==10)
+now=40.42; h.Think[ID](); assert(not h.HUDPaint[ID]); print('INSTANT ERASURE client one-shot cut and cleanup OK')
 
 -- New dial: early exit, held state, and independent cooldowns. Include a
 -- resize to ensure the geometry is rebuilt and stays inside the viewport.
@@ -114,16 +119,17 @@ end
 local function check(left,right,clock)
     hud={}; marks=0
     BZ.Erasure.DrawWeaponHUD(nil,true)
-    assert(hud[3]==left and hud[6]==right and hud[7]==clock and marks>=70,table.concat(hud,' '))
+    assert(hud[3]==left and hud[5]=='ПРОПУСК 3 с' and hud[6]==right and hud[7]==clock and marks>=70,table.concat(hud,' '))
 end
-check('ГОТОВО','ГОТОВО')
+now=41; check('ГОТОВО','ГОТОВО  /  КД 25 с')
 deliver('bz_erasure_fx',{5,1,now+6,0})
 now=41.25; check('СТИРАЕТСЯ','ЗАНЯТО','5.8')
 sw,sh=3440,1440
 now=42; check('ЗАВЕРШИТЬ','ЗАНЯТО','5.0')
 deliver('bz_erasure_fx',{5,0})
-p.nw['BZ.Erasure.Ready']=72; p.nw['BZ.Erasure.SkipReady']=52
-check('30.0 с','10.0 с')
-now=52; check('20.0 с','ГОТОВО')
-now=72; check('ГОТОВО','ГОТОВО')
+p.nw['BZ.Erasure.Ready']=72; p.nw['BZ.Erasure.SkipReady']=67
+check('30.0 с','25.0 с')
+now=52; check('20.0 с','15.0 с')
+now=67; check('5.0 с','ГОТОВО  /  КД 25 с')
+now=72; check('ГОТОВО','ГОТОВО  /  КД 25 с')
 print('Dial: independent cooldowns, early exit, winding and resolution change OK')
