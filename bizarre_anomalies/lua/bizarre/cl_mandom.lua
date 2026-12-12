@@ -21,6 +21,11 @@ local function cameraView(fov,znear,zfar)
     local n=#camera.path
     local index=math.Clamp(age/camera.duration,0,1)*(n-1)+1
     local i=math.floor(index); local a,b=camera.path[i],camera.path[math.min(n,i+1)]
+    -- Render-only lens ramp. Never change the player's FOV or the path.
+    if fx and fx.enhanced and fov then
+        local t=math.Clamp(age/camera.duration,0,1)
+        fov=fov+9*math.sin(math.pi*t)^2
+    end
     return {origin=LerpVector(index-i,a.pos,b.pos),angles=LerpAngle(index-i,a.ang,b.ang),
         fov=fov,znear=znear or 1,zfar=zfar,drawviewer=false}
 end
@@ -317,6 +322,35 @@ local function screenEffect()
     g['$pp_colour_mulr']=0.18*alpha
     g['$pp_colour_mulb']=0.14*alpha
     DrawColorModify(g)
+    if camera and fx.enhanced and DrawMotionBlur then
+        DrawMotionBlur(0.83,0.075*alpha*pulse,0.008)
+    end
+end
+-- Two openwork dials. A full anticlockwise sweep follows the original seven
+-- seconds. Keep the centre clear and reuse one quad for hands and ticks.
+local function dial(cx,cy,r,progress,alpha)
+    local pts=fx.mark
+    local function radial(angle,inner,outer,width)
+        local sn,cs=math.sin(angle),math.cos(angle)
+        local x,y=cx+sn*inner,cy-cs*inner
+        local u,v=cx+sn*outer,cy-cs*outer
+        local a,b=cs*width,sn*width
+        pts[1].x,pts[1].y=x-a,y-b
+        pts[2].x,pts[2].y=u-a,v-b
+        pts[3].x,pts[3].y=u+a,v+b
+        pts[4].x,pts[4].y=x+a,y+b
+        surface.DrawPoly(pts)
+    end
+    for i=0,59 do
+        local major=i%5==0
+        surface.SetDrawColor(major and 255 or 200,major and 217 or 161,major and 157 or 255,alpha*(major and 172 or 85))
+        radial(i*math.pi/30,r*(major and 0.83 or 0.94),r,major and r*0.015 or r*0.006)
+    end
+    surface.SetDrawColor(240,175,255,140*alpha)
+    radial(-progress*math.pi/3,-r*0.13,r*0.59,r*0.023)
+    surface.SetDrawColor(255,215,150,197*alpha)
+    radial(-progress*math.pi*2,-r*0.19,r*0.90,r*0.012)
+    radial(0,-r*0.038,r*0.038,r*0.038)
 end
 local function clockEdges()
     if not fx then return end
@@ -334,6 +368,11 @@ local function clockEdges()
     -- Fragments of a larger dial just at the edges of the camera.
     -- Opposed movement suggests a backwards turn without rolling the view.
     draw.NoTexture()
+    if camera then
+        local size=math.min(w*0.073,h*0.13)*(0.94+0.06*beat)
+        dial(w*0.105,h*0.36,size,f,alpha)
+        dial(w*0.905,h*0.59,size*0.67,f*2,alpha*0.75)
+    end
     local pts=fx.mark
     local phase=f*C.Seconds
     local step=math.pi/48

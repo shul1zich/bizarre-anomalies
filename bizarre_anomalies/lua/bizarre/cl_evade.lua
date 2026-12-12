@@ -37,16 +37,44 @@ end
 local bannerUntil=0
 local ownPulseAt,ownPulseColor=0,gold
 local cameraSide=1
-local function evadeCamera(p,angles)
+local function sway(p,now)
+    local t=(now-ownPulseAt)/0.19
+    if ownPulseAt<=0 or t<0 or t>=1 or GetViewEntity()~=p then return 0 end
+    local third=GetConVar('hg_thirdperson')
+    if third and third:GetBool() then return 0 end
+    local k=math.sin(t*math.pi)*(1-t)*1.72
+    if IsAimingNoScope and IsAimingNoScope(p) then k=k*0.27 end
+    return cameraSide*k
+end
+local function evadeCamera(p,angles,fov)
     if not granted or p~=LocalPlayer() or not p:Alive() or not angles then return end
-    local age=CurTime()-ownPulseAt
-    if ownPulseAt<=0 or age<0 or age>=0.19 then return end
-    -- Visual-only angular impulse. No SetEyeAngles, command changes,
-    -- forced mouse movement or permanent camera offset.
-    local f=math.min(1,age/0.028)*math.max(0,1-(age-0.028)/0.162)^2
-    angles.r=angles.r+cameraSide*2.1*f
-    angles.y=angles.y-cameraSide*1.25*f
-    angles.p=angles.p-0.35*f
+    local f=sway(p,CurTime())
+    if f==0 then return end
+    -- Roll around the reticle. No yaw, pitch or input correction.
+    angles.r=angles.r+1.85*f
+    if type(fov)=='table' and type(fov[1])=='number' then fov[1]=fov[1]+1.65*math.abs(f) end
+end
+-- Narrow slipstream on the trailing edge, driven by the same pulse as the HUD.
+local streak={{},{},{},{}}
+local function slipstream(f,s,r,g,b)
+    local w,h=ScrW(),ScrH()
+    local dir=f>0 and 1 or -1
+    local x=dir>0 and 0 or w
+    draw.NoTexture()
+    for i=1,5 do
+        local y=h*(0.17+i*0.10)
+        local dx=dir*w*(0.032+0.066*math.abs(f))*(1-math.abs(i-3)*0.15)
+        local dy=(3-i)*s*9
+        local width=(7-i)*s
+        streak[1].x,streak[1].y=x,y-width
+        streak[2].x,streak[2].y=x+dx,y+dy
+        streak[3].x,streak[3].y=x+dx*0.68,y+dy*0.68+width*0.52
+        streak[4].x,streak[4].y=x,y+width
+        if dir<0 then streak[2],streak[4]=streak[4],streak[2] end
+        surface.SetDrawColor(r,g,b,95*math.abs(f))
+        surface.DrawPoly(streak)
+        if dir<0 then streak[2],streak[4]=streak[4],streak[2] end
+    end
 end
 local vignette
 local trailPalette={{1,0.22,0.72},{0.40,0.85,1},{1,0.79,0.16},{0.70,0.34,1},{0.38,1,0.53}}
@@ -59,7 +87,8 @@ local function hud()
     local test=p:GetNWInt('BZ.Evade.Test',0)==1
     local ratio=test and phase==1 and 1 or phase==0 and 1 or phase==1 and left/C.Window or phase==2 and (mag>=0 and 1 or left/C.Gap) or 1-left/(hits>0 and C.SuccessCooldown or C.MissCooldown)
     ratio=math.Clamp(ratio,0,1)
-    local x,y=24*s,ScrH()*0.62; local w=235*s; local co=phase==3 and Color(140,120,167) or (phase==2 and gold or purple)
+    local lean=sway(p,now)
+    local x,y=(24+lean*13)*s,ScrH()*0.62+math.abs(lean)*4*s; local w=235*s; local co=phase==3 and Color(140,120,167) or (phase==2 and gold or purple)
     surface.SetDrawColor(ink); draw.NoTexture(); surface.DrawPoly({{x=x+9*s,y=y},{x=x+w,y=y},{x=x+w-9*s,y=y+75*s},{x=x,y=y+75*s}})
     surface.SetDrawColor(co); surface.DrawRect(x+10*s,y,w-20*s,2*s)
     draw.SimpleText('STYLISH EVADE',ID..'.Title',x+12*s,y+8*s,white,TEXT_ALIGN_LEFT,TEXT_ALIGN_TOP)
@@ -75,6 +104,7 @@ local function hud()
         local f=(1-age/0.34)^2
         vignette=vignette or Material('bizarre_anomalies/evade_vignette.png','smooth')
         local r,g,b=ownPulseColor.r or ownPulseColor[1] or 255,ownPulseColor.g or ownPulseColor[2] or 220,ownPulseColor.b or ownPulseColor[3] or 125
+        if lean~=0 then slipstream(lean,s,r,g,b) end
         if not vignette:IsError() then
             surface.SetMaterial(vignette)
             surface.SetDrawColor(r,g,b,math.floor(115*f))
@@ -83,20 +113,24 @@ local function hud()
     end
     if bannerUntil>now then
         local f=math.Clamp((bannerUntil-now)/0.25,0,1); local yy=ScrH()*0.28-12*s*(1-f)
-        local xx=ScrW()*0.5
+        local xx=ScrW()*0.5+lean*s*9
         draw.SimpleText('STYLISH EVADE!',ID..'.Title',xx+2*s,yy+2*s,Color(20,8,36,230*f),TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
         draw.SimpleText('STYLISH EVADE!',ID..'.Title',xx,yy,Color(255,219,125,255*f),TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
         draw.SimpleText('SUCCESSFUL EVADE',ID..'.Small',xx,yy+22*s,Color(255,245,229,255*f),TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
     end
 end
+local clearSounds
 local function stopOwner()
+    if granted then clearSounds(LocalPlayer()) end
     granted=false; down=false; bannerUntil=0; ownPulseAt=0
     timer.Remove(ID..'.Input')
-    for _,name in ipairs({'HUDPaint','PlayerButtonDown','PlayerButtonUp','StartCommand'}) do hook.Remove(name,ID) end
+    for _,name in ipairs({'PostCleanupMap','HUDPaint','PlayerButtonDown','PlayerButtonUp','StartCommand'}) do hook.Remove(name,ID) end
 end
 net.Receive('bz_evade_owner',function()
     local on=net.ReadBool(); stopOwner(); if not on then return end
+    if util and util.PrecacheSound then util.PrecacheSound(C.SoundMono) end
     granted=true; inputKey=key:GetInt(); down=physical(inputKey)
+    hook.Add('PostCleanupMap',ID,stopOwner)
     hook.Add('HUDPaint',ID,hud)
     hook.Add('PlayerButtonDown',ID,function(p,k)
         if p~=LocalPlayer() or k~=syncKey() or k<=0 or down or (IsFirstTimePredicted and not IsFirstTimePredicted()) then return end
@@ -565,8 +599,8 @@ local function drawWorld(depth,sky)
     end
 end
 local function bindVisual()
-    hook.Add('HG_CalcView',ID..'.FX',function(p,origin,angles)
-        if BZ.Body(p)==p then evadeCamera(p,angles) end
+    hook.Add('HG_CalcView',ID..'.FX',function(p,origin,angles,fov)
+        if BZ.Body(p)==p then evadeCamera(p,angles,fov) end
     end,HOOK_LOW or 1)
     hook.Add('PostHGCalcView',ID..'.FX',function(p,view)
         if BZ.Body(p)~=p and view then evadeCamera(p,view.angles) end
@@ -587,7 +621,7 @@ net.Receive('bz_evade_pose',function()
     local p,idx=net.ReadEntity(),net.ReadUInt(C.PoseBits); local from,to=net.ReadVector(),net.ReadVector(); local at=net.ReadFloat(); local first=net.ReadBool()
     if not IsValid(p) then invalidPosePackets=invalidPosePackets+1; return end
     noteFX(p,'packet')
-    if idx==0 then if p==LocalPlayer() then bannerUntil=0; ownPulseAt=0 end; stopVisual(p); if not next(effects) then unhookVisual() end; return end
+    if idx==0 then clearSounds(p); if p==LocalPlayer() then bannerUntil=0; ownPulseAt=0 end; stopVisual(p); if not next(effects) then unhookVisual() end; return end
     local final=idx>=C.FinalFlag; if final then idx=idx-C.FinalFlag end
     if not BZ.EvadePoses[idx] then return end
     if CurTime()-at>=1 then noteFX(p,'stale'); return end
@@ -613,47 +647,93 @@ net.Receive('bz_evade_pose',function()
         bannerUntil=now+0.85
         ownPulseAt=now
         local side=BZ.EvadePoses[idx].side or 0
-        cameraSide=side~=0 and side or -cameraSide
+        -- Prefer the actual lateral step. Positive pose 'side' means left.
+        local right=p.GetRight and p:GetRight()
+        local lateral=right and (to-from):Dot(right) or 0
+        cameraSide=math.abs(lateral)>0.25 and (lateral>0 and 1 or -1) or (side~=0 and -side or -cameraSide)
         local col=trailPalette[(idx-1)%#trailPalette+1]
         ownPulseColor=Color(col[1]*255,col[2]*255,col[3]*255)
     end
 end)
 
--- Dedicated sound event, independent of pose throttling and native player-sound filters.
-local dodgeSound='bizarre_anomalies/evade/sandevistan_exit_v3.wav'
-local soundWarned=false
-local dodgeChannels={}
-local function playDodge(pos,localSound,debugSound)
-    if not sound or not sound.PlayFile then
-        if localSound then surface.PlaySound(dodgeSound) elseif sound and sound.Play then sound.Play(dodgeSound,pos,70,100,0.65) end
-        return
+-- Keep the uploaded stereo master intact for the dodger and attacker.
+-- Source uses a separate PCM downmix for positional sound and failover.
+local master,mono=C.SoundMaster,C.SoundMono
+local liveSounds={}
+local soundCount=0
+local soundID=ID..'.Audio'
+local received,fallbacks=0,0
+local function releaseSound(s)
+    liveSounds[s]=nil; soundCount=soundCount-1
+    if IsValid(s.ch) then s.ch:Stop() end
+    if not next(liveSounds) then
+        hook.Remove('Think',soundID)
+        hook.Remove('PostCleanupMap',soundID)
     end
-    sound.PlayFile('sound/'..dodgeSound,localSound and 'noplay noblock' or '3d noplay noblock',function(ch,code,err)
-        if not IsValid(ch) then
-            if debugSound or not soundWarned then soundWarned=true; print('[BZR STYLE] Sandevistan load:',code,err) end
-            if localSound then surface.PlaySound(dodgeSound) elseif sound.Play then sound.Play(dodgeSound,pos,70,100,0.65) end
-            return
+end
+clearSounds=function(owner)
+    for s in pairs(liveSounds) do if not owner or owner==s.owner then releaseSound(s) end end
+end
+local function fallback(s,why)
+    releaseSound(s)
+    fallbacks=fallbacks+1
+    if s.debug or fallbacks==1 then print('[BZR STYLE] PCM fallback:',why,mono) end
+    surface.PlaySound(mono)
+end
+local function checkSounds()
+    local now=RealTime()
+    for s in pairs(liveSounds) do
+        if not s.started then
+            if now-s.requested>0.15 then fallback(s,'master load timeout') end
+        else
+            local age=now-s.started
+            local playing=IsValid(s.ch) and s.ch:GetState()==GMOD_CHANNEL_PLAYING
+            if playing then s.played=true end
+            if age>=0.40 or (not playing and (s.played or age>=0.22)) then
+                releaseSound(s)
+            elseif not s.played and age>=0.055 then
+                fallback(s,'master did not start')
+            end
         end
-        ch:SetVolume(0.65)
-        if not localSound then ch:SetPos(pos); if ch.Set3DFadeDistance then ch:Set3DFadeDistance(90,850) end end
-        -- Keep a strong reference until the 250ms one-shot finishes. No Think hook.
-        dodgeChannels[ch]=true
-        ch:Play()
-        timer.Simple(0.45,function()
-            dodgeChannels[ch]=nil
-            if IsValid(ch) then ch:Stop() end
-        end)
-        if debugSound then print('[BZR STYLE] Sandevistan BASS channel started',ch:GetLength()) end
+    end
+end
+local function playLocal(owner,debugSound)
+    if not sound or not sound.PlayFile then surface.PlaySound(mono); return end
+    if soundCount>=6 then
+        local oldest
+        for v in pairs(liveSounds) do
+            if not oldest or v.requested<oldest.requested then oldest=v end
+        end
+        releaseSound(oldest)
+    end
+    local s={owner=owner,requested=RealTime(),debug=debugSound}
+    if not next(liveSounds) then
+        hook.Add('Think',soundID,checkSounds)
+        hook.Add('PostCleanupMap',soundID,function() clearSounds() end)
+    end
+    liveSounds[s]=true; soundCount=soundCount+1
+    -- noplay prevents a late callback doubling a sound already played by Source.
+    sound.PlayFile('sound/'..master,'noplay',function(ch,code,err)
+        if not liveSounds[s] then if IsValid(ch) then ch:Stop() end; return end
+        if not IsValid(ch) then fallback(s,err or code); return end
+        s.ch=ch; s.started=RealTime()
+        ch:SetVolume(1); ch:Play()
+        if debugSound then print('[BZR STYLE] BASS',master,ch:GetLength(),ch:GetState()) end
     end)
 end
 net.Receive('bz_evade_sound',function()
     local owner,attacker=net.ReadEntity(),net.ReadEntity()
     local pos,count=net.ReadVector(),net.ReadUInt(8)
     local p=LocalPlayer()
-    if not IsValid(p) then return end
-    for _=1,count do playDodge(pos,p==owner or p==attacker) end
+    if not IsValid(p) or count==0 then return end
+    received=received+count
+    -- Multiple rounds reported in the same packet share one audible transient.
+    -- Stacking identical samples on a single frame only clips the output.
+    if p==owner or p==attacker then playLocal(owner)
+    else sound.Play(mono,pos,70,100,0.65) end
 end)
 if concommand then concommand.Add('bz_evade_sound_test',function()
-    print('[BZR STYLE] file:',file.Exists('sound/'..dodgeSound,'GAME'),dodgeSound)
-    playDodge(vector_origin,true,true)
+    print('[BZR STYLE] received rounds:',received,'fallbacks:',fallbacks)
+    for _,path in ipairs({master,mono}) do print('[BZR STYLE]',path,file.Size('sound/'..path,'GAME'),'bytes') end
+    playLocal(LocalPlayer(),true)
 end) end

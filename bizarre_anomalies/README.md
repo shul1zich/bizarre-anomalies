@@ -1,3 +1,11 @@
+## v0.11.0 — Fractures, rewind dials and Blood Rage
+
+- TIME ERASURE keeps the original entry and lower HUD. World-space tears open over sampled static walls and floors. The galaxy also draws in the 2D sky pass. Up to 18 patches form incrementally, with one retiring set and two immediate mesh batches. Unchanged positions stop generating traces. Automatic exit heals the tears, early exit removes them under the existing cut. No world collision edits or new messages to observers.
+- MANDOM only changes the client lens, light motion blur and peripheral dials on the rewind camera. Set `bz_mandom_fx_enhanced 0` for the previous lightweight mode. No changes to inputs, timings, history, echoes or server logic.
+- STYLISH EVADE rolls around the reticle, with a matching HUD shift and trailing edge accents. Aim reduces the impulse. The original stereo MP3 plays for the dodger and attacker. Nearby clients use Source positional audio with its PCM downmix. A failed or delayed local start falls back to the same downmix. A coalesced packet plays once to avoid clipping. The client command `bz_evade_sound_test` prints received rounds, fallback count and installed file sizes, then tests playback. Expect 14963 and 22094 bytes. Replace the old addon directory and reconnect to refresh assets.
+- BLOOD RAGE uses the existing music clock for peak meter movement, title echoes and ECG. The crash palette, compression and drop use the actual remaining fade duration.
+- Tested with Lua mocks. Check a two-client session outdoors and on stairs, observer privacy, first-person dodge while aiming, audio during bursts and frame time on the target server. The renderer and sound device require a live game.
+
 ## v0.11.0 — MANDOM trails and SHATTERED REALITY
 
 - Update both server and clients. The existing MANDOM history now stores sequence, cycle and five pose parameters. A single activation packet per viewer carries up to 80 samples per moving player, prioritizing the viewer and nearby players in the PVS. No periodic networking was added.

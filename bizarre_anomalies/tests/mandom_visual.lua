@@ -118,7 +118,10 @@ local function packet()
     r.bz_mandom_fx(); assert(index==#fields)
 end
 local id='BZ.Mandom.FX'
+local dials,blur=0,0
+function DrawMotionBlur(a,b,d) assert(a>0.8 and b<=0.075); blur=blur+1 end
 surface.DrawPoly=function(points)
+    dials=dials+1
     for _,v in ipairs(points) do assert(v.x<ScrW()*0.2 or v.x>ScrW()*0.8) end
 end
 local function frame(at)
@@ -136,8 +139,15 @@ for j=1,2 do
     rich=j==1; built=0; freed=0; passes=0
     local start=now
     packet()
+    net.ReadUInt=function() return 2 end; net.ReadVector=EyePos; net.ReadAngle=EyePos
+    r.bz_mandom_camera()
+    assert(h.CalcView['homigrad-view'](p,nil,nil,90).fov==90)
+    dials=0; blur=0
     frame(start+.05); assert(built==0)
     local first=frame(start+.52)
+    local lens=h.CalcView['homigrad-view'](p,nil,nil,90).fov
+    if rich then assert(lens>96 and lens<=99 and dials>300 and blur==2)
+    else assert(lens==90 and dials==0 and blur==0) end
     assert(#first==(rich and 8 or 6) and first[1].opacity>first[#first].opacity)
     eye=Vector(-500,0,64)
     local same=frame(start+.52)
@@ -150,7 +160,8 @@ for j=1,2 do
     for _,v in ipairs(frame(start+50*1.35/70)) do assert(v.x>=1224) end
     local nearEnd=frame(start+1.32)
     assert(nearEnd[1].opacity<first[1].opacity)
-    if rich then r.bz_mandom_fx_end() else now=now+1; h.Think[id]() end
+    if rich then r.bz_mandom_fx_end() else now=now+1; h.Think[id](); h.Think['BZ.Mandom.Camera']() end
+    assert(h.RenderScene.jopa==noop and h.CalcView['homigrad-view']==noop)
     assert(freed==built and not h.HUDPaintBackground[id] and not h.Think[id] and not h.PostDrawTranslucentRenderables[id] and not h.PreDrawHalos[id])
 end
 assert(drawn>0 and sparks>0)

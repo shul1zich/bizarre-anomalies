@@ -39,9 +39,9 @@ local function drawDust(s)
     end
 end
 local tone={
-    ['$pp_colour_addr']=0.066,['$pp_colour_addg']=0.008,['$pp_colour_addb']=0.027,
-    ['$pp_colour_brightness']=-0.018,['$pp_colour_contrast']=0.92,
-    ['$pp_colour_colour']=0.42,['$pp_colour_mulr']=0.18,
+    ['$pp_colour_addr']=0.043,['$pp_colour_addg']=0.008,['$pp_colour_addb']=0.027,
+    ['$pp_colour_brightness']=-0.018,['$pp_colour_contrast']=0.86,
+    ['$pp_colour_colour']=0.53,['$pp_colour_mulr']=0.18,
     ['$pp_colour_mulg']=0,['$pp_colour_mulb']=0.05
 }
 function E.KCGrade()
@@ -67,21 +67,146 @@ local function edgeLight(w,h)
     surface.DrawTexturedRect(d,d,w,h)
     render.OverrideBlend(false)
 end
-local function atmosphere()
-    local w,h=ScrW(),ScrH()
-    local fade=math.Clamp((CurTime()-state.t0)/SHATTER,0,1)
-    -- Low opacity lets the world show even in enclosed rooms. The map always
-    -- supplies the majority of the final pixel. UVs follow the viewing angle.
-    local a=EyeAngles()
-    -- The supplied VTF clamps both axes. Keep the whole crop in bounds
-    -- and use periodic panning to avoid a seam at yaw +/-180.
-    local u=0.5-0.28*math.sin(math.rad(a.y))
-    local v=0.5+0.21*math.sin(math.rad(a.p))
-    local span=math.min(0.27,0.42*h/w)
-    surface.SetMaterial(space)
-    surface.SetDrawColor(255,131,166,math.floor(62*fade))
-    surface.DrawTexturedRectUV(0,0,w,h,u-0.21,v-span,u+0.21,v+span)
-    if not state.shards then edgeLight(w,h) end
+-- Project irregular tears onto local BSP planes. Reject unsupported sections at
+-- stairs, doors and ledges. Points never follow the camera, only the UVs do.
+local SKY='BZ.Erasure.Fractures'
+local function envelope(s,now)
+    return math.Clamp(math.min((now-s.t0)/0.42,(s.ends-now)/0.48),0,1)
+end
+local function sky()
+    local s=state
+    if not s or not s.t0 then return end
+    s.sky.a=math.floor(255*envelope(s,CurTime()))
+    render.SetMaterial(space)
+    render.DrawSphere(EyePos(),-8192,32,16,s.sky)
+end
+local function trace(a,b)
+    local tr=util.TraceLine({start=a,endpos=b,mask=MASK_SOLID_BRUSHONLY})
+    if tr.Hit and not tr.StartSolid and not tr.HitSky and tr.HitWorld~=false then return tr end
+end
+local function patch(origin,i,now)
+    local a=i*2.39996323
+    local dir=Vector(math.cos(a),math.sin(a),0)
+    local wall=i%3==0
+    local pos=origin+Vector(0,0,52)
+    local tr
+    if wall then
+        tr=trace(pos,pos+dir*650+Vector(0,0,math.Rand(-15,144)))
+    else
+        local pivot=pos+dir*(i==1 and 28 or math.Rand(85,335))
+        tr=trace(pivot,pivot-Vector(0,0,175))
+    end
+    if not tr then return end
+    local n=tr.HitNormal
+    if wall and math.abs(n.z)>0.25 or not wall and n.z<0.72 then return end
+    local axis=n:Cross(wall and Vector(0,0,1) or dir)
+    axis:Normalize()
+    local side=axis:Cross(n)
+    local angle=wall and math.Rand(-1.3,1.3) or math.Rand(-0.8,0.8)
+    axis=axis*math.cos(angle)+side*math.sin(angle)
+    side=axis:Cross(n)
+    local length=math.Rand(32,64)
+    local width=wall and 13 or math.Rand(16,35)
+    local probe=n*3
+    local function supported(p)
+        local hit=trace(p+probe,p-probe)
+        return hit and hit.HitPos:DistToSqr(p)<1 and hit.HitNormal:Dot(n)>0.98
+    end
+    local points={}
+    for j=-3,3 do
+        local mid=tr.HitPos+axis*(j*length)+side*math.Rand(-22,22)
+        local span=width*(1-math.abs(j)/3)*math.Rand(0.55,1.45)
+        if supported(mid) and (span==0 or (supported(mid+side*span) and supported(mid-side*span))) then
+            points[j+4]={mid=mid+n*0.55,wing=side*span,rim=n*math.Rand(1,4),u=0.5+j*0.105,v=math.Rand(0.39,0.61)}
+        end
+    end
+    local links={}
+    for j=1,6 do
+        local b,c=points[j],points[j+1]
+        if b and c and supported((b.mid+c.mid)*0.5) then links[#links+1]={b,c} end
+    end
+    if #links>0 then return {at=now,origin=tr.HitPos,points=points,links=links,phase=a} end
+end
+
+-- Seed at most one patch per step. Stop tracing when the local set is ready.
+-- Refresh only after significant travel, retaining the previous set as it heals.
+local function seed(s,now)
+    if now<s.nextSeed then return end
+    local p=LocalPlayer()
+    if not IsValid(p) then return end
+    local pos=p:GetPos()
+    if s.anchor:DistToSqr(pos)>185^2 and s.index>9 then
+        s.anchor=pos; s.index=1
+        for _,q in pairs(s.faults) do q.retire=now end
+        s.old,s.faults=s.faults,{}
+        s.motes=scatter(pos)
+    end
+    if s.index>18 then s.nextSeed=now+0.12; return end
+    local i=s.index
+    s.index=i+1; s.nextSeed=now+0.014
+    s.faults[i]=patch(s.anchor,i,now)
+end
+local function vertex(p,u,v,a)
+    mesh.Position(p); mesh.TexCoord(0,u,v); mesh.Color(255,185,217,a); mesh.AdvanceVertex()
+end
+local function bevel(p,lit,a)
+    mesh.Position(p)
+    if lit then mesh.Color(237,60,101,a) else mesh.Color(26,3,18,a) end
+    mesh.AdvanceVertex()
+end
+local function drawFaults(s,now)
+    seed(s,now)
+    local strength=envelope(s,now)
+    local eye=EyePos()
+    local count=0
+    for _,set in ipairs(s.sets) do
+        local list=s[set]
+        for i,q in pairs(list) do
+            local life=q.retire and 1-(now-q.retire)/0.38 or (now-q.at)/0.35
+            if life<=0 and q.retire then list[i]=nil
+            else
+                local f=math.Clamp(life,0,1)*strength
+                local open=f*f*(3-2*f)*(0.86+0.14*math.sin(now*3+q.phase))
+                q.alpha=math.floor(253*f)
+                q.du=math.Clamp((eye.x-q.origin.x)*0.00028,-0.16,0.16)
+                q.dv=math.Clamp((eye.y-q.origin.y)*0.00028,-0.2,0.2)
+                for _,v in pairs(q.points) do
+                    local wing=v.wing*open
+                    v.l,v.r=v.mid-wing,v.mid+wing
+                    v.top=v.l+v.rim*open
+                end
+                count=count+#q.links
+            end
+        end
+    end
+    if count==0 or strength<=0 then return end
+    -- Two depth-tested batches across both generations. A lifted dark lip
+    -- with a fine lit edge gives thickness to the exposed side of each tear.
+    render.SetMaterial(space)
+    mesh.Begin(MATERIAL_TRIANGLES,count*2)
+    for _,set in ipairs(s.sets) do
+        for _,q in pairs(s[set]) do
+            for _,link in ipairs(q.links) do
+                local b,c=link[1],link[2]
+                local u,v,x,y=b.u+q.du,b.v+q.dv,c.u+q.du,c.v+q.dv
+                vertex(b.l,u,v-0.09,q.alpha); vertex(b.r,u,v+0.09,q.alpha); vertex(c.l,x,y-0.09,q.alpha)
+                vertex(c.l,x,y-0.09,q.alpha); vertex(b.r,u,v+0.09,q.alpha); vertex(c.r,x,y+0.09,q.alpha)
+            end
+        end
+    end
+    mesh.End()
+    render.SetMaterial(s.bevel)
+    mesh.Begin(MATERIAL_TRIANGLES,count*2)
+    for _,set in ipairs(s.sets) do
+        for _,q in pairs(s[set]) do
+            for _,link in ipairs(q.links) do
+                local b,c=link[1],link[2]
+                bevel(b.l,false,q.alpha); bevel(c.l,false,q.alpha); bevel(b.top,true,q.alpha)
+                bevel(c.l,false,q.alpha); bevel(c.top,true,q.alpha); bevel(b.top,true,q.alpha)
+            end
+        end
+    end
+    mesh.End()
 end
 
 -- Entry cracks and frame fracture adapted from z_stands_0_8_2/lua/zs/cl_kingcrimson.lua.
@@ -123,7 +248,8 @@ function E.KCDetails()
     end
     if not state.failed3D then
         local ok,err=pcall(drawDust,state)
-        if not ok then state.failed3D=true; print('[BZR ERASURE] suspended dust:',err) end
+        if ok then ok,err=pcall(drawFaults,state,CurTime()) end
+        if not ok then state.failed3D=true; print('[BZR ERASURE] suspended world details:',err) end
     end
 end
 function E.KCGhostVisible(v)
@@ -198,17 +324,22 @@ end
 
 function E.KCIsVoid() return state~=nil and state.t0~=nil end
 function E.KCStop()
+    hook.Remove('PostDraw2DSkyBox',SKY)
     state=nil
 end
 function E.KCStart(session)
     E.KCStop()
     if not mode:GetBool() then return end
     local p=LocalPlayer(); if not IsValid(p) then return end
-    space=space or CreateMaterial('bz_shattered_sky_v1','UnlitGeneric',{
+    space=space or CreateMaterial('bz_shattered_faults_v2','UnlitGeneric',{
         ['$basetexture']='bizarre_anomalies/kc_space',['$translucent']='1',
-        ['$vertexcolor']='1',['$vertexalpha']='1',['$ignorez']='1'})
+        ['$vertexcolor']='1',['$vertexalpha']='1',['$ignorez']='0',['$nocull']='1',['$nofog']='1'})
     if space:IsError() then return end
-    state={start=CurTime(),origin=p:GetPos()}
+    state={start=CurTime(),origin=p:GetPos(),ends=session.ends or CurTime()+BZ.ErasureConfig.Duration,
+        faults={},old={},sets={'old','faults'},index=1,nextSeed=0,sky=Color(255,155,192),
+        bevel=CreateMaterial('bz_shattered_rim_v1','UnlitGeneric',{
+            ['$basetexture']='vgui/white',['$translucent']='1',['$nocull']='1',
+            ['$vertexalpha']='1',['$vertexcolor']='1',['$ignorez']='0'})}
 end
 local function capture()
     if not state or state.t0 or CurTime()-state.start<0.36 then return end
@@ -228,6 +359,7 @@ local function capture()
     if not rt or not rtMat or rtMat:IsError() then error("shatter texture unavailable") end
     rtW,rtH=w,h
     render.CopyRenderTargetToTexture(rt)
+    state.anchor=state.origin; hook.Add('PostDraw2DSkyBox',SKY,sky)
     state.shards=makeShards(); state.motes=scatter(state.origin); state.t0=CurTime()
 end
 function E.KCCapture()
@@ -236,8 +368,8 @@ function E.KCCapture()
 end
 function E.KCDrawHUD()
     if not state or not state.t0 then return end
-    if not state.failed2D then
-        local ok,err=pcall(atmosphere)
+    if not state.failed2D and not state.shards then
+        local ok,err=pcall(edgeLight,ScrW(),ScrH())
         if not ok then
             if render.OverrideBlend then render.OverrideBlend(false) end
             state.failed2D=true; print('[BZR ERASURE] suspended overlay:',err)

@@ -9,6 +9,8 @@ function Vector(x,y,z) return setmetatable({x=x or 0,y=y or 0,z=z or 0},V) end
 function V.__add(a,b) return Vector(a.x+b.x,a.y+b.y,a.z+b.z) end
 function V.__sub(a,b) return Vector(a.x-b.x,a.y-b.y,a.z-b.z) end
 function V.__mul(a,b) return Vector(a.x*b,a.y*b,a.z*b) end
+function V:Cross(v) return Vector(self.y*v.z-self.z*v.y,self.z*v.x-self.x*v.z,self.x*v.y-self.y*v.x) end
+function V:Dot(v) return self.x*v.x+self.y*v.y+self.z*v.z end
 function V:Length() return math.sqrt(self.x^2+self.y^2+self.z^2) end
 function V:DistToSqr(b) return (self.x-b.x)^2+(self.y-b.y)^2+(self.z-b.z)^2 end
 function V:Normalize() local n=self:Length(); if n>0 then self.x,self.y,self.z=self.x/n,self.y/n,self.z/n end end
@@ -87,10 +89,12 @@ render.OverrideBlend=function(enabled,src,dst,op)
     blending=enabled
 end
 surface.DrawTexturedRect=noop
-surface.DrawTexturedRectUV=function(_,_,w,h,x,y,u,v)
-    assert(x>=0 and y>=0 and u<=1 and v<=1 and u>x and v>y)
-    sky=sky+1
-end
+local verts,remaining=0,0
+mesh.Begin=function(kind,n) assert(kind==MATERIAL_TRIANGLES and remaining==0); remaining=n*3 end
+mesh.AdvanceVertex=function() verts=verts+1; remaining=remaining-1; assert(remaining>=0) end
+mesh.End=function() assert(remaining==0) end
+render.DrawSphere=function(_,r) assert(r<0); sky=sky+1 end
+local skyID='BZ.Erasure.Fractures'
 bit={bor=function(a,b) return a+b end}
 RT_SIZE_NO_CHANGE=8; MATERIAL_RT_DEPTH_NONE=2; IMAGE_FORMAT_BGRX8888=16
 local captures=0
@@ -109,12 +113,23 @@ for i=1,3 do
     assert(copies==i and E.KCIsVoid() and captures==(i==3 and 2 or 1))
     E.KCDrawHUD(); assert(polys==70*i)
     facets,dust=0,0
-    E.KCDetails(); assert(facets==24 and dust==24)
-    p.pos=p.pos+Vector(130,0,24); now=now+1
-    E.KCDetails(); E.KCGrade(); E.KCDrawHUD(); E.KCDrawHUD()
-    assert(polys==70*i and traces==cache and clears==0 and created==0)
-    assert(not blending and sky==3*i and edges==2*i and grades==i)
+    local before=traces
+    E.KCDetails(); assert(facets==24 and dust==24 and traces-before<=30)
+    hs.PostDraw2DSkyBox[skyID]()
+    local oldVerts=verts
+    for j=1,20 do
+        now=now+.05; before=traces; E.KCDetails(); assert(traces-before<=30)
+    end
+    assert(verts>oldVerts and remaining==0)
+    local done=traces
+    now=now+.15; E.KCDetails(); assert(traces==done)
+    p.pos=p.pos+Vector(245,0,0); now=now+.18; E.KCDetails()
+    assert(traces>done and traces-done<=30)
+    E.KCGrade(); E.KCDrawHUD(); E.KCDrawHUD()
+    assert(polys==70*i and clears==0 and created==0)
+    assert(not blending and sky==i and edges==2*i and grades==i)
+    cache=traces
     E.KCStop(); E.KCCapture(); E.KCDetails(); E.KCGrade(); E.KCDrawHUD()
-    assert(not E.KCIsVoid() and traces==cache and copies==i and grades==i and sky==3*i)
+    assert(not E.KCIsVoid() and traces==cache and copies==i and grades==i and sky==i and not hs.PostDraw2DSkyBox[skyID])
 end
 print('KC: preview, cached cracks, full-resolution fracture, intact world/depth, bounded dust, blend reset and cleanup OK')

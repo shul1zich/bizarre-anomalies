@@ -28,7 +28,8 @@ local function attackerOf(d)
     local w=gunEntity(d.GetInflictor and d:GetInflictor()) or gunEntity(d:GetAttacker())
     if w then return playerOf(w:GetOwner()) end
 end
-resource.AddFile('sound/bizarre_anomalies/evade/sandevistan_exit_v3.wav')
+resource.AddFile('sound/'..C.SoundMaster)
+resource.AddFile('sound/'..C.SoundMono)
 resource.AddFile('materials/bizarre_anomalies/evade_vignette.png')
 for _,name in ipairs({'bz_evade_owner','bz_evade_request','bz_evade_pose','bz_evade_capture','bz_evade_sound'}) do util.AddNetworkString(name) end
 local function valid(p) return IsValid(p) and p:IsPlayer() and p:Alive() end

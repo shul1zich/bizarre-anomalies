@@ -39,7 +39,8 @@ end}
 local finals,ids=0,{}; local channel,poseIndex; net={Start=function(n) channel=n; poseIndex=nil end,WriteEntity=noop,WriteBool=noop,WriteUInt=function(i,bits) if channel=='bz_evade_sound' then assert(bits==8); sounds=sounds+i else assert(bits==5); poseIndex=i end end,WriteVector=noop,WriteFloat=noop,Send=function() sent=sent+1; if channel=='bz_evade_pose' and poseIndex~=0 then if poseIndex>=16 then finals=finals+1; assert(BZ.EvadePoses[poseIndex-16]) else fx=fx+1; ids[#ids+1]=poseIndex; assert(BZ.EvadePoses[poseIndex]) end end end,Receive=function(n,f) r[n]=f end}
 local globalRecipients=0
 function RecipientFilter() return {AddPVS=noop,AddPlayer=noop,AddAllPlayers=function() globalRecipients=globalRecipients+1 end} end
-resource={AddFile=noop}; concommand={Add=noop}
+local downloads={}
+resource={AddFile=function(path) downloads[path]=true end}; concommand={Add=noop}
 local function player(x)
     local p={pos=Vector(x,0,0),alive=true,nw={},moves=0,ground=true}
     function p:IsPlayer() return true end; function p:Alive() return self.alive end; function p:IsBot() return true end
@@ -59,6 +60,13 @@ local native=function(p,d) nativeHits=nativeHits+1; return 'native' end
 hook.Add('EntityTakeDamage','homigrad-damage',native)
 dofile('lua/bizarre/sh_evade.lua'); dofile('lua/bizarre/sv_damage.lua'); dofile('lua/bizarre/sv_evade.lua')
 local E,C,D=BZ.Evade,BZ.EvadeConfig,BZ.Damage; local ID='BZ.Evade'
+for _,path in ipairs({C.SoundMaster,C.SoundMono}) do
+    assert(downloads['sound/'..path])
+    local f=assert(io.open('sound/'..path,'rb'))
+    local bytes=f:read('*a'); f:close()
+    if path==C.SoundMaster then assert(#bytes==14963)
+    else assert(#bytes==22094 and bytes:sub(1,4)=='RIFF' and bytes:sub(9,12)=='WAVE') end
+end
 local function phase(p) return p.nw['BZ.Evade.Phase'] end
 local function deadline(p) return p.nw['BZ.Evade.End'] end
 local function hit(p,a,kind)

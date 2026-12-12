@@ -1,5 +1,8 @@
 -- Stylish Evade. The server owns combat state; visual poses are original studies.
-BZ.EvadeConfig={Window=3,Gap=0.5,MaxCapture=90,Stall=5,FireStep=0.025,SuccessCooldown=15,MissCooldown=10,
+BZ.EvadeConfig={
+    SoundMaster='bizarre_anomalies/evade/sandevistan_exit_original.mp3',
+    SoundMono='bizarre_anomalies/evade/sandevistan_ac97417b_mono.wav',
+    Window=3,Gap=0.5,MaxCapture=90,Stall=5,FireStep=0.025,SuccessCooldown=15,MissCooldown=10,
     PoseInterval=0.12,PoseLife=0.28,FinalLife=0.46,Distance=7,ChainDistance=0,Slide=0.065,Transition=0.045,
     RunSpeed=95,RunLife=0.12,RunTrailLife=0.18,
     TrailLife=0.32,TrailStep=0.032,TrailCount=5,SingleTrails=3,TrailAlpha=0.62,PoseBits=5,FinalFlag=16}

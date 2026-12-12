@@ -10,6 +10,10 @@ local previousPhase,trail,lastR=0,0,0
 local hudEnergy,shownR,impact=0,0,0
 local basePink=Color(147,78,126); local baseCyan=Color(79,144,157); local basePanel=Color(49,30,60)
 local phaseAt=0
+local fire,wine,ash,cold=Color(255,60,54),Color(118,17,48),Color(144,132,142),Color(40,34,48)
+local stages={C.AwakenAt,C.StableAt,0.75}
+local quad={{},{},{},{}}
+local pulseLine={{0,0},{14,0},{19,-0.23},{24,0.24},{31,-1},{37,0.65},{43,0},{53,0},{59,-0.3},{66,0},{81,0}}
 local musicStage=0
 local function stopMusic()
     if BZ.Audio then BZ.Audio.Stop('rage') end
@@ -26,7 +30,7 @@ local function fonts()
     for name,v in pairs({Small={13,650}}) do
         surface.CreateFont(ID..name,{font='Roboto',size=math.max(9,math.floor(v[1]*scale)),weight=v[2],italic=v[3] or false,extended=true,antialias=true})
     end
-    for name,v in pairs({Neon={30,1000},NeonValue={31,1000},NeonSmall={14,900},Hunter={17,900}}) do
+    for name,v in pairs({Neon={26,1000},NeonValue={31,1000},NeonSmall={14,900},Hunter={17,900}}) do
         surface.CreateFont(ID..name,{font='Trebuchet MS',size=math.max(10,math.floor(v[1]*scale)),weight=v[2],italic=true,extended=true,antialias=true})
     end
     return scale
@@ -75,7 +79,7 @@ local function addFOV(p,_,__,fov)
     if r<=0 or aiming(owner) then return end
     fov[1]=fov[1]+MAX_FOV*r
 end
-local function drawVignette(p,beat)
+local function drawVignette(p,beat,phase)
     -- Own ragdoll view is still the owner's perspective; never paint a spectator's view.
     local body=BZ.Body(p); local view=GetViewEntity()
     if (view~=p and view~=body) or p:InVehicle() then return end
@@ -84,7 +88,9 @@ local function drawVignette(p,beat)
     vignette=vignette or Material('bizarre_anomalies/rage/vignette.png','smooth')
     if vignette:IsError() then return end
     surface.SetMaterial(vignette)
-    surface.SetDrawColor(255,255,255,math.floor((MAX_EDGE_ALPHA*r+34*beat)*(aiming(p) and 0.35 or 1)+0.5))
+    local green=phase==2 and 132+beat*92 or phase==3 and 95 or 255
+    local blue=phase==2 and 80 or phase==3 and 105 or 255
+    surface.SetDrawColor(255,green,blue,math.floor((MAX_EDGE_ALPHA*r+34*beat)*(aiming(p) and 0.35 or 1)+0.5))
     surface.DrawTexturedRect(0,0,ScrW(),ScrH())
 end
 local function mix(c1,c2,t)
@@ -135,8 +141,7 @@ local function drawHUD()
     local fade=phase==3
     local dt=math.Clamp(RealFrameTime(),0,0.1)
     local target=(phase==1 or phase==2 or fade) and r or 0
-    -- Keep a single layout at all levels. Only chroma, motion and typography's
-    -- print offset change; exponential envelopes avoid threshold popping.
+    -- Filter the replicated meter independently of the beat clock.
     local wanted=target>=C.AwakenAt and (0.16+0.84*target) or 0
     if fade then wanted=math.max(wanted,0.40*math.exp(-age*1.8)) end
     hudEnergy=hudEnergy+(wanted-hudEnergy)*(1-math.exp(-dt*9))
@@ -145,66 +150,103 @@ local function drawHUD()
     impact=math.max(0,impact-dt*2.6)
     local beat=musicStage==2 and BZ.Audio and BZ.Audio.RageBeat() or 0
     if fade then beat=beat*r end
-    drawVignette(p,beat)
-    if r>=0.75 and lastR>=0.75 and not fade then hudEnergy=math.max(hudEnergy,0.86) end
-    local force=hudEnergy*(1.1+3.4*r)+impact*2.2+beat*6.5
-    if fade then force=force+2.0*math.exp(-age*3) end
-    -- Slow, asymmetric sway plus finer jitter; no random per-frame jumps.
-    local x=24*s+s*force*(0.72*math.sin(now*9.5)+0.32*math.sin(now*23.1)+0.14*math.sin(now*41.7))
-    local y=ScrH()*0.32+s*force*(0.62*math.cos(now*11.7)+0.23*math.sin(now*29.3))
-    local wave=0.5+0.5*math.sin(now*(2.3+2.7*r))
-    local vivid=fade and mix(crash,yellow,wave*0.45) or mix(hotPink,cyan,wave)
-    local col=mix(phase==4 and baseCyan or basePink,vivid,hudEnergy)
-    local leftInk=mix(baseCyan,cyan,hudEnergy)
-    local rightInk=mix(basePink,hotPink,hudEnergy)
-    local header=mix(basePanel,purple,hudEnergy)
-    local offset=0.7+1.8*hudEnergy+impact*0.7+beat*3.2
-    col=mix(col,warmWhite,beat*0.48)
-    local function rect(a,b,c,d,co) surface.SetDrawColor(co); surface.DrawRect(x+a*s,y+b*s,c*s,d*s) end
-    local function label(str,f,a,b,co,align) draw.SimpleText(str,ID..f,x+a*s,y+b*s,co,align or TEXT_ALIGN_LEFT,TEXT_ALIGN_TOP) end
-    local function panel(a,b,w,h,slant,co)
-        draw.NoTexture(); surface.SetDrawColor(co)
-        surface.DrawPoly({{x=x+(a+slant)*s,y=y+b*s},{x=x+(a+w)*s,y=y+b*s},
-            {x=x+(a+w-slant)*s,y=y+(b+h)*s},{x=x+a*s,y=y+(b+h)*s}})
+    drawVignette(p,beat,phase)
+    if r>=0.75 and not fade then hudEnergy=math.max(hudEnergy,0.86) end
+    -- The charge is a bank of slanted teeth. The music clock drives a wave
+    -- across it. During crash the teeth sink, the ink drains and the case folds.
+    local peak=phase==2
+    local collapse=fade and math.Clamp(1-left/math.max(0.01,p:GetNWFloat('BZ.Rage.FadeDuration',C.Fade)),0,1) or 0
+    local recoil=fade and math.exp(-age*5)*math.sin(age*15) or 0
+    local loss=fade and (0.25+collapse*0.75) or 0
+    local punch=beat*(peak and 1 or 0.45)+impact*0.38
+    local force=hudEnergy*(1+1.6*r)+impact*1.6
+    local x=24*s+s*(force*math.sin(now*9.5)+punch*6-recoil*5)
+    local y=ScrH()*0.32+s*(force*math.cos(now*7)-punch*4+loss*21+recoil*9)
+    local swing=0.5+0.5*math.sin(now*(2+3*r))
+    local raw=peak and mix(fire,yellow,0.12+beat*0.8)
+        or r>=0.75 and mix(hotPink,fire,swing) or r>=C.StableAt and hotPink or cyan
+    local col=mix(phase==4 and baseCyan or basePink,raw,hudEnergy)
+    local second=mix(baseCyan,peak and hotPink or cyan,hudEnergy)
+    local header=mix(basePanel,peak and wine or purple,hudEnergy)
+    if fade then
+        col=mix(crash,ash,collapse)
+        second=mix(wine,basePanel,collapse)
+        header=mix(wine,cold,collapse)
     end
-    local detail=phase==2 and string.format('ПИК  %.1f с  /  КРОВЬ УХОДИТ',left)
-        or phase==3 and string.format('СПАД  %.1f с  /  БОЛЬ ВОЗВРАЩАЕТСЯ',left)
+    local ink=fade and mix(warmWhite,ash,loss) or warmWhite
+    local offset=(0.45+1.12*hudEnergy+2.6*punch)*(1-loss)
+    local fold=loss*16+recoil*8
+    local function label(str,f,a,b,co,align)
+        draw.SimpleText(str,ID..f,x+a*s,y+b*s,co,align or TEXT_ALIGN_LEFT,TEXT_ALIGN_TOP)
+    end
+    local function panel(a,b,w,h,slant,co)
+        if w<=0 or h<=0 then return end
+        local l,t=x+a*s,y+b*s
+        local right,bot=l+w*s,t+h*s
+        local k=math.min(w*0.5,slant)*s
+        quad[1].x,quad[1].y=l+k,t
+        quad[2].x,quad[2].y=right,t
+        quad[3].x,quad[3].y=right-k,bot
+        quad[4].x,quad[4].y=l,bot
+        surface.SetDrawColor(co)
+        surface.DrawPoly(quad)
+    end
+    local detail=peak and string.format('ПИК  %.1f с  /  КРОВЬ УХОДИТ',left)
+        or fade and string.format('СПАД  %.1f с  /  БОЛЬ ВОЗВРАЩАЕТСЯ',left)
         or phase==4 and (left>0 and string.format('КД  %.1f с  /  ЛЕЧЕНИЕ',left) or 'НЕОБХОДИМО ВОСПОЛНИТЬ КРОВЬ')
         or ('['..string.upper(input.GetKeyName(key:GetInt()) or '?')..'] — РАНА  /  '..(p:GetNWFloat('BZ.Rage.SacrificeAt',0)>now and string.format('КД %.1f с',p:GetNWFloat('BZ.Rage.SacrificeAt',0)-now) or 'ГОТОВО'))
-    -- A single retro print layout from READY through CRASH and COOLDOWN.
-    panel(5,5,346,120,14,shadow); panel(0,0,346,120,14,hotDark)
-    panel(14,2,180,3,2,leftInk); panel(238,117,90,3,2,rightInk)
-    panel(11,8,326,37,10,header)
-    label('BLOOD RAGE','Neon',22-offset,7-offset,leftInk)
-    label('BLOOD RAGE','Neon',22+offset,7+offset,rightInk)
-    label('BLOOD RAGE','Neon',22,7,warmWhite)
-    label(string.format('%d%%',math.floor(r*100+0.5)),'NeonValue',323,8,col,TEXT_ALIGN_RIGHT)
-    local state=fade and 'CRASH  //  РАСПЛАТА' or phase==2 and 'OVERDRIVE  //  NO PAIN'
-        or phase==4 and 'RECOVERY  //  COOLDOWN' or r>=0.75 and 'OVERDRIVE  //  IGNITION' or r>=C.StableAt and 'BREAK LIMIT  //  20+'
-        or phase==1 and 'ADRENALINE  //  RISING' or 'STANDBY  //  READY'
-    label(state,'NeonSmall',21,47,col)
-    -- Actual blood readout has its own small compression impulse on each beat.
-    local bloodCol=blood<=C.CriticalBlood and crash or mix(dim,hotPink,beat*0.65)
-    label(string.format('%.0f мл',blood),'Small',322-beat*5,49+beat*1.8,bloodCol,TEXT_ALIGN_RIGHT)
-    local bw=66*(1-beat*0.23); local bx=322-bw
-    panel(bx,62+beat*0.8,bw,3,1,shadow)
-    local bf=math.Clamp(blood/5000,0,1)
-    if bf>0 then panel(bx,62+beat*0.8,bw*bf,3,math.min(1,bw*bf*0.5),bloodCol) end
-    local width=302; local filled=width*shownR
-    panel(19,68,width+8,13,7,shadow)
-    if fade then
-        trail=math.max(r,trail-math.Clamp(RealFrameTime(),0,0.1)*0.65)
-        if trail>0 then panel(22,70,width*trail+5,9,4,purple) end
-    else trail=r end
-    if filled>0 then panel(22,70+beat*1.1,filled+5,9-beat*3.4,4,col) end
-    -- Stability threshold notch and readable fill edge; no excessive screen flashing.
-    rect(22+width*C.StableAt,67,1.5,15,warmWhite)
-    if filled>3 then rect(22+filled-1,70,2,9,warmWhite) end
-    label(detail,'Small',21,88,dim)
-    if blood<=C.CriticalBlood then label('КРИТИЧЕСКАЯ КРОВОПОТЕРЯ','Small',21,104,crash)
-    elseif fade then label('THE COST OF POWER','NeonSmall',21,104,hotPink)
-    elseif phase==2 then label('NO TURNING BACK','NeonSmall',21,104,cyan) end
-    if phase==2 then markAttacker(p,s,now) end
+    local state=fade and 'CRASH  //  РАСПЛАТА' or peak and 'OVERDRIVE  //  NO PAIN'
+        or phase==4 and 'RECOVERY  //  COOLDOWN' or r>=0.75 and 'OVERDRIVE  //  IGNITION'
+        or r>=C.StableAt and 'BREAK LIMIT  //  20+' or phase==1 and 'ADRENALINE  //  RISING' or 'STANDBY  //  READY'
+    draw.NoTexture()
+    panel(5,5,344,128-fold,16,shadow)
+    panel(0,0,344,128-fold,16,hotDark)
+    panel(13,0,331,38,7,header)
+    panel(15,-2,160+shownR*104+beat*24,3,2,col)
+    panel(235,0,109,38,8,shadow)
+    -- Three cuts mark awakening, stable and overdrive.
+    for i=1,3 do
+        local lit=r>=stages[i] and not fade
+        panel(203+i*8,7-punch*2,8,23+punch*4,5,lit and (i==3 and col or second) or basePanel)
+    end
+    label('BLOOD RAGE','Neon',22-offset,4-offset*0.4,second)
+    label('BLOOD RAGE','Neon',22+offset,4+offset*0.4,col)
+    label('BLOOD RAGE','Neon',22,4,ink)
+    label(string.format('%d%%',math.floor(r*100+0.5)),'NeonValue',326,3-punch*2,col,TEXT_ALIGN_RIGHT)
+    label(state,'NeonSmall',19,41,col)
+    local bloodCol=blood<=C.CriticalBlood and crash or mix(dim,second,0.48+beat*0.5)
+    label(string.format('%.0f мл',blood),'Small',321,41,bloodCol,TEXT_ALIGN_RIGHT)
+    panel(251,56,70,2,1,basePanel)
+    panel(251,56,70*math.Clamp(blood/C.MaxBlood,0,1),2,1,bloodCol)
+    if fade then trail=math.max(r,trail-dt*0.48) else trail=r end
+    for i=1,20 do
+        local lit=math.Clamp(shownR*20-i+1,0,1)
+        local wave=0.5+0.5*math.cos(i*0.84-now*9)
+        local height=(15+(hudEnergy*3+9*punch)*wave)*(1-loss*0.82)
+        local b=87-fold*0.62-height
+        local a=17+(i-1)*15.2
+        panel(a,b,15,height,4,fade and i<=trail*20 and wine or basePanel)
+        if lit>0 then
+            local tint=i>15 and col or second
+            if peak then tint=i%5==0 and ink or col end
+            panel(a,b,15*lit,height,4,tint)
+            if lit==1 and height>7 then panel(a+4,b,10,1.5,1,ink) end
+        end
+    end
+    panel(14+304*C.StableAt,88-fold*0.62,5,3,1,ink)
+    panel(14+304*0.75,88-fold*0.62,5,3,1,col)
+    label(detail,'Small',15,93-fold*0.72,ink)
+    if blood<=C.CriticalBlood then label('КРИТИЧЕСКАЯ КРОВОПОТЕРЯ','Small',13,108-fold*0.72,crash) end
+    panel(3,124-fold,math.max(6,70+shownR*140-45*loss),4,2,col)
+    -- A small ECG folds almost flat as the last of the blood drains away.
+    local lift=math.min(10,(2+4*hudEnergy+5*punch)*(1-loss*0.96))
+    local baseline=y+(111-fold)*s
+    surface.SetDrawColor(col)
+    for i=2,#pulseLine do
+        local a,b=pulseLine[i-1],pulseLine[i]
+        surface.DrawLine(x+(233+a[1])*s,baseline+a[2]*lift*s,x+(233+b[1])*s,baseline+b[2]*lift*s)
+    end
+    if peak then markAttacker(p,s,now) end
 end
 -- Suppress only the native physiology post-processing callback, not
 -- global renderer hooks, map effects or other players' screens.
@@ -287,7 +329,7 @@ local function clear()
     stopMusic()
     granted=false; down=false; hunter=nil; seenHunter=false; nextSight=0; previousPhase=0; trail=0; lastR=0; phaseAt=0; hudEnergy=0; shownR=0; impact=0; viewStrength=0; viewFrame=-1; vignette=nil; timer.Remove(ID..'.Input'); timer.Remove(ID..'.Adapters')
     unbindEffects()
-    for _,h in ipairs({'Think','HUDPaint','RenderScreenspaceEffects','HG_CalcView','EntityEmitSound','PlayerButtonDown','PlayerButtonUp'}) do hook.Remove(h,ID) end
+    for _,h in ipairs({'PostCleanupMap','Think','HUDPaint','RenderScreenspaceEffects','HG_CalcView','EntityEmitSound','PlayerButtonDown','PlayerButtonUp'}) do hook.Remove(h,ID) end
     for _,w in pairs(hands) do R.UnwrapHands(w) end; hands={}; R.RemoveMovement()
 end
 net.Receive('bz_rage_hunter',function()
@@ -296,6 +338,7 @@ end)
 net.Receive('bz_rage_owner',function()
     local on=net.ReadBool(); clear(); if not on then return end
     granted=true; inputKey=key:GetInt(); down=physical(inputKey); updateAdapters()
+    hook.Add('PostCleanupMap',ID,clear)
     hook.Add('HUDPaint',ID,drawHUD)
     hook.Add('HG_CalcView',ID,addFOV)
     hook.Add('PlayerButtonDown',ID,function(p,k)

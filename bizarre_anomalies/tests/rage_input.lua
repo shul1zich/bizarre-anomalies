@@ -80,5 +80,29 @@ BZ.Audio={Play=function(slot,path,volume,loop) assert(slot=='rage' and loop); pl
 p.nw['BZ.Rage.Phase']=1; p.nw['BZ.Rage.Level']=.74; poll(); assert(played[1]=='rage/charge.mp3'); poll(); assert(#played==1)
 p.nw['BZ.Rage.Level']=.75; poll(); assert(played[2]=='rage/overdrive.mp3'); for i=1,40 do nextFrame(); h.HUDPaint[ID]() end; assert(alpha>60); p.nw['BZ.Rage.Level']=1; poll(); assert(volumes[#volumes]>.7); ragged=true; local was=draws; h.HUDPaint[ID](); assert(draws==was+1 and alpha>60); ragged=false; p.nw['BZ.Rage.Phase']=3; poll(); assert(#played==2)
 p.nw['BZ.Rage.Phase']=4; poll(); assert(stopped==1); poll(); assert(stopped==1)
+-- Check both the beat response and the late crash using captured HUD geometry.
+local strength,outer,top,first,deep=0,0,0,true,0
+BZ.Audio.RageBeat=function() return strength end
+surface.DrawPoly=function(points)
+    local height=points[3].y-points[1].y
+    assert(height>0)
+    if first then outer=height; top=points[1].y; first=false end
+    if math.abs(points[2].x-points[4].x-15)<0.001 then deep=math.max(deep,height) end
+end
+local function readHUD()
+    first=true; deep=0; nextFrame(); h.HUDPaint[ID]()
+    return outer,top,deep
+end
+p.nw['BZ.Rage.Phase']=2; p.nw['BZ.Rage.Level']=1; poll()
+for i=1,20 do readHUD() end
+local height,baseline,rest=readHUD()
+strength=1
+local _,kicked,crest=readHUD()
+assert(kicked<baseline and crest>rest+6)
+p.nw['BZ.Rage.Phase']=3; p.nw['BZ.Rage.End']=now+3.5; readHUD()
+now=now+3.4
+local folded,dropped,flat=readHUD()
+assert(folded<height-10 and dropped>baseline+12 and flat<rest*0.4)
+p.nw['BZ.Rage.Phase']=4; poll()
 grant=false; r.bz_rage_owner(); assert(not next(t)); assert(h['Post Post Processing'].ItHurts==original and h['Post Post Pre Post Processing']['organism-effects']==original and hg.CalculateConsciousnessMul==cons); assert(not h.PlayerButtonDown[ID] and not h.PlayerButtonUp[ID] and not h.HUDPaint[ID] and not h.HG_CalcView[ID])
 print('RAGE client: O edge/poll, no duplicates, UI guard, both native effects suppressed, native additive FOV, light vignette, continuous neon HUD, phase sound cues, visible attacker only, fast crash, full cleanup OK')

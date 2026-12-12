@@ -12,6 +12,7 @@ local p={phase=0,deadline=0,hits=0}; function p:Alive() return not self.dead end
 function p:GetNWInt(k,d) if k=='BZ.Evade.Phase' then return self.phase elseif k=='BZ.Evade.Hits' then return self.hits end return d end
 function p:GetNWFloat() return self.deadline end
 function p:EyeAngles() return {p=0,y=0,r=0} end
+function GetViewEntity() return p end; function GetConVar() end
 function LocalPlayer() return p end; BZ.Body=function(e) return e.rag or e end
 local physical,menu,predicted=false,false,true
 function CreateClientConVar(_,d) return {GetInt=function() return tonumber(d) end} end
@@ -38,8 +39,14 @@ p.phase=2; p.hits=4; labels={}; h.HUDPaint[ID](); assert(labels['EVADE CHAIN  / 
 readingPose=true; r.bz_evade_pose(); readingPose=false; assert(h.Think[ID..'.FX'] and h.CoolPostDrawAppearance[ID..'.FX']); labels={}; local oldRects=rectCount; h.HUDPaint[ID](); assert(labels['STYLISH EVADE!'] and labels['SUCCESSFUL EVADE'] and textureCount==1 and rectCount>=oldRects+3)
 local oldNow=now; now=now+.04
 local angles={p=0,y=0,r=0}
-h.HG_CalcView[ID..'.FX'](p,nil,angles)
-assert(math.abs(angles.r)>0 and math.abs(angles.r)<=2.1 and math.abs(angles.y)<=1.25)
+local lens={0}
+h.HG_CalcView[ID..'.FX'](p,nil,angles,lens)
+assert(math.abs(angles.r)>0 and math.abs(angles.r)<=2.1 and angles.y==0 and angles.p==0 and lens[1]>0)
+local oldPolys=polyCount; h.HUDPaint[ID](); assert(polyCount==oldPolys+6)
+IsAimingNoScope=function() return true end
+local aimed={p=0,r=0,y=0}; h.HG_CalcView[ID..'.FX'](p,nil,aimed)
+assert(math.abs(aimed.r)<math.abs(angles.r)*0.3)
+IsAimingNoScope=nil
 now=oldNow+.2; local settled={p=0,y=0,r=0}; h.HG_CalcView[ID..'.FX'](p,nil,settled)
 assert(settled.r==0 and settled.y==0 and settled.p==0)
 now=oldNow
@@ -86,28 +93,46 @@ granted=false; r.bz_evade_capture()
 assert(not h.SpawnMenuOpen[capID] and not h.ContextMenuOpen[capID] and not h.PlayerBindPress[capID])
 print('STYLE capture: both sandbox menus close, Q/C and weapon binds blocked, release removes hooks OK')
 
--- Dedicated audio packets bypass the old entity sound path, including every
--- round in a coalesced burst. Each channel is kept and removed after playback.
-local requests,cleanup,played={}, {},0
+-- Delivery, channel state, failover and cancellation without a persistent poll.
+local requests,played,spatial={},0,0
 local args,at
+RealTime=CurTime
+GMOD_CHANNEL_PLAYING=1
 net.ReadEntity=function() local v=args[at]; at=at+1; return v end
 net.ReadVector=net.ReadEntity; net.ReadUInt=net.ReadEntity
-sound={PlayFile=function(path,flags,cb) requests[#requests+1]={path,flags,cb} end}
-timer.Simple=function(delay,cb) assert(delay==.45); cleanup[#cleanup+1]=cb end
-surface.PlaySound=function(path) assert(path:match('sandevistan_exit_v3%.wav$')); played=played+1 end
+local cfg=BZ.EvadeConfig
+local sid=ID..'.Audio'
+sound={PlayFile=function(path,flags,cb)
+    assert(path=='sound/'..cfg.SoundMaster and flags=='noplay')
+    requests[#requests+1]=cb
+end,Play=function(path,pos)
+    assert(path==cfg.SoundMono and pos.x==1)
+    spatial=spatial+1
+end}
+surface.PlaySound=function(path) assert(path==cfg.SoundMono); played=played+1 end
 local function deliverAudio(owner,attacker,count)
     args={owner,attacker,vector(1,2,3),count}; at=1; r.bz_evade_sound(); assert(at==5)
 end
 local function audioChannel()
-    local a={}; function a:SetVolume(v) self.volume=v end; function a:SetPos(v) self.pos=v end
-    function a:Set3DFadeDistance(a,b) self.fade={a,b} end; function a:Play() self.playing=true end
-    function a:Stop() self.stopped=true end; return a
+    local a={}; function a:SetVolume(v) self.volume=v end
+    function a:Play() self.playing=true end
+    function a:Stop() self.stopped=true end
+    function a:GetState() return self.playing and 1 or 0 end
+    return a
 end
-deliverAudio(p,q,3); assert(#requests==3)
-for i=1,3 do assert(requests[i][1]=='sound/bizarre_anomalies/evade/sandevistan_exit_v3.wav' and requests[i][2]=='noplay noblock') end
-local a,b,c=audioChannel(),audioChannel(),audioChannel(); requests[1][3](a); requests[2][3](b); requests[3][3](c)
-assert(a.playing and b.playing and c.playing and a.volume==.65 and not a.pos)
-for _,fn in ipairs(cleanup) do fn() end; assert(a.stopped and b.stopped and c.stopped)
-deliverAudio(q,q,1); assert(requests[4][2]=='3d noplay noblock'); local remote=audioChannel(); requests[4][3](remote); assert(remote.playing and remote.pos.x==1 and remote.fade[2]==850)
-deliverAudio(q,p,1); assert(requests[5][2]=='noplay noblock'); requests[5][3](nil,1,'mock missing asset'); assert(played==1)
-print('STYLE: dedicated per-round sound, private non-spatial playback, 3D observer sound, channel lifetime and fallback OK')
+deliverAudio(p,q,3); assert(#requests==1 and h.Think[sid])
+local a=audioChannel(); requests[1](a)
+assert(a.playing and a.volume==1)
+h.Think[sid](); now=now+.26; a.playing=false; h.Think[sid]()
+assert(a.stopped and not h.Think[sid] and played==0)
+deliverAudio(q,q,1); assert(spatial==1 and not h.Think[sid])
+deliverAudio(q,p,1); requests[2](nil,1,'missing asset'); assert(played==1)
+deliverAudio(p,q,1); now=now+.17; h.Think[sid]()
+local b=audioChannel(); requests[3](b)
+assert(b.stopped and not b.playing and played==2)
+deliverAudio(p,q,1); local c=audioChannel(); requests[4](c); c.playing=false
+now=now+.06; h.Think[sid](); assert(played==3 and c.stopped)
+deliverAudio(p,q,1); h.PostCleanupMap[sid]()
+local late=audioChannel(); requests[5](late)
+assert(late.stopped and not late.playing and played==3 and not h.Think[sid])
+print('STYLE: master, observer PCM, timeouts, failed start, no double playback and cleanup OK')
