@@ -108,7 +108,6 @@ local function ghost(v)
 end
 local function drawGhosts(depth,sky,sky3d)
     if depth or sky or sky3d or not active or active.role~=1 then return end
-    if E.KCDetails then E.KCDetails() end
     ghostMat=ghostMat or Material('models/debug/debugwhite')
     local f=math.min(1,(CurTime()-active.received)*9)
     for _,v in ipairs(active.targets) do
@@ -121,6 +120,8 @@ local function drawGhosts(depth,sky,sky3d)
             render.SetColorModulation(1,1,1); render.SetBlend(1); render.MaterialOverride(nil)
         end
     end
+    -- Preserve the silhouettes in both the live floor and the contour input.
+    if E.KCDetails then E.KCDetails() end
 end
 local function bind()
     if not instantCut then hook.Add('RenderScreenspaceEffects',ID,screen) end

@@ -6,10 +6,16 @@ local state,space,rt,rtMat,rtW,rtH,scene
 local SHATTER=0.58
 local SKY='BZ.Erasure.VoidSky'
 
+-- Water / monitors can draw before the main view on the same FrameNumber.
+-- Do not spend any of the one-shot frame guards on a secondary view.
+local function secondaryView()
+    return render.GetRenderTarget and render.GetRenderTarget()~=nil
+end
+
 -- Use the native sky pass, behind scenery. No fullscreen galaxy over the map.
 local function sky()
     local s=state
-    if not s or not s.t0 or s.skyFrame==FrameNumber() then return end
+    if not s or not s.t0 or s.skyFrame==FrameNumber() or secondaryView() then return end
     s.skyFrame=FrameNumber()
     s.sky.a=math.floor(255*math.Clamp(math.min(CurTime()-s.t0,s.ends-CurTime())/0.32,0,1))
     render.SetMaterial(space)
@@ -57,7 +63,7 @@ local function contours()
 end
 function E.KCGrade()
     local s=state
-    if not s or not s.t0 or s.failedGrade or s.graded==FrameNumber() then return end
+    if not s or not s.t0 or s.failedGrade or s.graded==FrameNumber() or secondaryView() then return end
     s.graded=FrameNumber()
     local ok,err=pcall(contours)
     if not ok then
@@ -70,117 +76,345 @@ function E.KCGrade()
     end
 end
 
--- One planar tessellation, rooted in world coordinates. Neighbours share
--- corner samples and each cell owns exactly two non-overlapping triangles.
--- No independently spawned strips, retiring layers or reconstructed platforms.
-local STEP,RING=50,5
+-- Radius to the last joined shard, then the width of the broken edge (Source units).
+local radius=CreateClientConVar('bz_erasure_floor_radius','112',true,false,'Restored floor radius',72,172)
+local transition=CreateClientConVar('bz_erasure_floor_transition','88',true,false,'Floor fracture width',40,116)
+local STEP,RING=48,8
 local function smooth(k)
     k=math.Clamp(k,0,1)
     return k*k*(3-2*k)
 end
-local function sample(ix,iy,z)
-    -- Bounded jitter keeps the cells convex, even across a cache refresh.
-    local x=ix*STEP+math.sin(ix*31+iy*17)*8
-    local y=iy*STEP+math.cos(ix*23-iy*37)*8
-    local tr=util.TraceLine({start=Vector(x,y,z+22),endpos=Vector(x,y,z-52),mask=MASK_SOLID_BRUSHONLY})
-    if not tr.Hit or tr.StartSolid or tr.HitSky or tr.HitWorld==false or tr.HitNormal.z<0.76 then return false end
-    return {pos=tr.HitPos+Vector(0,0,0.65),normal=tr.HitNormal}
+
+-- Traces propose planes only. The visible depth, not the triangle or the
+-- collision mesh, decides whether a pixel actually belongs to a plane.
+local function sample(x,y,z)
+    local tr=util.TraceLine({start=Vector(x,y,z+64),endpos=Vector(x,y,z-88),mask=MASK_SOLID_BRUSHONLY})
+    if not tr.Hit or tr.StartSolid or tr.AllSolid or tr.HitSky or tr.HitWorld==false
+        or tr.HitNormal.z<0.68 then return end
+    return {p=tr.HitPos,n=tr.HitNormal}
 end
-local function addFace(grid,a,b,c,phase)
-    if not a or not b or not c then return end
-    -- Never span separate stair treads or the lip of a drop.
-    if a.normal:Dot(b.normal)<0.99 or a.normal:Dot(c.normal)<0.99
-        or math.abs((b.pos-a.pos):Dot(a.normal))>1.5
-        or math.abs((c.pos-a.pos):Dot(a.normal))>1.5 then return end
-    local centre=(a.pos+b.pos+c.pos)*(1/3)
-    grid.faces[#grid.faces+1]={a.pos,b.pos,c.pos,centre=centre,phase=phase}
+local function corner(x,y)
+    return Vector(x*STEP+math.sin(x*31+y*17)*7,y*STEP+math.cos(x*23-y*37)*7,0)
+end
+local function onPlane(v,plane)
+    local p,n=plane.p,plane.n
+    return Vector(v.x,v.y,p.z+((p.x-v.x)*n.x+(p.y-v.y)*n.y)/n.z)
+end
+local function face(a,b,c,phase)
+    local flat=a.z==b.z and b.z==c.z and math.floor(a.z*16+0.5)
+    return {a,b,c,centre=(a+b+c)*(1/3),phase=phase,flat=flat}
+end
+local function addPlane(cell,plane)
+    if not plane then return end
+    for _,old in ipairs(cell.planes) do
+        if old.n:Dot(plane.n)>0.99999 and math.abs((plane.p-old.p):Dot(old.n))<0.1 then return end
+    end
+    cell.planes[#cell.planes+1]=plane
+    local a,b,c,d=onPlane(cell.a,plane),onPlane(cell.b,plane),onPlane(cell.c,plane),onPlane(cell.d,plane)
+    local t=cell.phase
+    if t<0 then a,b,c,d=b,c,d,a end
+    local list=cell.faces
+    list[#list+1]=face(a,b,c,t)
+    list[#list+1]=face(a,c,d,-t)
+end
+local function buildCell(grid,x,y)
+    local row,prev=grid.rows[x],grid.rows[x-1]
+    local a,b,c,d=prev[y-1],row[y-1],row[y],prev[y]
+    local cell={a=a.xy,b=b.xy,c=c.xy,d=d.xy,faces={},planes={},phase=math.sin(x*63+y*41)*14}
+    local low,high
+    for _,node in ipairs({a,b,c,d}) do
+        local plane=node.plane
+        if plane then
+            addPlane(cell,plane)
+            if not low or plane.p.z<low.z then low=plane.p end
+            if not high or plane.p.z>high.z then high=plane.p end
+        end
+    end
+    -- Probe intermediate treads along the steepest diagonal. Never fit a
+    -- single sloping polygon across a flight of stairs or the edge of a pit.
+    if #cell.planes>1 and high.z-low.z>5 then
+        cell.low,cell.high,cell.probe=low,high,1
+    end
+    return cell
 end
 local function lattice(s,pos)
     local ix,iy=math.floor(pos.x/STEP+0.5),math.floor(pos.y/STEP+0.5)
     local grid=s.grid
-    local newLevel=not grid or math.abs(pos.z-grid.z)>36
-    if newLevel or grid.x~=ix or grid.y~=iy then
-        local rows={}
-        -- Only keep points in the new window, including cached misses.
+    local level=not grid or math.abs(pos.z-grid.z)>32
+    if level or grid.x~=ix or grid.y~=iy then
+        local rows,cells={},{}
         for x=ix-RING,ix+RING do
-            local row={}
-            local old=not newLevel and grid.rows[x]
-            if old then
-                for y=iy-RING,iy+RING do row[y]=old[y] end
-            end
-            rows[x]=row
-        end
-        grid={x=ix,y=iy,z=newLevel and pos.z or grid.z,rows=rows,pending=true}
-        s.grid=grid
-    end
-    if not grid.pending then return grid end
-
-    -- Seed centre first under the shatter. Bound work even after a teleport.
-    local remaining=25
-    grid.pending=false
-    for ring=0,RING do
-        for x=ix-ring,ix+ring do
-            local row=grid.rows[x]
-            for y=iy-ring,iy+ring do
-                if row[y]==nil and (math.abs(x-ix)==ring or math.abs(y-iy)==ring) then
-                    if remaining==0 then grid.pending=true; break end
-                    row[y]=sample(x,y,grid.z)
-                    remaining=remaining-1
+            local row,col={},{}
+            rows[x],cells[x]=row,col
+            for y=iy-RING,iy+RING do
+                if not level and grid.rows[x] then row[y]=grid.rows[x][y] end
+                local old=grid and grid.cells[x] and grid.cells[x][y]
+                if old and x>ix-RING and y>iy-RING then
+                    -- Keep the previous valid depths while resampling a new
+                    -- height band. A change in Z must not flash the whole grid.
+                    if level then old.stale=true end
+                    col[y]=old
                 end
             end
-            if grid.pending then break end
         end
-        if grid.pending then break end
+        grid={x=ix,y=iy,z=level and pos.z or grid.z,rows=rows,cells=cells,pending=true}
+        s.grid=grid
     end
+    if not grid.pending then return grid.faces end
+    local budget=48
+    grid.pending=false
     grid.faces={}
-    for x=ix-RING+1,ix+RING do
-        local prev,row=grid.rows[x-1],grid.rows[x]
-        for y=iy-RING+1,iy+RING do
-            local a,b,c,d=prev[y-1],row[y-1],row[y],prev[y]
-            local phase=math.sin(x*63+y*41)*25
-            if phase>0 then
-                addFace(grid,a,b,c,phase); addFace(grid,a,c,d,-phase)
-            else
-                addFace(grid,a,b,d,phase); addFace(grid,b,c,d,-phase)
+    for ring=0,RING do
+        for x=ix-ring,ix+ring do
+            for y=iy-ring,iy+ring do
+                if math.max(math.abs(x-ix),math.abs(y-iy))==ring then
+                    local row=grid.rows[x]
+                    if not row[y] and budget>0 then
+                        local v=corner(x,y)
+                        row[y]={xy=v,plane=sample(v.x,v.y,grid.z)}
+                        budget=budget-1
+                    end
+                    if not row[y] then grid.pending=true end
+                end
+            end
+        end
+        -- Process each cell once, centre first, including partially cached rings.
+        for x=ix-ring+1,ix+ring do
+            for y=iy-ring+1,iy+ring do
+                if math.max(math.abs(x-ix-0.5),math.abs(y-iy-0.5))==ring-0.5 then
+                    local col,row,prev=grid.cells[x],grid.rows[x],grid.rows[x-1]
+                    local cell=col[y]
+                    if (not cell or cell.stale) and row[y] and row[y-1] and prev[y] and prev[y-1] then
+                        cell=buildCell(grid,x,y)
+                        col[y]=cell
+                    end
+                    if cell then
+                        while cell.probe and not cell.stale and budget>0 do
+                            local v=LerpVector(cell.probe/8,cell.low,cell.high)
+                            addPlane(cell,sample(v.x,v.y,grid.z))
+                            budget=budget-1
+                            cell.probe=cell.probe<7 and cell.probe+1 or nil
+                        end
+                        if cell.probe or cell.stale then grid.pending=true end
+                        for _,f in ipairs(cell.faces) do grid.faces[#grid.faces+1]=f end
+                    else grid.pending=true end
+                end
             end
         end
     end
-    return grid
-end
-local function drawFloor(s,now)
-    local p=LocalPlayer()
-    if not IsValid(p) then return end
-    local pos=p:GetPos()
-    local grid=lattice(s,pos)
-    -- Open from the feet, leave a continuous central void. The outer
-    -- fragments contract inward to expose the real map as the player moves.
-    local radius=220*smooth((now-s.t0)/0.42)*smooth((s.ends-now)/0.85)
-    if radius<=0 then return end
-    local n=0
-    for _,face in ipairs(grid.faces) do
-        local dx,dy=face.centre.x-pos.x,face.centre.y-pos.y
-        face.open=smooth((radius+face.phase-math.sqrt(dx*dx+dy*dy))/54)
-        if face.open>0.001 then n=n+1 end
+    -- On a broad level floor the exterior can share one depth test instead
+    -- of submitting hundreds of identical coplanar shells every frame.
+    local counts={}
+    local best=0
+    grid.deck=nil
+    for _,f in ipairs(grid.faces) do
+        if f.flat then
+            local n=(counts[f.flat] or 0)+1
+            counts[f.flat]=n
+            if n>best then best=n; grid.deck=f.flat end
+        end
     end
-    if n==0 then return end
-    local eye=EyePos()
-    render.SetMaterial(space)
-    mesh.Begin(MATERIAL_TRIANGLES,n)
-    for _,face in ipairs(grid.faces) do
-        local k=face.open
-        if k>0.001 then
-            local alpha=math.floor(255*math.min(1,k*2))
+    grid.spread=smooth((best-96)/180)
+    if best<96 then grid.deck=nil end
+    return grid.faces
+end
+
+-- Use two scratch bits only within this world pass. Z-fail parity of a CLOSED
+-- thin prism selects scene depths inside the shell. An occluder crosses both
+-- caps, a hole crosses neither. No fake plane can fill a gap in the BSP.
+local VOID,REAL,BITS=64,128,192
+local dz=Vector(0,0,0.18)
+local function clearBits()
+    render.SetStencilWriteMask(BITS)
+    render.SetStencilTestMask(BITS)
+    render.SetStencilReferenceValue(0)
+    render.SetStencilCompareFunction(STENCIL_NEVER)
+    render.SetStencilFailOperation(STENCIL_ZERO)
+    render.SetStencilZFailOperation(STENCIL_KEEP)
+    render.SetStencilPassOperation(STENCIL_KEEP)
+    render.SetMaterial(scene)
+    render.DrawScreenQuad()
+    render.SetStencilFailOperation(STENCIL_KEEP)
+end
+local function vertex(p)
+    mesh.Position(p)
+    mesh.AdvanceVertex()
+end
+local function triangle(a,b,c)
+    vertex(a); vertex(b); vertex(c)
+end
+local function shell(a,b,c)
+    local u,v,w=a+dz,b+dz,c+dz
+    local i,j,k=a-dz,b-dz,c-dz
+    triangle(u,v,w); triangle(k,j,i)
+    triangle(u,i,j); triangle(j,v,u)
+    triangle(v,j,k); triangle(k,w,v)
+    triangle(w,k,i); triangle(i,u,w)
+end
+local function volumes(faces,flag,count)
+    count=count or #faces
+    render.SetStencilWriteMask(flag)
+    -- Stay below the dynamic mesh vertex limit, even on dense stairs.
+    for first=1,count,512 do
+        local last=math.min(first+511,count)
+        mesh.Begin(MATERIAL_TRIANGLES,8*(last-first+1))
+        for i=first,last do
+            local f=faces[i]
+            if flag==REAL and f.join<1 then
+                shell(LerpVector(f.join,f.centre,f[1]),LerpVector(f.join,f.centre,f[2]),LerpVector(f.join,f.centre,f[3]))
+            else shell(f[1],f[2],f[3]) end
+        end
+        mesh.End()
+    end
+end
+local function selectBits(mask,value)
+    render.SetStencilTestMask(mask)
+    render.SetStencilReferenceValue(value)
+    render.SetStencilCompareFunction(STENCIL_EQUAL)
+    render.SetStencilZFailOperation(STENCIL_KEEP)
+    render.SetStencilPassOperation(STENCIL_KEEP)
+end
+-- The VTF clamps its edges. Mirror in map coordinates instead of sliding it
+-- with EyePos, or stretching the last texel across the rest of the map.
+local function uv(x) return 1-math.abs((x+0.5)%2-1) end
+-- Tile only the colour pass, aligned to the mirror seams of kc_space.
+-- The two large stencil triangles still require a real visible depth at Z.
+local function deck(s,pos,outer,strength)
+    local grid=s.grid
+    if not grid.deck then return end
+    local z=grid.deck/16
+    local alpha=255*strength*smooth((86-math.abs(z-pos.z))/32)
+    if alpha<1 then return end
+    local span=384
+    local x,y=math.floor(pos.x/span)*span,math.floor(pos.y/span)*span
+    local sheet=s.sheet
+    if not sheet or sheet.x~=x or sheet.y~=y or sheet.z~=z then
+        local l,t=x-3*span,y-3*span
+        local a,b,c,d=Vector(l,t,z),Vector(l+7*span,t,z),Vector(l+7*span,t+7*span,z),Vector(l,t+7*span,z)
+        sheet={x=x,y=y,z=z,mask={face(a,b,c,0),face(a,c,d,0)},tiles={}}
+        s.sheet=sheet
+        for u=l,l+6*span,span do
+            for v=t,t+6*span,span do
+                local tl,tr,br,bl=Vector(u,v,z),Vector(u+span,v,z),Vector(u+span,v+span,z),Vector(u,v+span,z)
+                local tiles=sheet.tiles
+                tiles[#tiles+1]=face(tl,tr,br,0)
+                tiles[#tiles+1]=face(tl,br,bl,0)
+            end
+        end
+    end
+    local reach=365+700*grid.spread
+    for _,f in ipairs(sheet.tiles) do
+        f.fade=f.fade or {}
+        local visible=false
+        for j=1,3 do
+            local dx,dy=f[j].x-pos.x,f[j].y-pos.y
+            f.fade[j]=math.floor(alpha*smooth((reach-math.sqrt(dx*dx+dy*dy))/256))
+            if f.fade[j]>0 then visible=true end
+        end
+        if visible then outer[#outer+1]=f end
+    end
+    return sheet.mask
+end
+local function exterior(faces)
+    selectBits(BITS,VOID)
+    render.SetStencilWriteMask(VOID)
+    render.SetStencilPassOperation(STENCIL_ZERO)
+    for first=1,#faces,2048 do
+        local last=math.min(first+2047,#faces)
+        mesh.Begin(MATERIAL_TRIANGLES,last-first+1)
+        for i=first,last do
+            local f=faces[i]
             for j=1,3 do
-                local v=k==1 and face[j] or LerpVector(k,face.centre,face[j])
-                -- A single projection across all faces, with slow parallax.
-                mesh.Position(v)
-                mesh.TexCoord(0,0.5+(v.x-eye.x)*0.00135,0.5+(v.y-eye.y)*0.00135)
-                mesh.Color(255,148,174,alpha)
+                local v=f[j]
+                mesh.Position(v+dz)
+                mesh.TexCoord(0,uv(v.x/1536),uv(v.y/768))
+                mesh.Color(255,148,174,f.fade and f.fade[j] or f.alpha)
                 mesh.AdvanceVertex()
             end
         end
+        mesh.End()
     end
-    mesh.End()
+end
+
+local live,liveMat,liveW,liveH
+local function saveScene()
+    local w,h=ScrW(),ScrH()
+    if not live or w~=liveW or h~=liveH then
+        local name='bz_kc_live_'..w..'x'..h
+        local tex=GetRenderTargetEx(name,w,h,RT_SIZE_NO_CHANGE,MATERIAL_RT_DEPTH_NONE,bit.bor(4,8),0,
+            IMAGE_FORMAT_BGRX8888 or IMAGE_FORMAT_BGRA8888)
+        if not tex then error('live scene unavailable') end
+        local mat=CreateMaterial(name..'_mat','UnlitGeneric',{
+            ['$basetexture']=tex:GetName(),['$ignorez']='1',['$nofog']='1'})
+        if mat:IsError() then error('live material unavailable') end
+        live,liveMat,liveW,liveH=tex,mat,w,h
+    end
+    render.CopyRenderTargetToTexture(live)
+end
+local function drawFloor(s,now)
+    local p=LocalPlayer()
+    if not IsValid(p) or not p:Alive() then return end
+    local pos=p:GetPos()
+    local inner,outer={},{}
+    local r,width=radius:GetFloat(),transition:GetFloat()
+    local enter=smooth((now-s.t0)/0.42)
+    local strength=enter*smooth((s.ends-now)/0.85)
+    for _,f in ipairs(lattice(s,pos)) do
+        local dx,dy=f.centre.x-pos.x,f.centre.y-pos.y
+        local d=math.sqrt(dx*dx+dy*dy)
+        local level=smooth((86-math.abs(f.centre.z-pos.z))/32)
+        f.join=smooth((r+width+f.phase-d)/width)*level*enter
+        if f.join>0.001 then inner[#inner+1]=f end
+        f.alpha=math.floor(255*strength*level*smooth((365+f.phase-d)/64))
+        if f.flat~=s.grid.deck and f.join<1 and f.alpha>0 then outer[#outer+1]=f end
+    end
+    local otherCount=#outer
+    local large=deck(s,pos,outer,strength)
+    if #inner+#outer==0 then return end
+
+    -- Complete the depth-dependent work before Z-City outlines / viewmodels
+    -- can clear depth or stencil. Never keep a stencil reservation across hooks.
+    saveScene()
+    s.saved=true
+    render.SetStencilEnable(true)
+    s.stencil=true
+    clearBits()
+    render.SetStencilCompareFunction(STENCIL_ALWAYS)
+    render.SetStencilZFailOperation(STENCIL_INVERT)
+    render.SetMaterial(space) -- translucent, two-sided, ordinary depth test
+    blend(BLEND_ZERO,BLEND_ONE,BLENDFUNC_ADD)
+    volumes(outer,VOID,otherCount)
+    if large then volumes(large,VOID) end
+    volumes(inner,REAL)
+    render.OverrideBlend(false)
+    exterior(outer)
+    render.SetStencilEnable(false)
+    cam.Start2D()
+    s.in2D=true
+    contours()
+    render.SetStencilEnable(true)
+    selectBits(REAL,REAL)
+    render.SetMaterial(liveMat)
+    render.DrawScreenQuad()
+    s.graded=FrameNumber()
+end
+local function finishFloor(s,ok)
+    if s.stencil then
+        render.OverrideBlend(false)
+        render.SetStencilEnable(true)
+        clearBits()
+        render.SetStencilEnable(false)
+        render.SetStencilWriteMask(255)
+        render.SetStencilTestMask(255)
+        render.SetStencilCompareFunction(STENCIL_ALWAYS)
+        s.stencil=nil
+    end
+    if not ok and s.saved then
+        render.SetMaterial(liveMat)
+        render.DrawScreenQuad()
+    end
+    if s.in2D then cam.End2D(); s.in2D=nil end
+    s.saved=nil
 end
 
 -- Entry cracks and frame fracture adapted from z_stands_0_8_2/lua/zs/cl_kingcrimson.lua.
@@ -204,7 +438,7 @@ local function cracks()
     return lines
 end
 function E.KCDetails()
-    if not state or state.worldFrame==FrameNumber() then return end
+    if not state or state.worldFrame==FrameNumber() or secondaryView() then return end
     state.worldFrame=FrameNumber()
     if not state.t0 then
         state.cracks=state.cracks or cracks()
@@ -221,8 +455,9 @@ function E.KCDetails()
         end
         return
     end
-    if not state.failed3D then
+    if not state.failed3D and state.graded~=FrameNumber() then
         local ok,err=pcall(drawFloor,state,CurTime())
+        finishFloor(state,ok)
         if not ok then state.failed3D=true; print('[BZR ERASURE] suspended world details:',err) end
     end
 end
@@ -315,7 +550,7 @@ function E.KCStart(session)
         sky=Color(255,160,184)}
 end
 local function capture()
-    if not state or state.t0 or CurTime()-state.start<0.36 then return end
+    if not state or state.t0 or secondaryView() or CurTime()-state.start<0.36 then return end
     state.cracks=nil
     local w,h=ScrW(),ScrH()
     if not rt or not rtMat or rtMat:IsError() or w~=rtW or h~=rtH then
@@ -339,7 +574,7 @@ function E.KCCapture()
     if not ok then print('[BZR ERASURE] cosmic capture fallback:',err); E.KCStop() end
 end
 function E.KCDrawHUD()
-    if not state or not state.t0 or state.hudFrame==FrameNumber() then return end
+    if not state or not state.t0 or state.hudFrame==FrameNumber() or secondaryView() then return end
     state.hudFrame=FrameNumber()
     -- Fallback when postprocessing is disabled. Never grade the HUD or shards.
     E.KCGrade()
