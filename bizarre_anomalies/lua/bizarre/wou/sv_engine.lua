@@ -34,14 +34,15 @@ function W.Cancel(a,reason)
     if reason then a.cancel=r.e.id..' / '..reason end
 end
 
-function W.Allowed(a,v,now)
+function W.Allowed(a,v,now,force)
     local s=W.owners[a.owner]
     if not s or s.pairs[a.q]~=a or not W.Live(a.owner) or not W.Live(a.q)
         or not W.Authorized(s) then return false,'gone' end
-    if not a.active or a.defense>now or not W.Band(a.score) then return false,'inactive' end
+    if force and not W.Debugging() then return false,'debug disabled' end
+    if not force and (not a.active or a.defense>now or not W.Band(a.score)) then return false,'inactive' end
     if W.Forced(a.owner,now) or W.Forced(a.q,now) or W.Immobile(a.q,now)
-        or v.down or v.safe>now then return false,'protected' end
-    if v.gap>now or v.running then return false,'victim cooldown' end
+        or v.down or (not force and v.safe>now) then return false,'protected' end
+    if (not force and v.gap>now) or v.running then return false,'victim cooldown' end
     if v.pending and v.pending.a~=a then return false,'reserved' end
     return true
 end
@@ -54,15 +55,17 @@ local function context(a,v,now,trigger)
         pos=q:GetPos(),body=BZ.Body(q)}
 end
 
-local function check(e,x)
+local function check(e,x,force)
     local a,v=x.a,x.v
-    if e.min>a.score or W.Band(a.score).weights[e.tier]==0 then return nil,'tier' end
-    if e.tier==4 and v.critical>x.now then return nil,'critical cooldown' end
-    if (v.cool[e.id] or 0)>x.now or (a.cool[e.id] or 0)>x.now then return nil,'repeat cooldown' end
-    if x.vehicle and not e.vehicle then return nil,'vehicle' end
-    if #v.history>=2 and v.history[1]==e.id and v.history[2]==e.id and v.last+C.RepeatGap*3>x.now then
-        return nil,'repetition'
+    if not force then
+        if e.min>a.score or W.Band(a.score).weights[e.tier]==0 then return nil,'tier' end
+        if e.tier==4 and v.critical>x.now then return nil,'critical cooldown' end
+        if (v.cool[e.id] or 0)>x.now or (a.cool[e.id] or 0)>x.now then return nil,'repeat cooldown' end
+        if #v.history>=2 and v.history[1]==e.id and v.history[2]==e.id and v.last+C.RepeatGap*3>x.now then
+            return nil,'repetition'
+        end
     end
+    if x.vehicle and not e.vehicle then return nil,'vehicle' end
     local ran,ok,obj,mul=pcall(e.check,x)
     if not ran then
         if not e.warned then
@@ -91,7 +94,7 @@ local function roll(list,total)
 end
 
 -- Two separate draws: adding more events to a tier cannot change that tier's odds.
-function W.Choose(x,requested)
+function W.Choose(x)
     local groups,available={},{}
     local a=x.a
     local band=W.Band(a.score)
@@ -101,7 +104,7 @@ function W.Choose(x,requested)
     for _,e in ipairs(W.events) do
         local c,reason=check(e,x)
         if debug then debug[#debug+1]=e.id..'='..(c and 'ok' or tostring(reason)) end
-        if c and (not requested or requested==e.id) then
+        if c then
             local g=groups[e.tier] or {items={},total=0,weight=band.weights[e.tier]}
             g.items[#g.items+1]=c
             g.total=g.total+c.weight
@@ -125,7 +128,17 @@ local function remember(t,e,now)
     t.last=now
 end
 
+-- First window is not a repeat interval. Keep the earliest deadline through
+-- repeated hits, band changes, short aim breaks and temporary victim cooldowns.
+function W.First(a,now)
+    local deadline=now+C.FirstMin+math.random()*(C.FirstMax-C.FirstMin)
+    a.due=math.min(a.due or deadline,deadline)
+    a.first=true
+    a.waitBand=W.Band(a.score)
+end
+
 local function schedule(a,now)
+    a.first=nil
     local b=W.Band(a.score)
     if not a.active or not b then a.due=nil; return end
     local mul=W.Boosted(a,now) and C.Boost or 1
@@ -135,13 +148,13 @@ end
 
 local function execute(r,trigger)
     local a,v,e,now=r.a,r.v,r.e,CurTime()
-    local ok,why=W.Allowed(a,v,now)
-    if not ok then W.Cancel(a,why); return false end
+    local ok,why=W.Allowed(a,v,now,r.force)
+    if not ok then W.Cancel(a,why); return false,why end
     local x=context(a,v,now,trigger)
-    local valid,reason=check(e,x)
+    local valid,reason=check(e,x,r.force)
     if not valid or (r.obj~=nil and r.obj~=valid.obj) or (e.trigger and trigger~=e.trigger) then
         W.Cancel(a,reason or 'changed')
-        return false
+        return false,reason or 'changed'
     end
     W.Cancel(a)
     v.running=true
@@ -149,9 +162,9 @@ local function execute(r,trigger)
     v.running=nil
     if not success then
         ErrorNoHalt('[BZR WOU] '..e.id..' '..tostring(result)..'\n')
-        return false
+        return false,'adapter error'
     end
-    if not result then a.cancel=e.id..' / execution refused'; return false end
+    if not result then a.cancel=e.id..' / execution refused'; return false,'execution refused' end
     remember(v,e,now)
     remember(a,e,now)
     v.gap=now+C.MinGap
@@ -168,13 +181,14 @@ local function stale(r,now)
         or r.weapon.drawBullet~=r.chamber or r.weapon.reload) then return 'weapon changed' end
     if r.e.invalid and r.e.invalid(r) then return 'context expired' end
     local a=r.a
-    if W.Live(a.q) and W.Live(a.owner) then
+    if not r.force and W.Live(a.q) and W.Live(a.owner) then
         local delta=BZ.Body(a.owner):WorldSpaceCenter()-a.q:WorldSpaceCenter()
-        if a.q:GetVelocity():Dot(delta:GetNormalized())< -C.MinSpeed and a.q:GetAimVector():Dot(delta)<0 then
+        if now-a.hostile>C.Lost and a.track and a.track.dist and delta:Length()>a.track.dist
+            and a.q:GetVelocity():Dot(delta:GetNormalized())< -C.MinSpeed and a.q:GetAimVector():Dot(delta)<0 then
             return 'retreat'
         end
     end
-    local ok,why=W.Allowed(r.a,r.v,now)
+    local ok,why=W.Allowed(r.a,r.v,now,r.force)
     if not ok then return why end
 end
 
@@ -187,21 +201,30 @@ function W.Trigger(q,kind)
     return execute(r,kind)
 end
 
-function W.Attempt(a,v,now,requested)
-    local ok,reason=W.Allowed(a,v,now)
+function W.Attempt(a,v,now,requested,force)
+    local ok,reason=W.Allowed(a,v,now,force)
     if not ok or v.pending then return false,reason or 'reserved' end
     local x=context(a,v,now)
-    local c=W.Choose(x,requested)
-    if not c then return false,'no suitable event' end
+    local c
+    if requested then
+        local event=W.registry[requested]
+        if not event then return false,'unknown event' end
+        c,reason=check(event,x,force)
+        if W.Debugging() then a.options={requested..'='..(c and 'ok' or tostring(reason))} end
+    else c=W.Choose(x) end
+    if not c then return false,reason or 'no suitable event' end
     local e=c.e
-    local r={a=a,v=v,e=e,obj=c.obj,expires=now+C.Pending}
+    local r={a=a,v=v,e=e,obj=c.obj,expires=now+C.Pending,force=force}
     if not e.trigger then return execute(r) end
-    if v.pending or not W.Allowed(a,v,now) then return false,'status changed' end
+    if v.pending or not W.Allowed(a,v,now,force) then return false,'status changed' end
     if e.category=='weapon' then
         r.weapon=x.w; r.clip=x.w:Clip1(); r.chamber=x.w.drawBullet
     end
     v.pending=r
-    if e.arm and not e.arm(r) then W.Cancel(a,'adapter refused'); return false end
+    if e.arm then
+        local ran,armed=pcall(e.arm,r)
+        if not ran or not armed then W.Cancel(a,'adapter refused'); return false,'adapter refused' end
+    end
     if math.random()<C.WarningChance and (v.warn or 0)<=now then
         W.Cue(a.q,'omen'); v.warn=now+C.AlarmGap
     end
@@ -237,7 +260,7 @@ function W.StepPair(a,now)
     local v=W.Victim(a.q)
     if not W.Allowed(a,v,now) or v.pending then return end
     if not a.due then schedule(a,now); return end
-    if a.waitBand~=band then
+    if not a.first and a.waitBand~=band then
         local old=a.due
         schedule(a,now)
         a.due=math.min(old,a.due)
@@ -252,5 +275,6 @@ function W.StepPair(a,now)
         return
     end
     schedule(a,now)
-    if math.random()<math.min(1,C.Chance*(boosted and C.Boost or 1)) then W.Attempt(a,v,now) end
+    local chance=boosted and C.FateChance or C.Chance
+    if chance>=1 or math.random()<chance then W.Attempt(a,v,now) end
 end

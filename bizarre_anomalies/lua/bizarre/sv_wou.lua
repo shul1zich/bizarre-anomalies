@@ -8,7 +8,7 @@ local ID='BZ.WOU'
 local debugMode=CreateConVar('bz_wou_debug','0',FCVAR_NONE,'Server diagnostics for WONDER OF U',0,1)
 function W.Debugging() return debugMode:GetBool() end
 local function fresh()
-    W.owners={}; W.victims={}; W.displaced={}; W.shots={}; W.swings={}; W.artificial={}
+    W.owners={}; W.victims={}; W.displaced={}; W.shots={}; W.swings={}; W.artificial={}; W.rejected={}; W.equipChecks={}
     W.reserved=setmetatable({},{__mode='k'})
     W.doorReady=0; W.scans=0
 end
@@ -56,9 +56,12 @@ local function state(s,off)
         net.WriteFloat(s.omen); net.WriteFloat(s.omenCD)
         net.WriteFloat(s.fate); net.WriteFloat(s.fateCD)
         net.WriteUInt(s.sector or 0,3); net.WriteUInt(s.strength or 0,2)
+        net.WriteFloat(s.mark and s.mark.markUntil or 0)
     end
     net.Send(s.p)
 end
+
+W.SendState=state
 
 function W.Authorized(s)
     return IsValid(s.w) and s.w:GetOwner()==s.p and W.owners[s.p]==s
@@ -94,6 +97,32 @@ local function kickGuard()
     BZ.Evade.SetErasureKickGuard(needed,'wou')
 end
 
+-- Long ray distinguishes an out-of-range player (invalid personal cast)
+-- from an empty aim. The first solid hit is authoritative, including bodies.
+local function fateTarget(s,now)
+    local p=s.p
+    local src=p:GetShootPos()
+    local tr=util.TraceLine({start=src,endpos=src+p:GetAimVector()*32768,mask=MASK_SHOT,
+        filter={p,BZ.Body(p),s.w}})
+    if tr.StartSolid or tr.AllSolid then return false,'blocked' end
+    local q=BZ.PlayerOfBody(tr.Entity)
+    if q then
+        if q==p or not W.Live(q) or W.Forced(q,now) or W.Immobile(q,now) then return false,'invalid player' end
+        if (tr.HitPos and tr.HitPos:DistToSqr(src)>C.MarkRange^2)
+            or BZ.Body(q):WorldSpaceCenter():DistToSqr(p:WorldSpaceCenter())>C.MarkRange^2 then
+            return false,'out of range'
+        end
+        local a=W.Pair(s,q)
+        if a.defense>now then return false,'self-defense' end
+        return true,a
+    end
+    if tr.Hit and not tr.HitWorld then return false,'invalid target' end
+    for _,a in pairs(s.pairs) do
+        if W.Eligible(a,now) then return true end
+    end
+    return false,'no eligible pursuers'
+end
+
 function W.Activate(w,kind)
     if not IsValid(w) then return false end
     local p=w:GetOwner()
@@ -105,6 +134,12 @@ function W.Activate(w,kind)
         s.omen=now+C.Omen; s.omenCD=s.omen+C.OmenCD
         sense(s,now); W.Cue(p,'sense')
     elseif kind=='fate' and s.fateCD<=now then
+        local ok,target=fateTarget(s,now)
+        if not ok then
+            if W.Debugging() then print('[BZR WOU] owner='..p:UserID()..' mark rejected / '..target) end
+            return false
+        end
+        if target then W.Mark(s,target,now) end
         s.fate=now+C.Fate; s.fateCD=s.fate+C.FateCD; s.held=p:KeyDown(IN_ATTACK)
         W.MarkFate(s,now)
         kickGuard()
@@ -126,6 +161,7 @@ end
 
 local function ownerStep(s,now)
     local p=s.p
+    if s.mark and not W.Marked(s.mark,now) then W.Unmark(s); state(s) end
     if (s.omen>now or s.fate>now) and (W.Immobile(p,now) or W.Forced(p,now) or p:InVehicle()) then
         W.CancelActive(p)
     elseif s.fate>0 and now>=s.fate then
@@ -167,6 +203,7 @@ end
 local function revoke(p,remove)
     local s=W.owners[p]
     if not s then return end
+    W.Unmark(s)
     W.owners[p]=nil
     for _,a in pairs(s.pairs) do W.Cancel(a,'owner removed') end
     for _,v in pairs(W.victims) do W.ClearEffects(v,p) end
@@ -187,12 +224,13 @@ function W.OwnerChanged(w)
 end
 local function gone(p)
     for _,s in pairs(W.owners) do
+        if s.mark and s.mark.q==p then W.Unmark(s); state(s) end
         if s.pairs[p] then W.Cancel(s.pairs[p],'target gone'); s.pairs[p]=nil end
     end
     local v=W.victims[p]
     if v then W.ClearEffects(v); W.victims[p]=nil end
-    W.displaced[p]=nil; W.shots[p]=nil; W.swings[p]=nil; W.artificial[p]=nil
-    pending[p]=nil
+    W.displaced[p]=nil; W.shots[p]=nil; W.swings[p]=nil; W.artificial[p]=nil; W.rejected[p]=nil
+    pending[p]=nil; W.equipChecks[p]=nil
     revoke(p,true)
 end
 function W.Reset()
@@ -232,13 +270,17 @@ function W.Tick()
     end
     for p,s in pairs(W.owners) do
         for q,a in pairs(s.pairs) do
-            if not W.Live(q) then W.Cancel(a,'gone'); s.pairs[q]=nil end
+            if not W.Live(q) then
+                if s.mark==a then W.Unmark(s); state(s) end
+                W.Cancel(a,'gone'); s.pairs[q]=nil
+            end
         end
     end
     W.Scan(now,dt)
     for _,s in pairs(W.owners) do ownerStep(s,now) end
 end
 local function command(p,cmd)
+    if W.equipChecks[p] then W.ConfirmEquip(p,CurTime()) end
     if W.FateLocked(p) then
         local s=W.owners[p]
         if cmd.KeyDown and cmd:KeyDown(IN_ATTACK) then
@@ -262,6 +304,7 @@ end
 local function deny(p) if W.FateLocked(p) then return false end end
 local function switch(p,_,new)
     if W.FateLocked(p) and new~=W.owners[p].w then return true end
+    W.Equipment(p,new,false)
     local v=W.victims[p]
     if v and v.pending and v.pending.weapon and v.pending.weapon~=new then W.Cancel(v.pending.a,'switch') end
 end
@@ -307,16 +350,17 @@ local function bind()
         if W.FateLocked(p) or (IsValid(w) and w:GetClass()==C.Class and not pending[p]
             and (not W.owners[p] or W.owners[p].w~=w)) then return false end
     end)
+    add('WeaponEquip',function(w,p) W.Equipment(p,w,true) end)
     add('PlayerSwitchWeapon',switch,HOOK_HIGH or -1)
     add('PlayerSwitchInFake',switch,HOOK_HIGH or -1)
     add('PlayerCanLegAttack',deny,HOOK_HIGH or -1)
     add('CanPlayerEnterVehicle',deny)
     add('GravGunPunt',deny)
     add('StartCommand',command,HOOK_HIGH or -1)
-    add('HomigradDamage',W.OnDamage)
+    add('HomigradDamage',W.OnDamage,HOOK_HIGH or -1)
     add('EntityTakeDamage',W.Struck)
     add('EntityFireBullets',W.OnShot,HOOK_HIGH or -1)
-    add('HG.Plugin.List[PhysBullet].Hooks[BulletPostSetup]',function(b) W.OnShot(b.Shooter,b) end)
+    add('HG.Plugin.List[PhysBullet].Hooks[BulletPostSetup]',function(b) W.OnShot(b.Shooter,b,true) end)
     add('PlayerUse',function(p,e)
         if W.FateLocked(p) and IsValid(e) and not (hgIsDoor and hgIsDoor(e)) then return false end
         W.Used(p,e)

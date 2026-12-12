@@ -162,11 +162,16 @@ function W.DrawHUD()
     local now=CurTime()
     draw.NoTexture()
     wing(-1,'OMEN','ЛКМ',owner.omen,owner.omenCD,C.Omen,C.OmenCD,now)
-    wing(1,'INEVITABLE FATE','ПКМ',owner.fate,owner.fateCD,C.Fate,C.FateCD,now)
+    wing(1,owner.fate>now and 'INEVITABLE FATE' or 'CALAMITY MARK','ПКМ',owner.fate,owner.fateCD,C.Fate,C.FateCD,now)
     poly(d.rim,owner.fate>now and rose or gold)
     poly(d.core,plum)
     label('WONDER OF U','title',0,-2,paper)
-    label('CALAMITY','sub',0,16,gold)
+    local marked=owner.mark>now
+    local stamp=marked and string.format('МЕТКА  %.1f с',owner.mark-now) or 'CALAMITY'
+    label(stamp,'sub',0,16,marked and rose or gold)
+    if marked and owner.mark-now>C.MarkDuration-1.6 then
+        label('МЕТКА НАЛОЖЕНА','clock',0,-51,gold)
+    end
     for i=-2,2 do
         local h=5-math.abs(i)*1.5
         line(i*5,-21-h,i*5,-21+h,gold)
@@ -205,7 +210,7 @@ end
 net.Receive('bz_wou_state',function()
     if not net.ReadBool() then clearOwner(); updateCommands(); return end
     owner={omen=net.ReadFloat(),omenCD=net.ReadFloat(),fate=net.ReadFloat(),fateCD=net.ReadFloat(),
-        sector=net.ReadUInt(3),strength=net.ReadUInt(2)}
+        sector=net.ReadUInt(3),strength=net.ReadUInt(2),mark=net.ReadFloat()}
     if owner.fate<=CurTime() then stop('fate') end
     if owner.omen<=CurTime() then stop('sense') end
     if math.max(owner.omen,owner.fate)>CurTime() then hook.Add('HUDPaint',ID,atmosphere)

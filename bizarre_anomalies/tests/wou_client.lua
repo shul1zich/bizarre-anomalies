@@ -42,21 +42,24 @@ dofile('lua/bizarre/cl_wou.lua')
 local W=BZ.WOU
 W.DrawHUD()
 assert(not next(labels))
-receive('state',true,7,27,0,0,0,0)
+receive('state',true,7,27,0,0,0,0,0)
 hooks.HUDPaint()
 assert(drawCalls==0,'empty omen gave false signal')
 for _,size in ipairs({{800,600},{1366,768},{1920,1080},{3440,1440}}) do
     sw,sh=size[1],size[2]
     labels={}
     W.DrawHUD()
-    assert(#labels==6 and labels[1]=='OMEN' and labels[3]=='INEVITABLE FATE')
+    assert(#labels==6 and labels[1]=='OMEN' and labels[3]=='CALAMITY MARK')
     assert(labels[5]=='WONDER OF U' and labels[6]=='CALAMITY')
 end
 now=3
-receive('state',true,7,27,0,0,2,2)
+receive('state',true,7,27,0,0,2,2,0)
 hooks.HUDPaint()
 assert(drawCalls==1,'one quadrant')
-receive('state',true,7,27,13,53,4,3)
+receive('state',true,7,27,13,53,4,3,33)
+labels={}; W.DrawHUD()
+assert(labels[3]=='INEVITABLE FATE' and labels[4]:find('10.0',1,true))
+assert(labels[6]=='МЕТКА  30.0 с' and labels[7]=='МЕТКА НАЛОЖЕНА')
 assert(W.FateLocked(p) and hooks.StartCommand)
 local cmd={keys={[1]=true,[2]=true},RemoveKey=function(self,k) self.keys[k]=nil end,
     SelectWeapon=function(self,val) self.w=val end}
@@ -68,6 +71,9 @@ hooks.HUDPaint()
 assert(not W.FateLocked(p) and not hooks.StartCommand and not hooks.HUDPaint)
 labels={}; W.DrawHUD()
 assert(labels[2]:find('13.0',1,true) and labels[4]:find('39.0',1,true))
+assert(labels[3]=='CALAMITY MARK' and labels[6]=='МЕТКА  19.0 с' and not labels[7])
+receive('state',true,0,27,0,53,0,0,0)
+labels={}; W.DrawHUD(); assert(labels[6]=='CALAMITY')
 receive('effect','slow',15,0.5)
 local mul={1}; hooks.HG_MovementCalc_2(mul,p)
 assert(mul[1]==0.5)

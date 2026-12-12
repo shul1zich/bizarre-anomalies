@@ -20,7 +20,7 @@ SWEP.ShowViewModel=false
 SWEP.ShowWorldModel=false
 SWEP.Primary={ClipSize=-1,DefaultClip=-1,Automatic=false,Ammo='none'}
 SWEP.Secondary={ClipSize=-1,DefaultClip=-1,Automatic=false,Ammo='none'}
-SWEP.Instructions='CALAMITY действует даже со сменой оружия. ЛКМ — OMEN, предчувствие угрозы на 5 с. ПКМ — INEVITABLE FATE, усиление бедствий на 10 с без возможности атаковать.'
+SWEP.Instructions='CALAMITY действует даже со сменой оружия. ЛКМ — OMEN, предчувствие угрозы на 5 с. ПКМ — CALAMITY MARK на видимого игрока до 1000 ед. Метка на 30 с. INEVITABLE FATE усиливает бедствия и блокирует атаки на 10 с, затем КД 40 с. Без цели усиливает текущих преследователей.'
 function SWEP:Initialize() self:SetHoldType('normal') end
 function SWEP:Deploy() self:SetHoldType('normal'); return true end
 function SWEP:Holster()

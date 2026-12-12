@@ -22,7 +22,7 @@ function W.Immobile(p,now)
 end
 
 function W.Gun(w)
-    return IsValid(w) and w.ishgweapon and not w.ismelee2 and isfunction(w.Shoot) and isfunction(w.FireBullet)
+    return IsValid(w) and w.ishgweapon and w:GetClass():sub(1,10)~='weapon_bz_' and not w.ismelee2 and isfunction(w.Shoot) and isfunction(w.FireBullet)
 end
 
 local function direct(from,target,start,point)
@@ -30,80 +30,146 @@ local function direct(from,target,start,point)
     return not tr.Hit or tr.Entity==target or tr.Entity==BZ.Body(target)
 end
 
+-- All rejection data stays on the server. Bound storage and console output
+-- even when PhysBullet reports every pellet through two launch hooks.
+local function reject(p,stage,reason,target)
+    if not W.Debugging() then return end
+    local id=IsValid(p) and p:UserID() or 0
+    local now=CurTime()
+    local key=p or false
+    local data=W.rejected[key] or {next=0}
+    W.rejected[key]=data
+    data.last=stage..' / '..reason
+    local s=target and W.owners[target]
+    if s and s.pairs[p] then s.pairs[p].rejected=data.last end
+    if now>=data.next then
+        data.next=now+0.5
+        print('[BZR WOU] attacker='..id..' rejected '..data.last)
+    end
+end
+
+local function playerOf(e)
+    if not IsValid(e) then return end
+    local p=BZ.PlayerOfBody(e)
+    if p then return p end
+    if IsValid(e.weapon) then e=e.weapon end
+    if e.IsWeapon and e:IsWeapon() then return BZ.PlayerOfBody(e:GetOwner()) end
+end
+
 local function report(attacker,target,kind,now)
     if attacker==target or not (W.owners[attacker] or W.owners[target]) then return end
     if not W.Live(attacker) or not W.Live(target) or W.Forced(attacker,now) or W.Forced(target,now)
-        or W.FateLocked(attacker) or W.artificial[attacker] or attacker.organism.otrub then return end
+        or W.FateLocked(attacker) or W.artificial[attacker] or attacker.organism.otrub then
+        reject(attacker,kind,'forced, locked or inactive',target)
+        return
+    end
     local s=W.owners[attacker]
-    -- A conscious owner firing from a native ragdoll can start a conflict too.
     if s then W.Aggression(W.Pair(s,target),true,kind,now) end
-    if W.Immobile(attacker,now) then return end
+    if W.Immobile(attacker,now) then reject(attacker,kind,'immobile',target); return end
     s=W.owners[target]
-    if s then W.Aggression(W.Pair(s,attacker),false,kind,now) end
+    if s then
+        local a=W.Pair(s,attacker)
+        if W.Marked(a,now) then
+            W.ObserveWeapon(a,attacker:GetActiveWeapon(),now,
+                attacker:WorldSpaceCenter():DistToSqr(BZ.Body(target):WorldSpaceCenter())<=C.Near^2)
+        end
+        local ok,why=W.Aggression(a,false,kind,now)
+        if not ok then reject(attacker,kind,why,target) end
+    end
+    return true
 end
 
--- Observe actual Z-City organism input after the damage router. A forwarded
--- mirror wound, settled debt or secondary environmental injury is not intent.
+-- sv_input.lua passes (player, DamageInfo, hitgroup, entity, harm, boxes, holes).
+-- PhysBullet reports the shooter as inflictor. Z-City may replace it with the
+-- current SWEP before this callback, including after a switch or key release.
 function W.OnDamage(target,d,_,body)
-    if not d or BZ.Damage.IsReplaying() or d:GetDamage()<=0 then return end
+    if not d then return end
     target=BZ.PlayerOfBody(body) or BZ.PlayerOfBody(target)
-    local p=BZ.PlayerOfBody(d:GetAttacker())
-    if not p or not target or not (W.owners[p] or W.owners[target]) or BZ.Mirror.IsRedirecting(target) then return end
-    if d:IsDamageType(DMG_BLAST+DMG_CRUSH+DMG_BURN+DMG_FALL) then return end
+    local p=playerOf(d:GetAttacker())
+    if not target or not (W.owners[target] or W.owners[p]) then return end
+    local function skip(why) reject(p,'HomigradDamage',why,target) end
+    if not p then skip('unknown attacker'); return end
+    if BZ.Damage.IsReplaying() or BZ.Mirror.IsRedirecting(target) or W.artificial[p] then
+        skip('replay, redirect or artificial'); return
+    end
+    if d:GetDamage()<=0 or d:IsDamageType(DMG_BLAST+DMG_CRUSH+DMG_BURN+DMG_FALL) then
+        skip('indirect or zero damage'); return
+    end
     local shot=d:IsDamageType(DMG_BULLET+DMG_BUCKSHOT)
-    if not shot and not d:IsDamageType(DMG_SLASH+DMG_CLUB) then return end
+    if not shot and not d:IsDamageType(DMG_SLASH+DMG_CLUB) then skip('damage type'); return end
     local now=CurTime()
-    local inf=d:GetInflictor()
-    if IsValid(inf) and IsValid(inf.weapon) then inf=inf.weapon end
-    if IsValid(inf) and inf~=p and not (inf:IsWeapon() and inf:GetOwner()==p) then return end
     local a=W.owners[target] and W.owners[target].pairs[p]
     local b=W.owners[p] and W.owners[p].pairs[target]
-    local intended=(a and (a.intentAt or 0)>now) or (b and (b.ownerIntentAt or 0)>now)
-    if not intended then
+    local launches=shot and ((a and a.launches) or (b and b.ownerLaunches))
+    while launches and launches[1] and launches[1].expires<now do table.remove(launches,1) end
+    local launch=launches and launches[1]
+    local inf=d:GetInflictor()
+    if IsValid(inf) and IsValid(inf.weapon) then inf=inf.weapon end
+    local source=playerOf(inf)
+    if source~=p and not (shot and launch and (not IsValid(inf) or launch.weapon==inf)) then
+        skip('unverified inflictor'); return
+    end
+    if not shot and not ((a and (a.intentAt or 0)>now) or (b and (b.ownerIntentAt or 0)>now)) then
         local delta=BZ.Body(target):WorldSpaceCenter()-p:GetShootPos()
-        if delta:LengthSqr()<1 or p:GetAimVector():Dot(delta:GetNormalized())<(shot and 0.94 or 0.45) then return end
-        if not direct(p,target,p:GetShootPos(),BZ.Body(target):WorldSpaceCenter()) then return end
-        if not p:KeyDown(IN_ATTACK) and not p:KeyDown(IN_ATTACK2) then
-            if shot or (p:GetNWFloat('InLegKick',0)<=now and (W.swings[p] or 0)<now-0.8) then return end
+        if delta:LengthSqr()<1 or p:GetAimVector():Dot(delta:GetNormalized())<0.45
+            or not direct(p,target,p:GetShootPos(),BZ.Body(target):WorldSpaceCenter()) then
+            skip('unconfirmed melee'); return
+        end
+        if not p:KeyDown(IN_ATTACK) and not p:KeyDown(IN_ATTACK2)
+            and p:GetNWFloat('InLegKick',0)<=now and (W.swings[p] or 0)<now-0.8 then
+            skip('no melee action'); return
         end
     end
-    -- A delayed hit may cross the fire-rate window. Never book a second
-    -- attempt for a projectile already observed at launch.
-    local credited=a and (a.launchUntil or 0)>now
-    report(p,target,shot and not credited and 'shotHit' or 'hit',now)
+    -- Consume one association, never charge another attempt for a late impact.
+    -- If the launch hook was missed, the native direct hit establishes both.
+    if shot and a and a.impactFrame==now then skip('same tick / pellet'); return end
+    if launch then table.remove(launches,1) end
+    local inferShot=shot and not launch and (not a or (a.nextHit or 0)<=now)
+    if report(p,target,inferShot and 'shotHit' or 'hit',now) and shot then
+        local current=W.owners[target]
+        if current and current.pairs[p] then current.pairs[p].impactFrame=now end
+    end
 end
 
-local function intended(p,q,kind,now)
-    report(p,q,kind,now)
+local function intended(p,q,kind,now,w)
+    if not report(p,q,kind,now) then return end
     local a=W.owners[q] and W.owners[q].pairs[p]
     local b=W.owners[p] and W.owners[p].pairs[q]
-    if a then
-        a.intentAt=now+C.Aggression
-        if kind=='shot' then a.launchUntil=now+C.Aggression end
+    if kind=='shot' then
+        -- Projectiles can overlap in flight. Share one bounded queue between
+        -- the two directions of an owner-vs-owner conflict.
+        local launches=(a and a.launches) or (b and b.ownerLaunches) or {}
+        while launches[1] and (launches[1].expires<now or #launches>=16) do table.remove(launches,1) end
+        launches[#launches+1]={expires=now+C.ProjectileLife,weapon=w}
+        if a then a.launches=launches end
+        if b then b.ownerLaunches=launches end
+    else
+        if a then a.intentAt=now+0.8 end
+        if b then b.ownerIntentAt=now+0.8 end
     end
-    if b then b.ownerIntentAt=now+C.Aggression end
 end
 
--- One short ray per logical shot at most, including PhysBullet's pellet loop.
--- Start with a visible body hit. A narrow, unobstructed near miss is evidence
--- only against a known owner, never against every player in a cone.
-function W.OnShot(ent,data)
-    local p=BZ.PlayerOfBody(data.Attacker or data.Shooter) or BZ.PlayerOfBody(ent)
-    if not p and IsValid(ent) and ent:IsWeapon() then p=ent:GetOwner() end
-    if not W.Live(p) or W.artificial[p] then return end
-    if W.FateLocked(p) then return false end
-    if not p:KeyDown(IN_ATTACK) and not p:KeyDown(IN_ATTACK2) then return end
-    if (data.penetrated or 0)>0 or (data.DistanceTraveled or 0)>0 then return end
+function W.OnShot(ent,data,phys)
+    if not data then return end
+    local p=playerOf(data.Shooter) or playerOf(data.Attacker) or playerOf(ent) or playerOf(data.Inflictor)
+    local function skip(reason) reject(p,phys and 'BulletPostSetup' or 'EntityFireBullets',reason) end
+    if not W.Live(p) or W.artificial[p] then skip('invalid or artificial'); return end
+    if W.FateLocked(p) then skip('FATE lock'); return false end
+    if (data.penetrated or 0)>0 or (data.DistanceTraveled or 0)>0 then skip('continuation'); return end
     local now=CurTime()
-    if W.shots[p]==now or W.Forced(p,now) or BZ.Damage.IsReplaying() then return end
-    local src,dir=data.Src or data.Pos,data.Dir or data.Vel
-    if not isvector(src) or not isvector(dir) or dir:LengthSqr()<0.001 then return end
+    if W.shots[p]==now then skip('same tick / pellet'); return end
+    if W.Forced(p,now) or BZ.Damage.IsReplaying() then skip('forced or replay'); return end
+    local src=(phys and data.Pos) or data.Src or data.Pos
+    local dir=(phys and data.Vel) or data.Dir or data.Vel
+    if not isvector(src) or not isvector(dir) or dir:LengthSqr()<0.001 then skip('invalid ray'); return end
+    local w=IsValid(data.Inflictor) and data.Inflictor or p:GetActiveWeapon()
     W.shots[p]=now
     dir=dir:GetNormalized()
-    local tr=util.TraceLine({start=src,endpos=src+dir*math.min(data.Distance or 8000,32768),
-        mask=MASK_SHOT,filter={p,BZ.Body(p),p:GetActiveWeapon()}})
+    local distance=math.min(data.Distance or 8000,32768)
+    local tr=util.TraceLine({start=src,endpos=src+dir*distance,mask=MASK_SHOT,
+        filter={p,BZ.Body(p),w,IsValid(w) and w.worldModel or nil}})
     local target=BZ.PlayerOfBody(tr.Entity)
-    if target then intended(p,target,'shot',now); return end
+    if target then intended(p,target,'shot',now,w); return end
     local best,dist
     local all=W.owners[p] and player.GetAll()
     for key,val in pairs(all or W.owners) do
@@ -112,11 +178,11 @@ function W.OnShot(ent,data)
             local pt=BZ.Body(q):WorldSpaceCenter()
             local rel=pt-src
             local along=rel:Dot(dir)
-            if along>0 and (not dist or along<dist) and (src+dir*along):DistToSqr(pt)<32^2
+            if along>0 and along<=distance and (not dist or along<dist) and (src+dir*along):DistToSqr(pt)<32^2
                 and direct(p,q,src,pt) then best=q; dist=along end
         end
     end
-    if best then intended(p,best,'shot',now) end
+    if best then intended(p,best,'shot',now,w) else skip('no visible target on ray') end
 end
 
 local function melee(p,now)
@@ -169,16 +235,13 @@ local function signs(a,f,o,now,dt)
     local facing=f.look:Dot(view)
     local advancing=f.speed>=C.MinSpeed and f.dir:Dot(towards)>=C.MoveDot
     local closing=t.dist and (t.dist-dist)/math.max(0.01,dt) or 0
-    local retreat=f.speed>C.MinSpeed and f.dir:Dot(towards)<-0.25
+    local retreat=f.speed>C.MinSpeed and f.dir:Dot(towards)<-0.25 and (not t.dist or closing< -C.Closing)
     local visible=false
     if (advancing or f.armed) and facing>C.LookDot then
         if W.traces<C.SightBudget then
             W.traces=W.traces+1
             visible=direct(f.p,o.p,f.src,o.pos)
-        else
-            -- A saturated budget never certifies a new contact.
-            return {blocked='sight budget'}
-        end
+        end -- A missed sight sample cannot erase known hostility or proximity.
     end
     local aim=false
     if visible and f.armed then
@@ -211,7 +274,7 @@ local function signs(a,f,o,now,dt)
     end
     t.lastDir=o.speed>=C.MinSpeed and o.dir or nil
     t.dist=dist
-    return {visible=visible,aim=aim,moving=advancing and facing>C.LookDot,
+    return {distance=dist,weapon=f.w,visible=visible,aim=aim,moving=advancing and facing>C.LookDot,
         retreat=retreat,closing=closing>C.Closing,focus=facing>0.965,
         intercept=o.speed<30 or f.dir:Dot(o.dir)<0.55,
         matched=t.repeated and now-t.repeated<C.HistorySeconds,
@@ -238,11 +301,13 @@ function W.Scan(now,dt)
                     if near and not a and (f.armed or f.speed>=C.MinSpeed) then a=W.Pair(s,q) end
                     if a then
                         local x
-                        if f.disabled or f.blocked or o.blocked then x={blocked='control'}
+                        if f.disabled or f.blocked or o.blocked then x={blocked='control',weapon=f.w}
                         elseif near or a.active then x=signs(a,f,o,now,dt)
-                        else x={} end
+                        else x={weapon=f.w,retreat=true} end
                         W.StepIntent(a,x,now,dt)
-                        if not a.active and a.score==0 and a.defense<=now and now-a.hostile>C.Conflict
+                        local v=W.victims[q]
+                        if s.mark~=a and not (v and v.pending and v.pending.a==a)
+                            and not a.active and a.score==0 and a.defense<=now and now-a.hostile>C.Conflict
                             and a.aim==0 and a.chase==0 and (not near or now-a.seen>C.HistorySeconds) then
                             s.pairs[q]=nil
                         end
