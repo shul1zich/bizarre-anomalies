@@ -10,6 +10,8 @@ local function native(x)
     if not base or w.PrimaryShoot~=base.PrimaryShoot or w.FireBullet~=base.FireBullet then return end
     local rec=x.v.pending
     local original=rec and rec.weapon==w and rec.wrapper==w.Shoot and rec.old or w.Shoot
+    local guard=W.guards[x.p]
+    if guard and guard.weapon==w and guard.wrapper==original then original=guard.old end
     return original==base.Shoot and w.PrimaryAttack==base.PrimaryAttack and base
 end
 
@@ -28,6 +30,36 @@ local function detach(r)
     if IsValid(r.weapon) and r.weapon.Shoot==r.wrapper then r.weapon.Shoot=r.raw end
 end
 
+-- Interpose only for an actual +attack command on this player's current
+-- HG instance. The caller owns the original method and can always proceed.
+function W.Unguard(p)
+    local guard=W.guards[p]
+    if guard then detach(guard); W.guards[p]=nil end
+end
+
+function W.Guard(p)
+    local w=p:GetActiveWeapon()
+    if not W.Gun(w) or not W.Live(p) then return end
+    local v=W.victims[p] or {}
+    if (v.pending and v.pending.weapon) or not loaded({w=w,p=p,v=v}) then return end
+    local r={weapon=w,old=w.Shoot,raw=w:GetTable().Shoot,expires=CurTime()+0.25}
+    r.wrapper=function(self,override,...)
+        if W.guards[p]==r then
+            W.Unguard(p)
+            if not override and self==w and self:GetOwner()==p and p:GetActiveWeapon()==w
+                and not W.artificial[p] and p:KeyDown(IN_ATTACK) and not p:KeyDown(IN_USE)
+                and CurTime()<=r.expires and ready(w,CurTime()) then
+                local ok,blocked=pcall(W.BeforeShot,p,w,CurTime())
+                if ok and blocked then return false end
+                if not ok then ErrorNoHalt('[BZR WOU] shot guard '..tostring(blocked)..'\n') end
+            end
+        end
+        return r.old(self,override,...)
+    end
+    W.guards[p]=r
+    w.Shoot=r.wrapper
+end
+
 local function attach(r)
     local w=r.weapon
     r.raw=w:GetTable().Shoot
@@ -36,7 +68,10 @@ local function attach(r)
         local p=self:GetOwner()
         if not override and r.v.pending==r and p==r.a.q and W.Live(p)
             and p:KeyDown(IN_ATTACK) and not p:KeyDown(IN_USE) and ready(self,CurTime()) then
-            local ok,blocked=pcall(W.Trigger,p,'shot')
+            local ok,blocked=pcall(function()
+                if not r.force then W.BeforeShot(p,self,CurTime(),true) end
+                return W.Trigger(p,'shot')
+            end)
             if not ok then
                 W.Cancel(r.a,'adapter error')
                 ErrorNoHalt('[BZR WOU] '..tostring(blocked)..'\n')
@@ -69,7 +104,7 @@ local function click(x,duration,slot)
 end
 
 local function refusal(id,tier,min,duration,slot,cooldown)
-    W.Register{id=id,category='weapon',tier=tier,min=min,cooldown=cooldown,trigger='shot',
+    W.Register{id=id,category='weapon',tier=tier,min=min,cooldown=cooldown,short=true,trigger='shot',
         check=function(x)
             if not loaded(x) then return false,'unsupported or empty' end
             return true,x.w,x.p:KeyDown(IN_ATTACK) and 3 or 1
@@ -78,9 +113,9 @@ local function refusal(id,tier,min,duration,slot,cooldown)
         invalid=function(r) return r.weapon.Shoot~=r.wrapper end,
         run=function(x) return click(x,duration,slot) end}
 end
-refusal('misfire',2,35,0.32,'misfire',16)
-refusal('weapon_jam',3,55,C.Jam,'failure',24)
-refusal('weapon_failure',4,85,C.Failure,'failure',40)
+refusal('misfire',1,15,0.32,'misfire',4)
+refusal('weapon_jam',2,30,C.Jam,'failure',8)
+refusal('weapon_failure',3,55,C.Failure,'failure',15)
 
 W.Register{id='reload_failure',category='weapon',tier=2,min=30,cooldown=21,
     check=function(x)
@@ -103,20 +138,44 @@ W.Register{id='reload_failure',category='weapon',tier=2,min=30,cooldown=21,
         return true
     end}
 
-W.Register{id='weapon_drop',category='weapon',tier=3,min=55,cooldown=30,
+local function droppable(x,medical)
+    local w=x.w
+    if not IsValid(w) or not hg.drop or not (medical or W.Gun(w) or w.ismelee2) or w.NoDrop or w:GetOwner()~=x.p
+        or w:GetClass():sub(1,10)=='weapon_bz_' or w.reload or w.sling or w.deploy or x.p.suiciding
+        or x.p:GetNWFloat('willsuicide',0)>0 or not x.p:HasWeapon('weapon_hands_sh')
+        or x.p:GetNetVar('handcuffed',false) or IsValid(w.fakeGun) then return false,'protected item' end
+    if not x.p.inventory or not x.p.inventory.Weapons or x.p.inventory.Weapons[w:GetClass()]~=w then
+        return false,'inventory mismatch'
+    end
+    return true,w
+end
+local function drop(x,w)
+    hg.drop(x.p,w,nil,24)
+    return true
+end
+W.Register{id='weapon_drop',category='weapon',tier=3,min=55,cooldown=30,check=droppable,run=drop}
+
+-- HG CanPrimaryAttack requires a valid owner. Use the documented drop-only
+-- fallback rather than forging an owner, impact, ammunition change or bullet.
+W.Register{id='unfortunate_discharge',category='weapon',tier=3,min=60,cooldown=30,
     check=function(x)
-        local w=x.w
-        if not IsValid(w) or not hg.drop or not (W.Gun(w) or w.ismelee2) or w.NoDrop or w:GetOwner()~=x.p
-            or w:GetClass():sub(1,10)=='weapon_bz_' or w.reload or w.sling or w.deploy or x.p.suiciding
-            or x.p:GetNWFloat('willsuicide',0)>0 or not x.p:HasWeapon('weapon_hands_sh')
-            or x.p:GetNetVar('handcuffed',false) or IsValid(w.fakeGun) then return false,'protected item' end
-        if not x.p.inventory or not x.p.inventory.Weapons or x.p.inventory.Weapons[w:GetClass()]~=w then
-            return false,'inventory mismatch'
-        end
+        if not loaded(x) then return false,'not loaded' end
+        return droppable(x)
+    end,run=drop}
+
+W.Register{id='betrayal_of_weapon',category='weapon',tier=2,min=35,cooldown=18,
+    check=function(x)
+        local ok,w=droppable(x)
+        if not ok then return false,w end
+        if not w.ismelee2 or not w.SetInAttack or not w.GetInAttack then return false,'need HG melee' end
+        if not x.force and (x.reaction~='melee' or not w:GetInAttack()) then return false,'no active swing' end
+        if not W.FlightRoom(x,0) then return false,'flight limit' end
         return true,w
     end,
     run=function(x,w)
-        hg.drop(x.p,w,nil,24)
+        hg.drop(x.p,w,nil,55)
+        w:SetInAttack(false)
+        W.WatchDrop(x,w)
         return true
     end}
 
@@ -148,6 +207,10 @@ W.Register{id='accidental_discharge',category='weapon',tier=3,min=75,cooldown=32
         if not ok then error(err) end
         return IsValid(w) and w:Clip1()==n-1
     end}
+
+W.Droppable=droppable
+W.Loaded=loaded
+W.Ready=ready
 
 local function clearJam(v)
     local j=v.jam

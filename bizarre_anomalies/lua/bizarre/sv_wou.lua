@@ -8,8 +8,10 @@ local ID='BZ.WOU'
 local debugMode=CreateConVar('bz_wou_debug','0',FCVAR_NONE,'Server diagnostics for WONDER OF U',0,1)
 function W.Debugging() return debugMode:GetBool() end
 local function fresh()
-    W.owners={}; W.victims={}; W.displaced={}; W.shots={}; W.swings={}; W.artificial={}; W.rejected={}; W.equipChecks={}
+    W.owners={}; W.victims={}; W.displaced={}; W.shots={}; W.missed={}; W.swings={}; W.artificial={}; W.rejected={}; W.equipChecks={}
     W.reserved=setmetatable({},{__mode='k'})
+    W.held={}; W.draws={}; W.conflicts={}; W.assists={}; W.meds={}
+    W.guards={}; W.throws={}; W.flights={}; W.roadReady=0; W.paths=0; W.pathReset=0
     W.doorReady=0; W.scans=0
 end
 fresh()
@@ -19,6 +21,11 @@ include('bizarre/wou/sv_engine.lua')
 include('bizarre/wou/sv_body.lua')
 include('bizarre/wou/sv_weapon.lua')
 include('bizarre/wou/sv_world.lua')
+include('bizarre/wou/sv_physics.lua')
+include('bizarre/wou/sv_flights.lua')
+include('bizarre/wou/sv_defense.lua')
+include('bizarre/wou/sv_throw.lua')
+include('bizarre/wou/sv_context.lua')
 
 local sounds={}
 for k in pairs(C.Sounds) do
@@ -188,6 +195,9 @@ end
 local function idle()
     if not bound or next(W.owners) then return end
     bound=false
+    W.CleanupFlights()
+    for p in pairs(W.throws) do W.ClearThrow(p) end
+    for p in pairs(W.guards) do W.Unguard(p) end
     timer.Remove(ID)
     for id in pairs(events) do hook.Remove(id,ID) end
     events={}
@@ -204,6 +214,7 @@ local function revoke(p,remove)
     local s=W.owners[p]
     if not s then return end
     W.Unmark(s)
+    W.CleanupFlights(p)
     W.owners[p]=nil
     for _,a in pairs(s.pairs) do W.Cancel(a,'owner removed') end
     for _,v in pairs(W.victims) do W.ClearEffects(v,p) end
@@ -223,13 +234,17 @@ function W.OwnerChanged(w)
     if w.BZWOUOwner and w:GetOwner()~=w.BZWOUOwner then W.Release(w) end
 end
 local function gone(p)
+    W.Unguard(p)
+    W.CleanupFlights(p)
+    W.ClearThrow(p)
+    W.ClearContext(p)
     for _,s in pairs(W.owners) do
         if s.mark and s.mark.q==p then W.Unmark(s); state(s) end
         if s.pairs[p] then W.Cancel(s.pairs[p],'target gone'); s.pairs[p]=nil end
     end
     local v=W.victims[p]
     if v then W.ClearEffects(v); W.victims[p]=nil end
-    W.displaced[p]=nil; W.shots[p]=nil; W.swings[p]=nil; W.artificial[p]=nil; W.rejected[p]=nil
+    W.displaced[p]=nil; W.shots[p]=nil; W.missed[p]=nil; W.swings[p]=nil; W.artificial[p]=nil; W.rejected[p]=nil
     pending[p]=nil; W.equipChecks[p]=nil
     revoke(p,true)
 end
@@ -260,6 +275,9 @@ function W.Tick()
     local now=CurTime()
     local dt=math.Clamp(now-last,0,C.Scan*2)
     last=now; W.scans=0
+    for p,r in pairs(W.guards) do
+        if r.expires<=now or not IsValid(r.weapon) or not W.Live(p) or p:GetActiveWeapon()~=r.weapon then W.Unguard(p) end
+    end
     for p,s in pairs(W.owners) do
         if not W.Live(p) then gone(p)
         elseif not W.Authorized(s) then revoke(p,false) end
@@ -280,6 +298,7 @@ function W.Tick()
     for _,s in pairs(W.owners) do ownerStep(s,now) end
 end
 local function command(p,cmd)
+    W.Unguard(p)
     if W.equipChecks[p] then W.ConfirmEquip(p,CurTime()) end
     if W.FateLocked(p) then
         local s=W.owners[p]
@@ -297,13 +316,17 @@ local function command(p,cmd)
             if p:GetActiveWeapon()~=w and w:GetOwner()==p and not W.Immobile(p,CurTime()) then p:SetActiveWeapon(w) end
         end
     else
+        W.ContextCommand(p,cmd,CurTime())
         local v=W.victims[p]
-        if v and v.jam and v.jam.ends>CurTime() and p:GetActiveWeapon()==v.jam.weapon then cmd:RemoveKey(IN_ATTACK) end
+        if v and v.jam and v.jam.ends>CurTime() and p:GetActiveWeapon()==v.jam.weapon then cmd:RemoveKey(IN_ATTACK)
+        elseif cmd.KeyDown and cmd:KeyDown(IN_ATTACK) and not cmd:KeyDown(IN_USE) then W.Guard(p) end
     end
 end
 local function deny(p) if W.FateLocked(p) then return false end end
 local function switch(p,_,new)
     if W.FateLocked(p) and new~=W.owners[p].w then return true end
+    W.Unguard(p)
+    W.ClearThrow(p)
     W.Equipment(p,new,false)
     local v=W.victims[p]
     if v and v.pending and v.pending.weapon and v.pending.weapon~=new then W.Cancel(v.pending.a,'switch') end
@@ -350,6 +373,10 @@ local function bind()
         if W.FateLocked(p) or (IsValid(w) and w:GetClass()==C.Class and not pending[p]
             and (not W.owners[p] or W.owners[p].w~=w)) then return false end
     end)
+    local function temporary(_,e) if IsValid(e) and e.BZWOUTemp then return false end end
+    add('PhysgunPickup',temporary)
+    add('GravGunPickupAllowed',temporary)
+    add('AllowPlayerPickup',temporary)
     add('WeaponEquip',function(w,p) W.Equipment(p,w,true) end)
     add('PlayerSwitchWeapon',switch,HOOK_HIGH or -1)
     add('PlayerSwitchInFake',switch,HOOK_HIGH or -1)
@@ -357,12 +384,16 @@ local function bind()
     add('CanPlayerEnterVehicle',deny)
     add('GravGunPunt',deny)
     add('StartCommand',command,HOOK_HIGH or -1)
+    add('PlayerPostThink',function(p) if W.Live(p) then W.ObserveMelee(p,CurTime()) end end)
+    add('OnEntityCreated',W.ObserveThrow)
+    add('Tick',W.PhysicsTick)
     add('HomigradDamage',W.OnDamage,HOOK_HIGH or -1)
     add('EntityTakeDamage',W.Struck)
     add('EntityFireBullets',W.OnShot,HOOK_HIGH or -1)
     add('HG.Plugin.List[PhysBullet].Hooks[BulletPostSetup]',function(b) W.OnShot(b.Shooter,b,true) end)
     add('PlayerUse',function(p,e)
         if W.FateLocked(p) and IsValid(e) and not (hgIsDoor and hgIsDoor(e)) then return false end
+        if IsValid(e) and e.BZWOUTemp then return false end
         W.Used(p,e)
     end)
     add('HG_MovementCalc_2',W.Move)
@@ -405,7 +436,7 @@ function W.Give(p)
     if ok and not IsValid(w) then w=p:GetWeapon(C.Class) end
     if not ok or not IsValid(w) or w:GetOwner()~=p then idle(); return false end
     w.BZWOUOwner=p
-    local s={p=p,w=w,pairs={},omen=0,omenCD=0,fate=0,fateCD=0,ambient=0}
+    local s={p=p,w=w,pairs={},attempts=0,successes=0,defenseReady=0,omen=0,omenCD=0,fate=0,fateCD=0,ambient=0}
     W.owners[p]=s
     state(s); W.Cue(p,'grant')
     return true

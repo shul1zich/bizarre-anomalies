@@ -1,12 +1,13 @@
 local W,C=BZ.WOU,BZ.WOUConfig
 local doorClasses={prop_door_rotating=true,func_door=true,func_door_rotating=true}
 local props={prop_physics=true,prop_physics_multiplayer=true}
-local function fixed(e)
+local playerProps=CreateConVar('bz_wou_player_props','0',FCVAR_ARCHIVE,'Allow loose props with explicit CPPI permission',0,1)
+local function fixed(e,loose)
     return not IsValid(e) or e:GetNoDraw() or not e:IsSolid() or IsValid(e:GetParent())
         or W.reserved[e] and W.reserved[e]>CurTime() or BZ.Doors.Manages(e)
-        or BZ.Mandom.IsProtected(e) or IsValid(e:GetOwner()) or IsValid(e:GetCreator())
-        or IsValid(e.owner) or (e.CPPIGetOwner and IsValid(e:CPPIGetOwner()))
-        or not e:CreatedByMap()
+        or BZ.Mandom.IsProtected(e) or IsValid(e:GetOwner()) or IsValid(e.owner) or e.BZWOUTemp
+        or not loose and (IsValid(e:GetCreator()) or (e.CPPIGetOwner and IsValid(e:CPPIGetOwner()))
+            or not e:CreatedByMap())
 end
 local function nearby(e,x)
     if fixed(e) then return end
@@ -40,13 +41,23 @@ function W.World(v,now,boost)
     if c and c.expires>now and pos:DistToSqr(c.pos)<72^2 then return c.list end
     if W.scans>=C.MaxWorldScans then return {} end
     W.scans=W.scans+1
-    local list={}
+    -- Keep a bounded, sorted shortlist even in a large pile of props.
+    -- Calculate each distance once. Map entities sort before loose props.
+    local list,rank={},{}
     for _,e in ipairs(ents.FindInSphere(pos,C.WorldRadius)) do
         local class=e:GetClass()
         if (props[class] or doorClasses[class] or class=='func_breakable' or class=='func_breakable_surf')
-            and not fixed(e) then
-            list[#list+1]=e
-            if #list>=C.MaxProps then break end
+            and not fixed(e,props[class]) then
+            local key=e:WorldSpaceCenter():DistToSqr(pos)+(e:CreatedByMap() and 0 or C.WorldRadius^2)
+            if #list<C.MaxProps or key<rank[C.MaxProps] then
+                local lo,hi=1,#list+1
+                while lo<hi do
+                    local mid=math.floor((lo+hi)/2)
+                    if rank[mid]<=key then lo=mid+1 else hi=mid end
+                end
+                table.insert(list,lo,e); table.insert(rank,lo,key)
+                list[C.MaxProps+1]=nil; rank[C.MaxProps+1]=nil
+            end
         end
     end
     v.cache={list=list,pos=pos,expires=now+C.WorldCache/(boost and C.Boost or 1)}
@@ -147,32 +158,35 @@ local function impulse(e,dir,amount)
     ph:ApplyForceCenter(dir*ph:GetMass()*amount)
     return true
 end
-local function falling(x,e,pt,heavy)
-    local ph=movable(e)
-    if not ph or pt.z-x.pos.z<78 or pt.z-x.pos.z>178 then return false end
-    local mass=ph:GetMass()
-    if heavy and (mass<30 or mass>95) or not heavy and mass>18 then return false end
-    local radius=math.min(26,e:BoundingRadius()*0.55)
-    local lateral=Vector(pt.x-x.pos.x,pt.y-x.pos.y,0)
-    if lateral:Length()>76 or radius>24 then return false end
-    -- A real unsupported ledge directly beside the object's support. Only give
-    -- it a small horizontal nudge. Gravity and collisions do the rest.
-    if not slope(e,pt) then return false end
-    for _,d in ipairs({Vector(1,0,0),Vector(-1,0,0),Vector(0,1,0),Vector(0,-1,0)}) do
-        local edge=pt+d*(radius+9)
-        if (lateral+d*(radius+9)):Length()<55 and clearPath(e,pt,edge,radius*0.45)
-            and clearPath(e,edge,edge-Vector(0,0,45),radius*0.4) then
-            x.fallDir=d
-            return true
+-- A loose prop is not necessarily public. Unknown ownership is not permission.
+function W.FreeObject(e,x)
+    if fixed(e,true) or not props[e:GetClass()] or magnitude(e)>0 or e:GetName()~=''
+        or e:WorldSpaceCenter():DistToSqr(x.pos)>C.WorldRadius^2 then return end
+    local name=string.lower(e:GetModel() or '')
+    if name:find('explos',1,true) or name:find('propane',1,true) or name:find('gascan',1,true)
+        or name:find('bomb',1,true) or name:find('grenade',1,true) then return end
+    if not x.carried then
+        x.carried={}
+        for _,p in ipairs(player.GetAll()) do
+            local w=p:GetActiveWeapon()
+            local one=IsValid(w) and w.CarryEnt
+            local two=p:GetNetVar('carryent2')
+            if IsValid(one) then x.carried[one]=true end
+            if IsValid(two) then x.carried[two]=true end
         end
     end
-    return false
-end
-for _,heavy in ipairs({false,true}) do
-    local big=heavy
-    world(big and 'heavy_object_fall' or 'falling_object',big and 4 or 2,big and 100 or 40,'prop',
-        function(x,e,pt) return falling(x,e,pt,big) end,
-        function(x,e) return impulse(e,x.fallDir,38) end,big and 40 or 20)
+    if x.carried[e] then return end
+    local ph=movable(e)
+    if not ph or (ph.IsCollisionEnabled and not ph:IsCollisionEnabled()) then return end
+    local creator=e:GetCreator()
+    local owner=e.CPPIGetOwner and e:CPPIGetOwner()
+    if IsValid(creator) or IsValid(owner) then
+        if not playerProps:GetBool() or not IsValid(owner) or not e.CPPICanPhysgun
+            or e:CPPICanPhysgun(x.a.owner)~=true then return end
+        return ph,'CPPI'
+    end
+    if e.CPPIGetOwner and owner and not IsValid(owner) and not isentity(owner) then return end
+    return ph,e:CreatedByMap() and 'map' or 'loose'
 end
 
 world('tripping_object',2,35,'prop',function(x,e,pt)

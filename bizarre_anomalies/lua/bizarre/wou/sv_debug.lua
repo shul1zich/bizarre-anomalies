@@ -35,10 +35,14 @@ command('bz_wou_status','[owner userid] [target userid]',function(args,out)
     if args[1] and not W.owners[owner] then out('Владелец не найден.'); return end
     if args[2] and not target then out('Игрок не найден.'); return end
     out('scheduler=%s incidents=%d environment scans=%d',tostring(timer.Exists('BZ.WOU')),#W.events,W.scans)
+    out('temporary=%d/%d flights=%d/%d paths=%d/%d',W.CountFlights(),C.TempGlobal,#W.flights,C.MaxFlights,W.paths,C.MaxPaths)
     for p,s in pairs(W.owners) do
         if not owner or owner==p then
             out('owner=%d OMEN %.1f (CD %.1f) FATE %.1f (CD %.1f)',p:UserID(),remaining(s.omen,now),
                 remaining(s.omenCD,now),remaining(s.fate,now),remaining(s.fateCD,now))
+            local _,mine=W.CountFlights(p)
+            out('defense attempts=%d success=%d CD=%.2f temporary=%d/%d',s.attempts,s.successes,
+                remaining(s.defenseReady,now),mine,C.TempOwner)
             if target and not s.pairs[target] then out('Нет наблюдений для выбранной пары.') end
             for q,a in pairs(s.pairs) do
                 if IsValid(q) and (not target or target==q) then
@@ -58,6 +62,9 @@ command('bz_wou_status','[owner userid] [target userid]',function(args,out)
                         remaining(v.gap,now),remaining(v.critical,now),remaining(v.safe,now))
                     out('pending=%s selected=%s cancelled=%s history=%s',v.pending and v.pending.e.id or '-',
                         a.chosen or '-',a.cancel or '-',table.concat(a.history,', '))
+                    out('reaction=%s source=%s path=%s refused=%s contacts=%d',a.reaction or '-',a.source or '-',
+                        a.path or '-',a.pathRefusal or '-',a.contacts or 0)
+                    if v.pending then out('awaiting=%s time=%.2f',v.pending.e.id,remaining(v.pending.expires,now)) end
                     for id,t in pairs(v.cool or {}) do if t>now then out('%s %.1f',id,t-now) end end
                     if a.options then out('last selection %s',table.concat(a.options,' | ')) end
                     if a.log then out('score trace %s',table.concat(a.log,' | ')) end
@@ -95,7 +102,12 @@ local descriptions={
     accidental_discharge='движение с совместимым заряженным HG без PhysBullet',
     door_slam='открытая дверь на пути',door_impact='рядом поворотная дверь',
     door_collapse='подходящая закрытая дверь карты',breaking_glass='рядом разрушаемое стекло',
-    falling_object='лёгкий предмет на краю',heavy_object_fall='тяжёлый предмет на краю',
+    falling_object='свободная траектория падения',heavy_object_fall='свободное место для тяжёлого предмета',
+    flying_disaster='свободная дуга полёта',road_accident='ровная полоса под открытым небом',
+    betrayal_of_weapon='холодное оружие HG в руках',unfortunate_discharge='заряженный HG, только выпадение',
+    return_to_sender='бросок HG в сторону владельца',chain_reaction='свободный путь для двух предметов',
+    grenade_slip='обычный бросок HG',medicine_drop='медикамент HG в руках',
+    friendly_fire='третий игрок с заряженным HG без недавнего конфликта',
     tripping_object='бег рядом с малым предметом',rolling_object='катящийся предмет на уклоне',
     explosive_accident='недавно задетый объект карты без посторонних рядом'
 }
@@ -108,21 +120,30 @@ end)
 
 local function test(force)
     return function(args,out)
-        if #args~=3 then return end
+        if #args~=3 and not (force and #args==4 and args[3]=='friendly_fire') then return end
+        local actor=args[4] and user(args[4])
+        if args[4] and not actor then out('Нет третьего участника с таким UserID.'); return true end
         local e=W.registry[args[3]]
         if not e then out('Неизвестное бедствие. См. bz_wou_list.'); return end
         local a=pair(args,out,force)
         if not a then return end
         local v=W.Victim(a.q)
         if force and e.category=='world' then v.cache=nil end
-        local ok,why=W.Attempt(a,v,CurTime(),e.id,force)
-        if not ok then out('%s refused / %s',e.id,tostring(why))
+        local ok,why=W.Attempt(a,v,CurTime(),e.id,force,nil,actor)
+        if not ok then
+            if why=='execution refused' and e.category=='world' and a.pathRefusal then why=a.pathRefusal end
+            out('%s refused / %s',e.id,tostring(why))
         elseif e.trigger then
             local action=e.trigger=='shot' and 'попытка выстрела' or 'приземление'
-            out('%s armed / ожидается %s, до %.1f с',e.id,action,C.Pending)
+            if e.trigger=='grenade' then
+                action=e.id=='grenade_slip' and 'бросок гранаты HG' or 'бросок гранаты HG в сторону владельца'
+            elseif e.trigger=='friendly' then
+                action='естественное наведение игрока '..v.pending.obj.p:UserID()..' на преследователя'
+            end
+            out('%s armed / ожидается %s, до %.1f с',e.id,action,v.pending.expires-CurTime())
         else out('%s executed',e.id) end
         return true
     end
 end
 command('bz_wou_test','<owner userid> <target userid> <incident id>',test(false))
-command('bz_wou_force','<owner userid> <target userid> <incident id>',test(true))
+command('bz_wou_force','<owner userid> <target userid> <incident id> [friendly_fire actor userid]',test(true))

@@ -62,6 +62,7 @@ end
 -- Z-City may announce the same grant via WeaponEquip and both switch hooks,
 -- before SelectWeapon / SetActiveWeapon actually succeeds. Never score a request.
 function W.Equipment(p,w,grant)
+    if IsValid(w) and (W.Gun(w) or w.Heal) then W.draws[p]={w=w,expires=CurTime()+C.EquipWindow} end
     for _,s in pairs(W.owners) do
         local a=s.mark
         if a and a.q==p and W.Marked(a,CurTime()) then
@@ -72,6 +73,9 @@ function W.Equipment(p,w,grant)
     end
 end
 
+local function armed(w)
+    return W.Gun(w) or (IsValid(w) and w.ismelee2 and w:GetClass():sub(1,10)~='weapon_bz_')
+end
 function W.ObserveWeapon(a,w,now,near,blocked)
     if not W.Marked(a,now) then return end
     if a.equipped and a.equipped.expires<now then a.equipped=nil end
@@ -79,7 +83,7 @@ function W.ObserveWeapon(a,w,now,near,blocked)
     if a.held==w then return end
     a.held=w
     if blocked or a.defense>now or not near or (a.nextDraw or 0)>now
-        or not W.Gun(w) or w:GetOwner()~=a.q then return end
+        or not armed(w) or w:GetOwner()~=a.q then return end
     local why=a.equipped and a.equipped.w==w and 'auto equip'
         or a.switch and a.switch.w==w and 'draw' or 'active weapon'
     a.equipped=nil
@@ -223,7 +227,7 @@ function W.StepIntent(a,x,now,dt)
             if approach or pursuing then rate,why=C.ApproachRate,'approach'
             elseif close and x.distance<=C.Close then rate,why=C.CloseRate,'close'
             elseif close then rate,why=C.NearRate,'near' end
-            if close and W.Gun(x.weapon) then rate=rate+C.ArmedRate; why=why..'+armed' end
+            if close and armed(x.weapon) then rate=rate+C.ArmedRate; why=why..'+armed' end
             local gain=rate*dt
             if aiming then gain=gain+C.MarkAimRate*aim; why=why..'+aim' end
             change(a,math.min(C.RateCap*dt,gain),why,now)

@@ -56,6 +56,10 @@ end,function(x)
 end)
 
 event('loss_of_balance',2,30,function(x)
+    -- A real committed close swing shifts the centre of balance even at rest.
+    if x.reaction=='melee' then
+        return x.ground and x.p:GetMoveType()==MOVETYPE_WALK and x.p:WaterLevel()<2 and not x.p:IsBerserk(),'no footing'
+    end
     return moving(x) and x.speed>115 and not x.p:IsBerserk(),'not running',x.speed>210 and 2 or 1
 end,fall,23)
 

@@ -34,12 +34,12 @@ function W.Cancel(a,reason)
     if reason then a.cancel=r.e.id..' / '..reason end
 end
 
-function W.Allowed(a,v,now,force)
+function W.Allowed(a,v,now,force,reaction)
     local s=W.owners[a.owner]
     if not s or s.pairs[a.q]~=a or not W.Live(a.owner) or not W.Live(a.q)
         or not W.Authorized(s) then return false,'gone' end
     if force and not W.Debugging() then return false,'debug disabled' end
-    if not force and (not a.active or a.defense>now or not W.Band(a.score)) then return false,'inactive' end
+    if not force and (not a.active or a.defense>now or (not reaction and not W.Band(a.score))) then return false,'inactive' end
     if W.Forced(a.owner,now) or W.Forced(a.q,now) or W.Immobile(a.q,now)
         or v.down or (not force and v.safe>now) then return false,'protected' end
     if (not force and v.gap>now) or v.running then return false,'victim cooldown' end
@@ -57,11 +57,13 @@ end
 
 local function check(e,x,force)
     local a,v=x.a,x.v
+    if x.exclude==e then return nil,'failed validation' end
     if not force then
-        if e.min>a.score or W.Band(a.score).weights[e.tier]==0 then return nil,'tier' end
+        local counter=x.reaction=='melee' and e.id=='loss_of_balance'
+        if not counter and (e.min>a.score or W.Band(a.score).weights[e.tier]==0) then return nil,'tier' end
         if e.tier==4 and v.critical>x.now then return nil,'critical cooldown' end
         if (v.cool[e.id] or 0)>x.now or (a.cool[e.id] or 0)>x.now then return nil,'repeat cooldown' end
-        if #v.history>=2 and v.history[1]==e.id and v.history[2]==e.id and v.last+C.RepeatGap*3>x.now then
+        if not e.short and #v.history>=2 and v.history[1]==e.id and v.history[2]==e.id and v.last+C.RepeatGap*3>x.now then
             return nil,'repetition'
         end
     end
@@ -124,7 +126,7 @@ end
 local function remember(t,e,now)
     table.insert(t.history,1,e.id)
     t.history[C.History+1]=nil
-    t.cool[e.id]=now+math.max(C.RepeatGap,e.cooldown)
+    t.cool[e.id]=now+(e.short and e.cooldown or math.max(C.RepeatGap,e.cooldown))
     t.last=now
 end
 
@@ -148,9 +150,10 @@ end
 
 local function execute(r,trigger)
     local a,v,e,now=r.a,r.v,r.e,CurTime()
-    local ok,why=W.Allowed(a,v,now,r.force)
+    local ok,why=W.Allowed(a,v,now,r.force,r.reaction)
     if not ok then W.Cancel(a,why); return false,why end
     local x=context(a,v,now,trigger)
+    x.reaction=r.reaction; x.force=r.force; x.plan=r.obj
     local valid,reason=check(e,x,r.force)
     if not valid or (r.obj~=nil and r.obj~=valid.obj) or (e.trigger and trigger~=e.trigger) then
         W.Cancel(a,reason or 'changed')
@@ -158,7 +161,7 @@ local function execute(r,trigger)
     end
     W.Cancel(a)
     v.running=true
-    local success,result=pcall(e.run,x,r.obj)
+    local success,result=pcall(e.run,x,valid.obj)
     v.running=nil
     if not success then
         ErrorNoHalt('[BZR WOU] '..e.id..' '..tostring(result)..'\n')
@@ -201,10 +204,11 @@ function W.Trigger(q,kind)
     return execute(r,kind)
 end
 
-function W.Attempt(a,v,now,requested,force)
-    local ok,reason=W.Allowed(a,v,now,force)
-    if not ok or v.pending then return false,reason or 'reserved' end
-    local x=context(a,v,now)
+function W.Attempt(a,v,now,requested,force,reaction,actor,exclude)
+    local ok,reason=W.Allowed(a,v,now,force,reaction)
+    if not ok or v.pending or W.assists[a.q] then return false,reason or 'reserved' end
+    local x=context(a,v,now,reaction)
+    x.reaction=reaction; x.force=force; x.actor=actor; x.exclude=exclude
     local c
     if requested then
         local event=W.registry[requested]
@@ -214,10 +218,20 @@ function W.Attempt(a,v,now,requested,force)
     else c=W.Choose(x) end
     if not c then return false,reason or 'no suitable event' end
     local e=c.e
-    local r={a=a,v=v,e=e,obj=c.obj,expires=now+C.Pending,force=force}
-    if not e.trigger then return execute(r) end
+    local r={a=a,v=v,e=e,obj=c.obj,expires=now+C.Pending,force=force,reaction=reaction}
+    if reaction and e.trigger==reaction then return execute(r,reaction) end
+    if not e.trigger then
+        local ran,why=execute(r)
+        if not ran and not requested and not exclude and e.physical and why=='execution refused' then
+            -- A final VPhysics mass/bounds check can still veto a plan.
+            -- At most one alternate draw, never a forced substitute.
+            return W.Attempt(a,v,now,nil,false,nil,nil,e)
+        end
+        return ran,why
+    end
     if v.pending or not W.Allowed(a,v,now,force) then return false,'status changed' end
     if e.category=='weapon' then
+        W.Unguard(a.q)
         r.weapon=x.w; r.clip=x.w:Clip1(); r.chamber=x.w.drawBullet
     end
     v.pending=r
