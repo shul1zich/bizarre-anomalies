@@ -6,6 +6,12 @@ WONDER OF U учитывает намерение до атаки. Повтор�
 
 [Текущие правила, таблица происшествий, команды и проверки](bizarre_anomalies/LAW_OF_PURSUIT.md)
 
+## Установка v0.12.9
+
+Установите Z-City отдельно. Из архива GitHub перенесите папку `bizarre_anomalies` в `garrysmod/addons/`, заменив старую папку целиком. Проверьте путь `garrysmod/addons/bizarre_anomalies/lua/` и перезапустите сервер.
+
+[История изменений](CHANGELOG.md)
+
 ## История версий
 
 ### v0.12.8 — CALAMITY STABILITY AUDIT

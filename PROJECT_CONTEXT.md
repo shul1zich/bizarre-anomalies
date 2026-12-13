@@ -6,6 +6,12 @@ WONDER OF U учитывает намерение до атаки. Повтор�
 
 [Текущие правила, таблица происшествий, команды и проверки](bizarre_anomalies/LAW_OF_PURSUIT.md)
 
+## Состав релиза v0.12.9
+
+Ветка `main` обновляется с v0.12.8. Код WONDER OF U находится в `bizarre_anomalies/lua/bizarre/`, четыре WAV в `bizarre_anomalies/sound/bizarre_anomalies/wou/`. Для повторения тестов с нативными методами передайте скрипту `tests/zc_native_fixture.py` путь к внешней копии Z-City. Сгенерированный Lua-файл храните вне репозитория.
+
+[История изменений](CHANGELOG.md)
+
 ## История версий
 
 ### v0.12.8 — CALAMITY STABILITY AUDIT
