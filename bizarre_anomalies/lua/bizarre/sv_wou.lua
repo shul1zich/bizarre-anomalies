@@ -15,10 +15,11 @@ concommand.Add('bz_wou_debug_set',function(p,_,args)
     if IsValid(p) then p:PrintMessage(HUD_PRINTCONSOLE,msg..'\n') else print(msg) end
 end)
 local function fresh()
-    W.owners={}; W.victims={}; W.displaced={}; W.shots={}; W.missed={}; W.swings={}; W.artificial={}; W.rejected={}; W.equipChecks={}
+    W.beforeDamage=setmetatable({},{__mode='k'})
+    W.presses={}; W.gates={}; W.owners={}; W.victims={}; W.displaced={}; W.shots={}; W.missed={}; W.swings={}; W.artificial={}; W.rejected={}; W.equipChecks={}
     W.pickups=W.pickups or setmetatable({},{__mode='k'})
     W.reserved=setmetatable({},{__mode='k'})
-    W.held={}; W.draws={}; W.conflicts={}; W.assists={}; W.meds={}
+    W.doorJobs={}; W.held={}; W.draws={}; W.conflicts={}; W.assists={}; W.meds={}
     W.guards={}; W.meleeGuards={}; W.throws={}; W.throwables={}; W.redirects={}; W.chains={}; W.artificialFlights={}; W.bursts={}; W.friendInput={}; W.friendScan={}; W.flights={}; W.roadReady=0; W.paths=0; W.pathReset=0
     W.doorReady=0; W.scans=0
 end
@@ -40,8 +41,20 @@ for k in pairs(C.Sounds) do
     local path='sound/bizarre_anomalies/'..W.SoundPath(k)
     if file.Exists(path,'GAME') then resource.AddFile(path); sounds[k]=true end
 end
-for _,id in ipairs({'state','cue','effect','weapon'}) do util.AddNetworkString('bz_wou_'..id) end
+for _,id in ipairs({'state','cue','effect','weapon','gate','discharge'}) do util.AddNetworkString('bz_wou_'..id) end
 local function client(p) return IsValid(p) and p:IsPlayer() and not p:IsBot() end
+-- No target identity or score is sent to the predicted weapon.
+function W.UpdateGate(p)
+    if not client(p) then return end
+    local needed=false
+    for _,s in pairs(W.owners) do
+        local a=s.pairs[p]
+        if a and (a.awakened or a.ownerStarted or s.mark==a) then needed=true; break end
+    end
+    if (W.gates[p]==true)==needed then return end
+    W.gates[p]=needed or nil
+    net.Start('bz_wou_gate'); net.WriteBool(needed); net.Send(p)
+end
 function W.Cue(p,name)
     if not client(p) or not sounds[name] then return false end
     net.Start('bz_wou_cue'); net.WriteString(name); net.Send(p)
@@ -51,13 +64,16 @@ function W.Effect(p,kind,ends,value)
     if not client(p) then return end
     net.Start('bz_wou_effect'); net.WriteString(kind); net.WriteFloat(ends); net.WriteFloat(value); net.Send(p)
 end
-function W.WeaponSync(p,w,ends,abort)
+function W.WeaponSync(p,w,ends,abort,present)
     if IsValid(w) and w:GetOwner()==p and w.SetNWInt then w:SetNWInt('Clip1',w:Clip1()) end
     if not client(p) or not IsValid(w) or w:GetOwner()~=p then return end
     net.Start('bz_wou_weapon')
     net.WriteEntity(w); net.WriteFloat(ends); net.WriteBool(abort)
     net.WriteFloat(w.LastReload or 0); net.WriteInt(w:Clip1(),16)
     net.WriteUInt(w.drawBullet==nil and 0 or w.drawBullet and 1 or 2,2)
+    local v=W.victims[p]
+    net.WriteBool(v and v.jam and v.jam.weapon==w and v.jam.manual==true or false)
+    net.WriteBool(present==true)
     if abort then
         local recipients=RecipientFilter()
         recipients:AddPVS(p:GetPos()); recipients:AddPlayer(p)
@@ -157,7 +173,8 @@ function W.Activate(w,kind)
         or W.Forced(p,now) or W.Immobile(p,now) or p:GetMoveType()~=MOVETYPE_WALK then return false end
     if kind=='omen' and s.omenCD<=now then
         s.omen=now+C.Omen; s.omenCD=s.omen+C.OmenCD
-        sense(s,now); W.Cue(p,'sense')
+        sense(s,now)
+        if s.focus then W.Cue(p,'sense'); W.Cue(s.focus.q,'sense') end
     elseif kind=='fate' and s.fateCD<=now then
         local ok,target=fateTarget(s,now)
         if not ok then
@@ -165,12 +182,11 @@ function W.Activate(w,kind)
             return false
         end
         if target then
-            W.Mark(s,target,now); s.fateCD=now+C.FateCD; state(s); return true
+            W.Mark(s,target,now); W.Cue(p,'mark'); s.fateCD=now+C.FateCD; state(s); return true
         end
         s.fate=now+C.Fate; s.fateCD=s.fate+C.FateCD; s.held=p:KeyDown(IN_ATTACK)
         W.MarkFate(s,now)
         kickGuard()
-        W.Cue(p,'fate')
     else return false end
     state(s)
     return true
@@ -197,10 +213,6 @@ local function ownerStep(s,now)
     if s.omen>now and s.refresh<=now and sense(s,now) then state(s) end
     if s.omen>0 and s.omen<=now then s.omen=0; s.strength=0; s.focus=nil end
     for _,a in pairs(s.pairs) do
-        if a.active and a.score>=75 and s.ambient<=now then
-            s.ambient=now+C.AmbientGap
-            W.Cue(p,'ambient')
-        end
         W.StepPair(a,now)
     end
 end
@@ -239,8 +251,10 @@ local function revoke(p,remove)
     end
     W.Unmark(s)
     W.CleanupFlights(p)
+    for e,j in pairs(W.doorJobs) do if j.a.owner==p then j.v.slam=nil; W.doorJobs[e]=nil end end
     W.owners[p]=nil
-    for _,a in pairs(s.pairs) do W.Cancel(a,'owner removed') end
+    for q,a in pairs(s.pairs) do W.Cancel(a,'owner removed'); W.UpdateGate(q) end
+    if W.Debugging() and IsValid(p) then print('[BZR WOU] owner '..p:UserID()..' stopped') end
     for _,v in pairs(W.victims) do W.ClearEffects(v,p) end
     state(s,true)
     if IsValid(s.w) then
@@ -262,7 +276,8 @@ local function gone(p)
     W.ClearMelee(p)
     W.CleanupFlights(p,true)
     W.ClearThrow(p)
-    W.ClearContext(p)
+    W.ClearContext(p); W.presses[p]=nil
+    for e,j in pairs(W.doorJobs) do if j.a.q==p then W.doorJobs[e]=nil end end
     for _,records in ipairs({W.bursts,W.friendInput,W.redirects,W.chains}) do
         for ent,r in pairs(records) do
             if r.a.q==p or r.a.owner==p then records[ent]=nil end
@@ -273,6 +288,7 @@ local function gone(p)
         if s.mark and s.mark.q==p then W.Unmark(s); state(s) end
         if s.pairs[p] then W.Cancel(s.pairs[p],'target gone'); s.pairs[p]=nil end
     end
+    W.UpdateGate(p)
     local v=W.victims[p]
     if v then W.ClearEffects(v); W.victims[p]=nil end
     W.displaced[p]=nil; W.shots[p]=nil; W.missed[p]=nil; W.swings[p]=nil; W.artificial[p]=nil; W.rejected[p]=nil
@@ -334,6 +350,7 @@ function W.Tick()
         end
     end
     W.Scan(now,dt)
+    W.CheckDoors(now)
     for _,s in pairs(W.owners) do ownerStep(s,now) end
 end
 local function tryCommandShot(p,cmd,now)
@@ -347,7 +364,7 @@ local function tryCommandShot(p,cmd,now)
     return false
 end
 local function command(p,cmd)
-    if W.equipChecks[p] then W.ConfirmEquip(p,CurTime()) end
+    W.BeginInput(p,cmd)
     local v=W.victims[p]
     if v and v.jam and (v.jam.ends<=CurTime() or not IsValid(v.jam.weapon) or v.jam.weapon:GetOwner()~=p) then
         W.UpdateEffects(v,CurTime())
@@ -385,7 +402,7 @@ local function switch(p,_,new)
     W.Unguard(p)
     W.ClearThrow(p)
     W.ClearMelee(p)
-    W.Equipment(p,new,false)
+    W.Equipment(p,new)
     local v=W.victims[p]
     if v and v.pending and v.pending.weapon and v.pending.weapon~=new then W.Cancel(v.pending.a,'switch') end
 end
@@ -407,10 +424,11 @@ local function removed(ent)
         if v.pending and (v.pending.weapon==ent or v.pending.obj==ent) then W.Cancel(v.pending.a,'entity removed') end
         if v.jam and v.jam.weapon==ent then v.jam=nil end
         if v.door==ent then v.door=nil end
+        if v.slam==ent then v.slam=nil end
         if v.struck==ent then v.struck=nil end
         if v.steer and v.steer.car==ent then v.steer=nil end
     end
-    W.pickups[ent]=nil; W.throwables[ent]=nil; W.redirects[ent]=nil
+    W.doorJobs[ent]=nil; W.pickups[ent]=nil; W.throwables[ent]=nil; W.redirects[ent]=nil
     W.reserved[ent]=nil
     if ent.BZWOUOwner then W.Release(ent) end
 end
@@ -432,11 +450,22 @@ function W.NoteBullet(p,phys)
     local key=phys and 'physSetup' or 'enginePost'
     v[key]=(v[key] or 0)+1
 end
+-- Life scope survives SWEP removal, re-grant and anomaly resets.
+hook.Add('PlayerSpawn','BZ.WOU.Life',function(p)
+    if not OverrideSpawn then p.BZWOUUsedLast=nil end
+end)
 local function bind()
     if bound then return true end
     if not BZ.Damage.Acquire('wou',W.BlockMelee) then return false end
     bound=true
-    for _,id in ipairs({'PlayerDeath','DoPlayerDeath','PlayerDisconnected'}) do add(id,gone) end
+    local function died(p)
+        for owner,s in pairs(W.owners) do
+            local a=s.pairs[p]
+            if a and a.active and a.awakened and W.Live(owner) then W.Cue(owner,'death') end
+        end
+        gone(p)
+    end
+    add('DoPlayerDeath',died); add('PlayerDeath',died); add('PlayerDisconnected',gone)
     local function spawned(p) if not OverrideSpawn then gone(p) end end
     add('PlayerSpawn',spawned); add('Player Spawn',spawned)
     for _,id in ipairs({'PreCleanupMap','PostCleanupMap','ShutDown','ZB_EndRound','ZB_PreRoundStart','OnReloaded'}) do add(id,W.Reset) end
@@ -449,7 +478,7 @@ local function bind()
     add('PhysgunPickup',temporary)
     add('GravGunPickupAllowed',temporary)
     add('AllowPlayerPickup',temporary)
-    add('WeaponEquip',function(w,p) W.Equipment(p,w,true) end)
+    add('WeaponEquip',function(w,p) W.Equipment(p,w) end)
     add('PlayerSwitchWeapon',switch,HOOK_HIGH or -1)
     add('PlayerSwitchInFake',switch,HOOK_HIGH or -1)
     add('PlayerCanLegAttack',deny,HOOK_HIGH or -1)
@@ -476,6 +505,10 @@ local function bind()
             if not ok and (W.nextPhysicsError or 0)<=now then W.nextPhysicsError=now+1; ErrorNoHalt('[BZR WOU] physics stage '..tostring(err)..'\n') end
         end
     end)
+    add('PreHomigradDamage',function(target,d,_,body)
+        local q=BZ.PlayerOfBody(body) or BZ.PlayerOfBody(target)
+        if d and W.owners[q] and W.Live(q) then W.beforeDamage[d]=W.Critical(q) end
+    end,HOOK_HIGH or -1)
     add('HomigradDamage',W.OnDamage,HOOK_HIGH or -1)
     add('EntityTakeDamage',W.Struck)
     add('PostEntityFireBullets',function(ent,data)
@@ -483,6 +516,13 @@ local function bind()
     end)
     add('EntityFireBullets',W.OnShot,HOOK_HIGH or -1)
     add('HG.Plugin.List[PhysBullet].Hooks[BulletPostSetup]',function(b) W.OnShot(b.Shooter,b,true) end)
+    -- Map buttons and Z-City may open the door through an input without
+    -- returning to the regular PlayerUse hook.
+    add('AcceptInput',function(e,name,activator)
+        if (name=='Open' or name=='OpenAwayFrom' or name=='Toggle') and W.Live(activator) then
+            W.Used(activator,e)
+        end
+    end)
     add('PlayerUse',function(p,e)
         if W.FateLocked(p) and IsValid(e) and not (hgIsDoor and hgIsDoor(e)) then return false end
         if IsValid(e) and e.BZWOUTemp then return false end
@@ -528,9 +568,9 @@ function W.Give(p)
     if ok and not IsValid(w) then w=p:GetWeapon(C.Class) end
     if not ok or not IsValid(w) or w:GetOwner()~=p then idle(); return false end
     w.BZWOUOwner=p
-    local s={p=p,w=w,pairs={},attempts=0,successes=0,defenseReady=0,omen=0,omenCD=0,fate=0,fateCD=0,ambient=0}
+    local s={p=p,w=w,pairs={},attempts=0,successes=0,omen=0,omenCD=0,fate=0,fateCD=0}
     W.owners[p]=s
-    state(s); W.Cue(p,'grant')
+    state(s)
     return true
 end
 include('bizarre/wou/sv_debug.lua')

@@ -138,16 +138,18 @@ local function route(x,kind,b,i)
         b.spin=Vector(-forward.y,forward.x,0)*math.min(900,math.deg(b.velocity:Length()/size))
         return b
     elseif fall then
+        local head=x.p:EyePos()+up*12
+        local low=head+up*(b.half.z+6)
+        if W.Gravity().z>=-1 then return nil,'gravity' end
         if not b.pos then
-            local height=(i<=2 and 195 or i==3 and 126 or 92)+b.half.z
-            b.pos=x.pos+up*height+dir*(i>=4 and 10 or size+18)
+            local tr=util.TraceHull({start=low,endpos=low+up*132,mins=-b.half,maxs=b.half,mask=MASK_SOLID,filter=x.p})
+            if tr.StartSolid or tr.AllSolid then return nil,'low ceiling' end
+            b.pos=tr.Hit and tr.HitPos-up*3 or low+up*132
         end
-        local dz=b.pos.z-pos.z
-        if dz<50 or dz>260 or W.Gravity().z>=-1 then return nil,'height' end
-        t=math.sqrt(2*dz/-W.Gravity().z)
-        if t>1.2 then return nil,'fall time' end
-        goal=forecast(x,t)
-        if (goal-b.pos):Length2D()>t*330 then return nil,'fall lateral speed' end
+        if b.pos.z<low.z or b.pos.z>low.z+145 or (b.pos-head):Length2D()>10 then return nil,'not overhead' end
+        if not clear(b.pos,head,b.half,{x.p,b.ent}) or traffic(x,b.pos,head,0,0.75,size) then return nil,'fall blocked' end
+        b.velocity=Vector(0,0,0)
+        return b
     else
         if not b.pos then b.pos=pos+dir*(i<=2 and 198 or 92)+up*(size+8) end
         local dist=(b.pos-pos):Length()
@@ -190,7 +192,7 @@ local function source(x,kind)
     end
     if not W.FlightRoom(x,1) then return nil,'temporary prop limit' end
     local offset=math.random(#pool)
-    for i=1,(strong and kind~='rolling_object' and 8 or 5) do
+    for i=1,((heavy or strong and kind~='rolling_object') and 8 or 5) do
         local model=i>5 and dimensions(models.small[i-5]) or dimensions(pool[(offset+i-1)%#pool+1])
         if model then
             if not W.PathBudget(x.now) then return nil,'path budget' end
@@ -248,8 +250,8 @@ local function road(x)
     return nil,'requires open sky, flat road and clear lane'
 end
 
-local function physical(id,tier,min,cd,weight)
-    W.Register{id=id,physical=true,category='world',tier=tier,min=min,cooldown=cd,weight=weight,
+local function physical(id,cd,weight)
+    W.Register{id=id,physical=true,category='world',cooldown=cd,weight=weight,
         check=function(x)
             if x.plan then return true,x.plan end
             if not W.FlightRoom(x,0) then return false,'flight limit' end
@@ -265,18 +267,18 @@ local function physical(id,tier,min,cd,weight)
             return ok
         end}
 end
-physical('flying_disaster',2,35,5,5)
-physical('falling_object',2,40,20,2.1)
-physical('heavy_object_fall',3,75,10,3)
-physical('road_accident',4,100,C.RoadGap,3)
-physical('chain_reaction',3,75,9,3.5)
-physical('rolling_object',2,40,7,2)
+physical('flying_disaster',5,5)
+physical('falling_object',20,2.1)
+physical('heavy_object_fall',10,3)
+physical('road_accident',C.RoadGap,3)
+physical('chain_reaction',9,3.5)
+physical('rolling_object',7,2)
 
 function W.StepChains(now)
     for p,r in pairs(W.chains) do
         if now>=r.ends or not W.Live(p) or not W.Live(r.a.owner) or not W.owners[r.a.owner] or W.Forced(p,now) or W.Immobile(p,now)
             or W.Forced(r.a.owner,now) or W.owners[r.a.owner].pairs[p]~=r.a
-            or (not r.force and (not r.a.active or r.a.defense>now or W.Victim(p).safe>now))
+            or (not r.force and (not r.a.active or r.a.defense>now or W.Victim(p).safe>now or W.Window(r.a,now)))
             or (r.force and not W.Debugging()) then
             W.chains[p]=nil
         elseif now>=r.next then

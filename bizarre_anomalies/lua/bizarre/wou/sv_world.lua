@@ -3,7 +3,7 @@ local doorClasses={prop_door_rotating=true,func_door=true,func_door_rotating=tru
 local props={prop_physics=true,prop_physics_multiplayer=true}
 local playerProps=CreateConVar('bz_wou_player_props','0',FCVAR_ARCHIVE,'Allow loose props with explicit CPPI permission',0,1)
 local function fixed(e,loose)
-    return not IsValid(e) or e:GetNoDraw() or not e:IsSolid() or IsValid(e:GetParent())
+    return not IsValid(e) or e:GetNoDraw() or (not e:IsSolid() and not doorClasses[e:GetClass()]) or IsValid(e:GetParent())
         or W.reserved[e] and W.reserved[e]>CurTime() or BZ.Doors.Manages(e)
         or BZ.Mandom.IsProtected(e) or IsValid(e:GetOwner()) or IsValid(e.owner) or e.BZWOUTemp
         or not loose and (IsValid(e:GetCreator()) or (e.CPPIGetOwner and IsValid(e:CPPIGetOwner()))
@@ -89,8 +89,8 @@ local function candidate(x,kind)
     return x.objects[kind] or {}
 end
 
-local function world(id,tier,min,kind,valid,apply,cd,weight)
-    W.Register{id=id,category='world',tier=tier,min=min,cooldown=cd,weight=weight,
+local function world(id,kind,valid,apply,cd,weight)
+    W.Register{id=id,category='world',cooldown=cd,weight=weight,
         check=function(x)
             for _,r in ipairs(candidate(x,kind)) do
                 local ok,mul=valid(x,r.e,r.pt)
@@ -105,45 +105,84 @@ local function world(id,tier,min,kind,valid,apply,cd,weight)
         end}
 end
 
-local function doorway(x,e,pt)
-    if not hgIsDoor or not hgIsDoor(e) or e:GetInternalVariable('m_bLocked') or e.LockedDoor
-        or e:GetInternalVariable('m_bIsLocked') or e.DuctTape or not DoorIsOpen2 then return false end
-    local v=e:GetInternalVariable(e:GetClass()=='prop_door_rotating' and 'm_eDoorState' or 'm_toggle_state')
-    if e:GetClass()=='prop_door_rotating' then
-        if v~=0 and v~=2 then return false end
-    elseif v~=0 and v~=1 then return false end
-    local rel=pt-x.p:WorldSpaceCenter()
-    local used=x.v.door==e and x.v.useUntil>x.now
-    return math.abs(rel.z)<54 and rel:Length2D()<105 and (used or
-        x.speed>55 and rel:GetNormalized():Dot(x.vel:GetNormalized())>0.32)
+local function doorState(e)
+    if fixed(e) or e.LockedDoor or e.DuctTape then return end
+    local locked,brush=e:GetInternalVariable('m_bLocked'),e:GetInternalVariable('m_bIsLocked')
+    if locked==true or locked==1 or brush==true or brush==1 then return end
+    local prop=e:GetClass()=='prop_door_rotating'
+    local n=e:GetInternalVariable(prop and 'm_eDoorState' or 'm_toggle_state')
+    if n==nil then return end
+    if prop then return ({[0]='closed','opening','open','closing','open'})[n] end
+    return ({[0]='open','closed','opening','closing'})[n]
 end
-world('door_slam',1,20,'door',function(x,e,pt)
-    return doorway(x,e,pt) and DoorIsOpen2(e) and e:NearestPoint(x.pos):DistToSqr(x.pos)>24^2,3
-end,function(_,e) e:Fire('Close','',0); return true end,19)
 
-world('door_impact',2,45,'door',function(x,e,pt)
-    return e:GetClass()=='prop_door_rotating' and doorway(x,e,pt)
-        and e:NearestPoint(x.p:WorldSpaceCenter()):DistToSqr(x.p:WorldSpaceCenter())<42^2,2.5
-end,function(_,e)
-    e:Fire(DoorIsOpen2(e) and 'Close' or 'Open','',0)
-    return true
-end,24)
-
-world('door_collapse',3,80,'door',function(x,e,pt)
-    return W.doorReady<=x.now and hgBlastThatDoor and e:GetClass()=='prop_door_rotating'
-        and doorway(x,e,pt) and not DoorIsOpen2(e) and util.IsValidProp(e:GetModel())
-        and e:GetName()=='' and hook.Run('hg_CanDestroyDoor',e,x.p)~=false
-end,function(x,e)
-    W.doorReady=x.now+C.DoorGap
-    hgBlastThatDoor(e,Vector(0,0,-12))
-    return true
-end,60,0.3)
+local function doorCandidate(x,e)
+    if not IsValid(e) or not doorClasses[e:GetClass()] or W.doorJobs[e]
+        or x.v.doorCD and (x.v.doorCD[e] or 0)>x.now then return false end
+    local state=doorState(e)
+    if not state or state=='closing' then return false end
+    local pos=x.p:WorldSpaceCenter()
+    local delta=e:NearestPoint(pos)-pos
+    if delta:Length()>106 then return false end
+    local used=x.v.door==e and x.v.useUntil>x.now
+    if not used and not x.force and (state~='open' or x.vel:Length2D()<35
+        or x.vel:GetNormalized():Dot(delta:GetNormalized())<0.1) then return false end
+    local tr=util.TraceLine({start=pos,endpos=pos+delta,filter=x.p,mask=MASK_SOLID})
+    return not tr.StartSolid and (not tr.Hit or tr.Entity==e)
+end
+W.Register{id='door_slam',category='world',cooldown=0,short=true,
+    check=function(x)
+        if x.v.slam and W.doorJobs[x.v.slam] then return false,'door already moving' end
+        if doorCandidate(x,x.v.door) then return true,x.v.door end
+        for _,e in ipairs(W.World(x.v,x.now,false)) do
+            if doorCandidate(x,e) then return true,e end
+        end
+        return false,'waiting for approach or use'
+    end,
+    run=function(x,e)
+        local dir=x.vel:Length2D()>35 and Vector(x.vel.x,x.vel.y,0) or e:WorldSpaceCenter()-x.p:WorldSpaceCenter()
+        dir.z=0
+        W.doorJobs[e]={a=x.a,v=x.v,ends=x.now+3,dir=dir:GetNormalized(),force=x.force}
+        x.v.slam=e
+        x.a.doorStatus='waiting / '..tostring(doorState(e))
+        return true
+    end}
+function W.CheckDoors(now)
+    for _,s in pairs(W.owners) do
+        for _,a in pairs(s.pairs) do
+            if a.active and a.score>=20 and W.Live(a.q) then
+                local v=W.Victim(a.q)
+                if v.door or a.q:GetVelocity():Length2D()>35 then W.Attempt(a,v,now,'door_slam',false,'door') end
+            end
+        end
+    end
+    for e,j in pairs(W.doorJobs) do
+        local a,v=j.a,j.v
+        local state=doorState(e)
+        if not state or now>=j.ends or not W.Allowed(a,v,now,j.force,'door')
+            or e:NearestPoint(a.q:WorldSpaceCenter()):DistToSqr(a.q:WorldSpaceCenter())>135^2 then
+            a.doorStatus='cancelled / '..tostring(state); W.doorJobs[e]=nil; v.slam=nil
+        elseif j.sent and state=='closed' then
+            W.doorJobs[e]=nil; v.slam=nil
+            v.doorCD=v.doorCD or setmetatable({},{__mode='k'})
+            v.doorCD[e]=now+C.DoorGap
+            a.q:SetVelocity(j.dir*(-86))
+            a.doorStatus='closed / push 86'
+        elseif (state=='open' or state=='opening') and (not j.sent or now>=j.retry) then
+            -- A rotating door may ignore Close while opening. Retry only
+            -- until the state changes or the bounded job expires.
+            j.sent=true; j.retry=now+0.25
+            a.doorStatus='close requested / '..state
+            e:Fire('Close','',0)
+        end
+    end
+end
 
 local function magnitude(e)
     local kv=e:GetKeyValues() or {}
     return tonumber(kv.explodemagnitude or kv.ExplodeMagnitude or e:GetInternalVariable('m_iExplodeMagnitude')) or 0
 end
-world('breaking_glass',2,35,'glass',function(x,e,pt)
+world('breaking_glass','glass',function(x,e,pt)
     if pt:DistToSqr(x.p:WorldSpaceCenter())>95^2 or magnitude(e)>0 then return false end
     if e:GetClass()=='func_breakable_surf' then return e:GetInternalVariable('m_bIsBroken')==false end
     local mat=tonumber(e:GetKeyValues().material or e:GetInternalVariable('m_Material'))
@@ -192,7 +231,7 @@ function W.FreeObject(e,x)
     return ph,e:CreatedByMap() and 'map' or 'loose'
 end
 
-world('tripping_object',2,35,'prop',function(x,e,pt)
+world('tripping_object','prop',function(x,e,pt)
     if not x.ground or x.speed<100 or math.abs(pt.z-x.pos.z)>16 then return false end
     local ph=movable(e)
     if not ph or ph:GetMass()>6 or e:BoundingRadius()>18 then return false end
@@ -218,7 +257,7 @@ local function explosive(e)
     local radius=tonumber(kv.exploderadius or e:GetInternalVariable('m_explodeRadius')) or 0
     return power>0 and power<=35 and radius>0 and radius<=160
 end
-W.Register{id='explosive_accident',category='world',tier=4,min=100,cooldown=60,weight=0.12,
+W.Register{id='explosive_accident',category='world',cooldown=60,weight=0.12,
     check=function(x)
         local e=x.v.struck
         if not IsValid(e) or (x.v.struckUntil or 0)<x.now then return false,'no recent impact on map explosive' end
@@ -253,6 +292,7 @@ function W.Struck(e,d)
     end
 end
 function W.Used(p,e)
-    local v=W.victims[p]
-    if v and IsValid(e) and doorClasses[e:GetClass()] then v.door=e; v.useUntil=CurTime()+1 end
+    if not IsValid(e) or not doorClasses[e:GetClass()] then return end
+    local v=W.Victim(p)
+    v.door=e; v.useUntil=CurTime()+1.5
 end

@@ -1,63 +1,79 @@
--- A defense roll can request real incidents only. No damage hook veto.
 local W,C=BZ.WOU,BZ.WOUConfig
+
 function W.DefenseChance(a,now)
-    for _,row in ipairs(C.DefenseOdds) do
-        if a.score>=row[1] then
-            return math.min(C.DefenseCap,row[2]+(W.Boosted(a,now) and C.FateBonus or 0))
-        end
-    end
+    if W.LastCalamity(a,now) then return 1 end
+    if W.Window(a,now) then return 0 end
+    local score=a.action and a.action.reply and a.action.time==now and 20 or a.score
+    for _,row in ipairs(C.DefenseOdds) do if score>=row[1] then return row[2] end end
+    return 0
 end
 
--- A voluntary uninjured Fake is not an unlimited emergency button.
+-- Fake and canmove are also set for uninjured characters.
+function W.Critical(p)
+    local o=p.organism
+    local blood=o.blood or 5000
+    local severe=(o.shock or 0)>=math.max(40,(o.shock_turn or 10)*4*(1+4*(o.analgesia or 0))) or (o.pain or 0)>=80 or (o.brain or 0)>=0.65
+    local injured=severe or blood<3600 or (o.bleed or 0)>10 or (o.pain or 0)>45
+    return blood<2900 or severe or injured and (o.otrub or (o.consciousness or 1)<=0.4)
+end
+
 function W.LastCalamity(a,now)
     local s=W.owners[a.owner]
-    if not s or not a.active or not a.awakened or a.defense>now or a.firstUnmarked==now
-        or (s.lastReady or 0)>now or not W.Live(a.owner) then return false end
-    local o=a.owner.organism
-    return o.otrub or o.incapacitated or o.canmove==false or (o.blood or 5000)<2700
-        or (o.pain or 0)>75 or (BZ.Body(a.owner)~=a.owner and (o.pain or 0)>25)
+    return s and W.Authorized(s) and W.Live(a.owner) and a.active and (s.lastEnd or 0)>now and a.lastEnd==s.lastEnd
+end
+function W.Emergency(a,now,criticalBefore)
+    local s=W.owners[a.owner]
+    if not s or not W.Authorized(s) or not W.Live(a.owner) then return false end
+    -- An impact that caused the critical injury cannot also be the finisher.
+    if criticalBefore==nil then criticalBefore=W.Critical(a.owner) end
+    if not a.owner.BZWOUUsedLast and criticalBefore then
+        a.owner.BZWOUUsedLast=true
+        s.lastEnd=now+C.LastDuration
+    end
+    if (s.lastEnd or 0)<=now then return false end
+    if a.lastEnd~=s.lastEnd then
+        a.lastEnd=s.lastEnd; a.due=now+math.Rand(C.LastMin,C.LastMax); a.first=true
+        a.recover=nil; a.window=nil
+    end
+    return true
 end
 
-local choices={
-    melee={'betrayal_of_weapon','loss_of_balance','flying_disaster'},
-    shot={'misfire','weapon_jam','weapon_failure','magazine_failure','empty_hope','flying_disaster'},
-    launched={'flying_disaster'},
-    grenade={'return_to_sender','grenade_slip'},
-    throwable={'returning_weapon'}
-}
+function W.Recover(a,now)
+    if W.LastCalamity(a,now) then return end
+    a.recover=now+C.ReadyTimeout; a.window=nil
+end
+function W.Window(a,now)
+    if W.LastCalamity(a,now) then return false end
+    if a.recover then
+        local p=a.q
+        local w=p:GetActiveWeapon()
+        local v=W.victims[p]
+        local jam=v and v.jam
+        local ready=IsValid(w) and w:GetOwner()==p and not w.deploy and not w.reload
+            and not (jam and jam.weapon==w and jam.ends>now) and not W.Immobile(p,now)
+            and (w.ismelee2 and (not w.GetInAttack or not w:GetInAttack())
+                and (not w.GetNextPrimaryFire or w:GetNextPrimaryFire()<=now)
+                or W.Gun(w) and W.ArtificialReady(w,now))
+        if not ready and now<a.recover then return true end
+        a.window=math.min(now,a.recover)+C.Window; a.recover=nil
+    end
+    return (a.window or 0)>now
+end
 
 function W.Defend(a,kind,now,token)
-    local s=W.owners[a.owner]
-    if not s then return end
-    local function refused(reason)
-        a.reaction=kind..' / '..reason
+    if kind~='melee' or a.firstUnmarked==now or a.lastSwing==token then return end
+    a.lastSwing=token
+    local urgent=a.firstMarked==now or W.LastCalamity(a,now)
+    if not urgent and (W.Window(a,now) or math.random()>=W.DefenseChance(a,now)) then return end
+    local w=a.q:GetActiveWeapon()
+    if not IsValid(w) or not w.ismelee2 then return end
+    if not urgent and a.score>=75 and W.Attempt(a,W.Victim(a.q),now,'betrayal_of_weapon',false,'melee') then
+        a.action.blocked=true; a.reaction='melee / betrayal'
+        return 'betrayal_of_weapon'
     end
-    if a.lastKind==kind and a.lastToken==token then return refused('duplicate') end
-    a.lastKind=kind; a.lastToken=token
-    if a.defense>now then return refused('self-defense') end
-    if a.firstUnmarked==now then return refused('first unmarked attack') end
-    local emergency=W.LastCalamity(a,now)
-    local urgent=a.firstMarked==now or emergency
-    if s.defenseReady>now and kind~='shot' and kind~='grenade' and kind~='throwable' and not urgent then return refused('owner cooldown') end
-    local v=W.Victim(a.q)
-    local ok,why=W.Allowed(a,v,now,false,kind,urgent)
-    if not ok then return refused(why) end
-    if v.pending and v.pending.force then return refused('admin reservation') end
-    s.attempts=s.attempts+1
-    if not urgent and kind~='grenade' and kind~='throwable' and math.random()>=(kind=='shot' and math.max(a.score>=95 and 0.97 or 0.85,W.DefenseChance(a,now)) or W.DefenseChance(a,now)) then return refused('roll') end
-    if v.pending then W.Cancel(v.pending.a,'immediate threat') end
-    if W.assists[a.q] then W.Cancel(W.assists[a.q].a,'participant under attack defense') end
-    local candidates=choices[kind] or {}
-    if kind=='shot' and a.score>=65 and math.random()<0.12 then candidates={'magazine_failure','empty_hope','misfire','weapon_jam'} end
-    for _,id in ipairs(candidates) do
-        ok,why=W.Attempt(a,v,now,id,false,kind,nil,nil,urgent or kind=='shot' or kind=='grenade' or kind=='throwable')
-        if ok then
-            s.defenseReady=now+C.DefenseGap
-            if emergency then s.lastReady=now+C.LastGap end
-            s.successes=s.successes+1
-            a.reaction=kind..' / '..id
-            return id
-        end
-    end
-    return refused(why or 'no incident')
+    if w.SetInAttack then w:SetInAttack(false) end
+    if hg.drop and not w.NoDrop and w:GetOwner()==a.q then hg.drop(a.q,w,nil,55) end
+    W.Recover(a,now)
+    a.action.blocked=true; a.reaction='melee / disarmed'
+    return 'betrayal_of_weapon'
 end

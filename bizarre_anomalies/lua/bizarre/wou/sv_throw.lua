@@ -38,7 +38,7 @@ function W.SlipChance(score)
     elseif score>=60 then return 0.35 elseif score>=45 then return 0.2 end
     return 0
 end
-W.Register{id='grenade_slip',category='context',tier=2,min=45,short=true,cooldown=15,trigger='grenade',
+W.Register{id='grenade_slip',category='context',short=true,cooldown=15,trigger='grenade',
     check=function(x)
         if x.trigger~='grenade' then
             if x.force then return true end
@@ -61,14 +61,28 @@ local function reflect(x)
     local g=x.v.throw
     if not g or not IsValid(g.ent) or not IsValid(g.ph) or g.ent.BZWOUReflected then return false end
     g.ent.BZWOUReflected=true
-    local delay=g.ent:GetClass()=='ent_throwable' and 0.10 or 0.035
-    W.redirects[g.ent]={a=x.a,p=x.p,at=x.now+delay,expires=x.now+0.45,speed=g.speed,vel=g.vel}
+    -- HG Throw sets the final velocity before returning. Do not give
+    -- an impact grenade another physics frame towards the owner.
+    if g.ent:GetClass()~='ent_throwable' then
+        local delta=BZ.Body(x.p):WorldSpaceCenter()-g.ent:WorldSpaceCenter()
+        local t=math.Clamp(delta:Length()/math.Clamp(g.speed,350,850),0.08,0.85)
+        local vel=(delta-W.Gravity()*(0.5*t*t))*(1/t)
+        if delta:Length()<60 or not W.Finite(vel,5000) or vel:Dot(g.vel)>=0 then vel=-g.vel end
+        vel=vel:GetNormalized()*math.Clamp(vel:Length(),180,850)
+        g.ent:SetOwner(NULL) -- only the engine collision owner
+        if g.ph.Wake then g.ph:Wake() end
+        g.ph:SetVelocity(vel)
+        note(x.a,g.ent,'return applied',g.vel,vel)
+        x.a.path='grenade / reversed'; x.a.source=g.ent:GetClass()
+        return true
+    end
+    W.redirects[g.ent]={a=x.a,p=x.p,at=x.now+0.10,expires=x.now+0.45,speed=g.speed,vel=g.vel}
     note(x.a,g.ent,'return prepared',g.vel)
     x.a.path='projectile / return scheduled'; x.a.source=g.ent:GetClass()
     return true
 end
 local function returnEvent(id,kind)
-    W.Register{id=id,category='context',tier=2,min=45,short=true,cooldown=10,trigger=kind,
+    W.Register{id=id,category='context',short=true,cooldown=10,trigger=kind,
         check=function(x)
             if x.trigger~=kind then return x.force==true,nil end
             local g=x.v.throw
@@ -129,80 +143,38 @@ local function release(p,e,mul,kind)
     local g={ent=e,ph=ph,pos=pos,vel=velocity,dir=velocity:GetNormalized(),speed=velocity:Length()}
     local v=W.Victim(p)
     local pending=v.pending
-    local selected,closest,first,wasActive
-    local threats={}
-    if W.owners[p] then
-        for _,q in ipairs(player.GetAll()) do
-            if threat(g,p,q,now) then W.Report(p,q,'swing',now) end
+    local selected,closest
+    for _,q in ipairs(player.GetAll()) do
+        local st=W.owners[q]
+        if q~=p and (st or W.owners[p]) and W.Live(q) then
+            local time=threat(g,p,q,now)
+            local prior=st and st.pairs[p]
+            if not time and prior and prior.active and kind=='grenade' then
+                local delta=BZ.Body(q):WorldSpaceCenter()-g.pos
+                if delta:LengthSqr()<1200^2 and g.dir:Dot(delta:GetNormalized())>0.72 then
+                    local tr=util.TraceLine({start=g.pos,endpos=g.pos+delta,filter={p,g.ent,BZ.Body(p)},mask=MASK_SOLID})
+                    if not tr.Hit or tr.Entity==q or tr.Entity==BZ.Body(q) then time=0.6 end
+                end
+            end
+            if time and (not closest or time<closest) then selected=q; closest=time end
         end
     end
-    for owner,st in pairs(W.owners) do
-        local time=threat(g,p,owner,now)
-        local priorPair=st.pairs[p]
-        if not time and priorPair and priorPair.awakened and priorPair.active and priorPair.score>=75
-            and priorPair.defense<=now and W.Live(owner) then
-            local delta=BZ.Body(owner):WorldSpaceCenter()-g.pos
-            if delta:LengthSqr()<=C.Radius^2 and g.dir:Dot(delta:GetNormalized())>0.42 then time=0.5 end
-        end
-        threats[owner]=time
-        if time and owner~=p then
-            local a=W.Pair(st,p)
-            local prior=a.awakened
-            local marked=W.Marked(a,now) and not prior
-            local confirmed=W.Report(p,owner,'swing',now)
-            if confirmed and a.defense<=now and a.awakened and (not closest or time<closest) then
-                selected=a; closest=time; first=marked; wasActive=prior
-            end
-        end
-    end
-    local function attempt(a)
-        if not a or a.defense>now then return end
-        local id=kind=='throwable' and 'returning_weapon' or 'return_to_sender'
-        if pending and pending.force and pending.e.trigger==kind then return W.Trigger(p,kind) end
-        if not threats[a.owner] then
-            if kind=='grenade' and a.score>=75 and a.active and W.Live(a.owner) and not W.Forced(a.owner,now)
-                and BZ.Body(a.owner):WorldSpaceCenter():DistToSqr(pos)<C.Near^2 and a.firstUnmarked~=now then
-                return reflect({a=a,p=p,v=v,now=now})
-            end
-            if kind=='grenade' and a.awakened and a.active and math.random()<W.SlipChance(a.score) then
-                return W.Attempt(a,v,now,'grenade_slip',false,kind)
-            end
-            return
-        end
-        if first then
-            if not v.pending or not v.pending.force then
-                if v.pending then W.Cancel(v.pending.a,'first marked throw') end
-                return reflect({a=a,p=p,v=v,now=now})
-            end
-            return
-        end
-        if not wasActive then return end
-        if a.score>=75 then
-            -- Already spawned real projectile: don't subject return to a
-            -- victim ragdoll, unrelated reservation or world-event cooldown.
-            if v.pending and v.pending.e.trigger==kind then W.Cancel(v.pending.a,'critical projectile') end
-            if kind=='grenade' and math.random()<0.20 and (v.cool.grenade_slip or 0)<=now
-                and W.Attempt(a,v,now,'grenade_slip',false,kind,nil,nil,true) then return true end
-            local ok=reflect({a=a,p=p,v=v,now=now})
-            if ok then a.reaction=id..' / direct critical return' end
-            return ok
-        end
-        if kind=='grenade' and (v.cool.grenade_slip or 0)<=now and math.random()<W.SlipChance(a.score) then
-            if v.pending and not v.pending.force then W.Cancel(v.pending.a,'live throw') end
-            if W.Attempt(a,v,now,'grenade_slip',false,kind) then return true end
-        end
-        return W.Defend(a,kind,now,e)
+    if selected then
+        local st=W.owners[selected]
+        selected=W.Report(p,selected,kind,now) and st and st.pairs[p] or nil
     end
     v.throw=g
     local ok,err=pcall(function()
-        if pending and pending.force and pending.e.trigger==kind then return attempt(pending.a) end
-        if not selected and kind=='grenade' then
-            for _,st in pairs(W.owners) do
-                local a=st.pairs[p]
-                if a and a.awakened and a.active and a.defense<=now and (not selected or a.score>selected.score) then selected=a end
-            end
-        end
-        attempt(selected)
+        if pending and pending.force and pending.e.trigger==kind then return W.Trigger(p,kind) end
+        local a=selected
+        if not a or a.firstUnmarked==now or not a.active then return end
+        local urgent=W.LastCalamity(a,now) or a.firstMarked==now
+        if kind=='grenade' then
+            if not urgent and a.score<45 then return end
+            if math.random()<W.SlipChance(a.score) and (v.cool.grenade_slip or 0)<=now and
+                W.Attempt(a,v,now,'grenade_slip',false,kind,nil,nil,true) then return end
+        elseif not urgent and (a.score<45 or math.random()>=W.DefenseChance(a,now)) then return end
+        if reflect({a=a,p=p,v=v,now=now}) then a.reaction=kind..' / return' end
     end)
     v.throw=nil
     if not ok then error(err) end
@@ -251,7 +223,9 @@ end
 
 function W.StepRedirects(now)
     for e,r in pairs(W.redirects) do
-        if not IsValid(e) or not W.Live(r.p) or not W.Live(r.a.owner) or not W.owners[r.a.owner] or now>r.expires then
+        local s=W.owners[r.a.owner]
+        if not IsValid(e) or not W.Live(r.p) or not W.Live(r.a.owner) or not s or not W.Authorized(s)
+            or s.pairs[r.p]~=r.a or W.Forced(r.p,now) or W.Forced(r.a.owner,now) or now>r.expires then
             r.a.projectile=(r.a.projectile or '')..' / expired'
             W.redirects[e]=nil
         elseif now>=r.at then
@@ -260,20 +234,18 @@ function W.StepRedirects(now)
             if IsValid(ph) and ph:IsMotionEnabled() then
                 local goal=BZ.Body(r.p):WorldSpaceCenter()
                 local delta=goal-e:WorldSpaceCenter()
-                local throwable=e:GetClass()=='ent_throwable'
-                local t=math.Clamp(delta:Length()/math.Clamp(r.speed,throwable and 650 or 350,throwable and 1500 or 850),0.08,0.85)
+                local t=math.Clamp(delta:Length()/math.Clamp(r.speed,650,1500),0.08,0.85)
                 local vel=(delta-W.Gravity()*(0.5*t*t))*(1/t)
                 if not W.Finite(vel,5000) or vel:LengthSqr()<1 then vel=-r.vel end
-                local top=throwable and 1500 or 850
-                vel=vel:GetNormalized()*math.Clamp(vel:Length(),throwable and 500 or 180,top)
+                vel=vel:GetNormalized()*math.Clamp(vel:Length(),500,1500)
                 -- ent_throwable ignores its engine owner until its 0.5s timer. Clear only
                 -- collision ownership, not Lua owner used by native DamageInfo and pickup.
                 if e.SetOwner then e:SetOwner(NULL) end
-                if throwable and e.SetCollisionGroup then e:SetCollisionGroup(COLLISION_GROUP_NONE) end
+                if e.SetCollisionGroup then e:SetCollisionGroup(COLLISION_GROUP_NONE) end
                 if ph.Wake then ph:Wake() end
                 ph:SetVelocity(vel); r.a.path='projectile / reversed'
                 note(r.a,e,'return applied',r.vel,vel)
-                if throwable and e.AeroDrag and e.SetAngles then
+                if e.AeroDrag and e.SetAngles then
                     e:SetAngles(vel:Angle())
                 end
             else r.a.path='projectile / physics unavailable'; note(r.a,e,'cancelled',r.vel) end

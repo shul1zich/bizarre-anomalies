@@ -26,7 +26,7 @@ end
 local function injured(o)
     return (o.wounds and next(o.wounds)~=nil) or (o.blood or 5000)<4500 or (o.pain or 0)>5
 end
-W.Register{id='medicine_drop',category='context',tier=2,min=30,short=true,cooldown=12,
+W.Register{id='medicine_drop',category='context',short=true,cooldown=12,
     check=function(x)
         if not medicine(x.w) then return false,'need usable HG medicine' end
         local m=W.meds[x.p]
@@ -90,7 +90,9 @@ local function aimed(p,w,q,now)
 end
 
 local function auto(w)
-    if type(w.Drum)=='table' or (w.NumBullet or 1)>1 or (w.IsPistolHoldType and w:IsPistolHoldType()) then return false end
+    local ammo=hg.ammotypeshuy and hg.ammotypeshuy[w.Primary.Ammo]
+    local pellets=ammo and ammo.BulletSettings and ammo.BulletSettings.NumBullet or 1
+    if type(w.Drum)=='table' or pellets>1 or (w.NumBullet or 1)>1 or (w.IsPistolHoldType and w:IsPistolHoldType()) then return false end
     local primary=w.Primary
     if primary.RealAutomatic~=nil then return primary.RealAutomatic==true end
     if primary.Automatic~=nil then return primary.Automatic==true end
@@ -98,7 +100,7 @@ local function auto(w)
     return stored and stored.Primary and stored.Primary.Automatic==true
 end
 
-W.Register{id='friendly_fire',category='context',tier=3,min=60,short=true,cooldown=C.FriendGap,trigger='friendly',
+W.Register{id='friendly_fire',category='context',short=true,cooldown=C.FriendGap,trigger='friendly',
     check=function(x)
         if not x.force and (x.v.friendUntil or 0)>x.now then return false,'participant cooldown' end
         local r=x.v.pending
@@ -133,7 +135,6 @@ W.Register{id='friendly_fire',category='context',tier=3,min=60,short=true,cooldo
         -- Subsequent automatic rounds run through StepBursts.
         W.Unguard(b.p)
         W.artificial[b.p]=true
-        W.artificialFlights[b.p]={target=x.a.q,weapon=b.w,expires=x.now+1.2}
         local ok,result=pcall(W.ArtificialShot,b.p,b.w,x.now)
         W.artificial[b.p]=nil
         if not IsValid(b.w) then return false end
@@ -147,7 +148,11 @@ W.Register{id='friendly_fire',category='context',tier=3,min=60,short=true,cooldo
             x.a.reaction='friendly_fire / native refused, input queued'
             return true
         end
-        if not ok or b.w:Clip1()~=b.clip-1 then return false end
+        if not ok or result~=true or b.w:Clip1()~=b.clip-1 then
+            x.a.reaction='friendly_fire / launch not confirmed'
+            return false
+        end
+        if not W.Live(x.a.owner) or not W.Live(x.p) or not W.owners[x.a.owner] then return true end
         x.v.friendUntil=x.now+C.FriendGap
         local actor=W.Victim(b.p)
         actor.friendUntil=x.now+C.FriendActorGap
@@ -165,14 +170,21 @@ local function draw(p,now)
     local best
     for _,s in pairs(W.owners) do
         for _,a in pairs(s.pairs) do
-            if a.score>=60 and a.active and a.defense<=now and (not best or a.score>best.score)
-                and eligible(a,p,now) and aimed(p,p:GetActiveWeapon(),a.q,now) and W.Allowed(a,W.Victim(a.q),now,false,'friendly',true) then best=a end
+            if a.score>=75 and a.active and a.defense<=now and (not best or a.score>best.score)
+                and p~=a.q and p~=a.owner then
+                local ok,why=eligible(a,p,now)
+                if ok then ok,why=W.Allowed(a,W.Victim(a.q),now,false,'friendly') end
+                if ok and aimed(p,p:GetActiveWeapon(),a.q,now) then best=a
+                elseif W.Debugging() then a.friendReason=p:UserID()..' / '..(why or 'no muzzle alignment') end
+            end
         end
     end
-    if best and aimed(p,p:GetActiveWeapon(),best.q,now) and (best.score>=95 or math.random()<C.FriendChance) then
+    if best and (best.score>=95 or math.random()<C.FriendChance) then
         local v=W.Victim(best.q)
         if (v.cool.friendly_fire or 0)<=now and not v.pending then
-            if W.Attempt(best,v,now,'friendly_fire',false,nil,p) then W.Trigger(best.q,'friendly') end
+            local ok,why=W.Attempt(best,v,now,'friendly_fire',false,nil,p)
+            if ok then ok,why=W.Trigger(best.q,'friendly') end
+            best.friendReason=ok and 'triggered' or why or 'trigger refused'
         end
     end
 end
@@ -188,7 +200,7 @@ local function medicalInput(p,w,cmd,now,equipped)
         local best
         for _,s in pairs(W.owners) do
             local a=s.pairs[p]
-            if a and a.active and a.score>=30 and (not best or a.score>best.score) and W.Allowed(a,W.Victim(p),now,false,'medicine',true) then best=a end
+            if a and a.active and a.score>=45 and (not best or a.score>best.score) and W.Allowed(a,W.Victim(p),now,false,'medicine',true) then best=a end
         end
         local chance=pressing and (injured(p.organism) and 0.97 or 0.9) or 0.65
         if best and (best.score>=75 or math.random()<chance) then
@@ -223,6 +235,15 @@ function W.ContextCommand(p,cmd,now)
     if equipped and w.deploy and not medicine(w) then return end
     if equipped then
         W.held[p]=w
+        if W.Gun(w) and W.ArtificialReady(w,now) then
+            local best
+            for _,s in pairs(W.owners) do
+                local a=s.pairs[p]
+                if a and a.active and a.score>=75 and (not best or best.score<a.score)
+                    and W.Allowed(a,W.Victim(p),now) then best=a end
+            end
+            if best and math.random()<C.DrawChance then W.Attempt(best,W.Victim(p),now,'accidental_discharge') end
+        end
 
         W.draws[p]=nil
     end
@@ -245,7 +266,7 @@ local function liveBurst(p,r,now)
     local v=W.victims[p]
     return now<r.expires and W.Live(p) and W.Live(a.q) and W.Live(a.owner)
         and s and s.pairs[a.q]==a and (r.force and W.Debugging() or (not r.force and a.active and a.defense<=now))
-        and not W.Forced(p,now) and not W.Immobile(p,now) and not W.FateLocked(p)
+        and (r.force or not W.Window(a,now)) and not W.Forced(p,now) and not W.Immobile(p,now) and not W.FateLocked(p)
         and not W.Forced(a.q,now) and not W.Immobile(a.q,now) and not W.Forced(a.owner,now)
         and (r.force or not conflict(p,a.q,now)) and p:GetPos():DistToSqr(a.q:GetPos())<=C.FriendRadius^2
         and IsValid(w) and w:GetOwner()==p and p:GetActiveWeapon()==w and not w.reload and not w.deploy
@@ -261,7 +282,6 @@ function W.StepBursts(now)
         elseif now>=r.next and W.ArtificialReady(w,now) then
             local clip=w:Clip1()
             W.Unguard(p); W.artificial[p]=true
-            W.artificialFlights[p]={target=r.a.q,weapon=w,expires=now+1.2}
             local ok,result=pcall(W.ArtificialShot,p,w,now)
             W.artificial[p]=nil
             if not ok or not result or not IsValid(w) or w:Clip1()~=clip-1 then W.bursts[p]=nil
@@ -286,11 +306,16 @@ function W.StepFriendlyInput(now)
             r.a.reaction='friendly_fire / input expired after '..r.shots..' shots'; W.friendInput[p]=nil
         elseif r.sent then
             local spent=r.clip-w:Clip1()
-            if spent>0 then
+            if spent~=0 and (spent~=1 or W.LaunchCount(p)<=r.launches) then
+                W.WeaponSync(p,w,0,false)
+                r.a.reaction='friendly_fire / unexpected clip or missing launch'
+                W.friendInput[p]=nil
+            elseif spent==1 then
                 r.shots=r.shots+spent; r.left=r.left-spent; r.sent=nil
                 r.next=now+math.max(0.07,tonumber(w.Primary.Wait) or 0.1)
+                local own=not (game and game.SinglePlayer and game.SinglePlayer())
                 r.a.reaction='friendly_fire / verified '..r.shots..' input shots'
-                W.WeaponSync(p,w,0,false)
+                W.WeaponSync(p,w,0,false,own)
                 if r.left<=0 then W.friendInput[p]=nil end
             elseif now-r.sent>0.15 then
                 r.a.reaction='friendly_fire / input refused, no round spent'
@@ -308,8 +333,7 @@ function W.FriendlyInput(p,cmd,now)
     local v=W.Victim(p)
     if v.jam then return false end -- don't manufacture bullets through a jam
     W.Unguard(p)
-    W.artificialFlights[p]={target=r.a.q,weapon=r.w,expires=now+1.2}
-    r.clip=r.w:Clip1(); r.sent=now
+    r.clip=r.w:Clip1(); r.sent=now; r.launches=W.LaunchCount(p)
     cmd:AddKey(IN_ATTACK)
     return true
 end

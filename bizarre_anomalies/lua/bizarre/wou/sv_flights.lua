@@ -25,7 +25,11 @@ local function clean(r)
             if b.callback then e:RemoveCallback('PhysicsCollide',b.callback) end
             if b.sound then e:StopSound(b.sound) end
             if b.group and e:GetCollisionGroup()==COLLISION_GROUP_NONE then e:SetCollisionGroup(b.group) end
-            if b.model and e.BZWOUTemp then e:Remove() end
+            if b.model and e.BZWOUTemp then
+                if r.detached and r.ends>CurTime() and SafeRemoveEntityDelayed then
+                    SafeRemoveEntityDelayed(e,r.ends-CurTime())
+                else e:Remove() end
+            end
         end
     end
 end
@@ -41,7 +45,7 @@ local function finish(index,defer)
     local r=table.remove(W.flights,index)
     if not r then return end
     r.done=true
-    if W.Debugging() then print('[BZR WOU] '..r.id..' completed / '..(r.hit and 'contact' or r.wait and 'cancelled' or 'no contact')) end
+    if W.Debugging() then print('[BZR WOU] '..r.id..' completed / '..(r.shot and 'discharged' or r.hit and 'contact' or r.wait and 'cancelled' or 'no contact')) end
     if defer then
         retired[#retired+1]=r
         if #retired==1 then timer.Simple(0,flush) end
@@ -50,7 +54,10 @@ end
 function W.CleanupFlights(p,defer)
     for i=#W.flights,1,-1 do
         local a=W.flights[i].a
-        if not p or p==a.q or p==a.owner then finish(i,defer) end
+        if not p or p==a.q or p==a.owner then
+            W.flights[i].detached=p~=nil
+            finish(i,defer)
+        end
     end
 end
 
@@ -155,58 +162,127 @@ end
 
 function W.WatchDrop(x,w,id)
     id=id or 'betrayal_of_weapon'
-    local r={a=x.a,id=id,bodies={{ent=w}},ends=x.now+4.0,wait=0}
+    local r={a=x.a,id=id,force=x.force,bodies={{ent=w}},ends=x.now+4.0,wait=0}
     W.reserved[w]=x.now+8
     W.flights[#W.flights+1]=r
     x.a.path=id..' / prepared'; x.a.source=id=='loose_weapon' and 'loose HG' or 'HG inventory'
 end
--- Ownerless HG FireBullet/PrimaryAttack call owner-only methods. Use the
--- engine bullet API on the same physical SWEP, after checking a real chamber.
--- Aim correction is local to the loose weapon, never to a player's camera.
-function W.LooseShot(e,p,a)
-    if not W.Gun(e) or not e.Primary or IsValid(e:GetOwner()) or not e.FireBullets or not e.SetClip1
-        or e:Clip1()<1 or e.drawBullet==false or e.reload then return false end
+-- HG resolves anatomy from the position and direction in DamageInfo.
+-- Send exactly one local injury through its normal entity damage hook.
+local function calf(body)
+    local side=math.random(2)==1 and 'L' or 'R'
+    local name='ValveBiped.Bip01_'..side..'_Calf'
+    local bone=body:LookupBone(name)
+    if not bone then return end
+    local pos,ang=body:GetBonePosition(bone)
+    if not pos or pos:DistToSqr(body:WorldSpaceCenter())>96^2 then return end
+    if ang and body.GetHitBoxCount then
+        for i=0,(body:GetHitBoxCount(0) or 0)-1 do
+            if body:GetHitBoxBone(i,0)==bone then
+                local lo,hi=body:GetHitBoxBounds(i,0)
+                if lo and hi then return LocalToWorld((lo+hi)*0.5,angle_zero,pos,ang),name,pos,ang end
+            end
+        end
+    end
+    return pos,name,pos,ang
+end
+local function muzzle(e,held)
+    if held and e.GetTrace then
+        local ok,_,src=pcall(e.GetTrace,e,true)
+        if ok and src then return src end
+    end
+    local id=e.LookupAttachment and e:LookupAttachment('muzzle')
+    local att=id and id>0 and e:GetAttachment(id)
+    return att and att.Pos or e:WorldSpaceCenter()+Vector(0,0,4)
+end
+local function presentation(e,p,src,dir)
+    local suppressed=e.GetNWBool and e:GetNWBool('Supressor') or e.Supressor
+    local snd=(suppressed and e.SupressedSound) or e.Primary.Sound or e.Primary.SoundFP
+    local path='sounds_zcity/'..e:GetClass():gsub('^weapon_','')..(suppressed and '/supressor.wav' or '/close.wav')
+    if file.Exists('sound/'..path,'GAME') then snd=path end
+    if type(snd)=='table' then snd=snd[1] end
+    if type(snd)=='table' then snd=snd[1] end
+    local recipients=RecipientFilter()
+    recipients:AddPVS(src)
+    if recipients.AddPAS then recipients:AddPAS(src) end
+    recipients:RemovePlayer(p)
+    local function play(to,personal)
+        net.Start('bz_wou_discharge')
+        net.WriteVector(src); net.WriteVector(dir)
+        net.WriteString(type(snd)=='string' and snd or '')
+        net.WriteBool(personal)
+        net.Send(to)
+    end
+    play(recipients,false)
+    if not p:IsBot() then play(p,true) end
+end
+function W.LegShot(e,p,a,held)
+    if not W.Live(p) or not W.Live(a.owner) or not W.owners[a.owner] or not W.Gun(e)
+        or not e.Primary or not e.SetClip1 or e:Clip1()<1 or e.reload
+        or (held and (e:GetOwner()~=p or p:GetActiveWeapon()~=e))
+        or (not held and IsValid(e:GetOwner())) then return false end
     local ammo=hg.ammotypeshuy and hg.ammotypeshuy[e.Primary.Ammo]
     local settings=ammo and ammo.BulletSettings
     if not settings or settings.IsBlank then return false end
-    local body=BZ.Body(p); local goal=body:WorldSpaceCenter()-Vector(0,0,22)
-    local bone=body.LookupBone and body:LookupBone('ValveBiped.Bip01_L_Calf')
-    if bone and body.GetBonePosition then local bp=body:GetBonePosition(bone); if isvector(bp) then goal=bp end end
-    local src=e:WorldSpaceCenter()+Vector(0,0,5)
-    local att=e.LookupAttachment and e.GetAttachment and e:GetAttachment(e:LookupAttachment('muzzle'))
-    if att and att.Pos then src=att.Pos+Vector(0,0,4) end
-    local delta=goal-src
-    if delta:Length()<8 or delta:Length()>420 then return false end
-    local dir=delta:GetNormalized()
-    local tr=util.TraceLine({start=src,endpos=goal,filter=e,mask=MASK_SHOT})
-    if tr.StartSolid or (tr.Hit and tr.Entity~=p and tr.Entity~=body) then return false end
-    if e.SetAngles then e:SetAngles(dir:Angle()) end
-    -- Read attachment again after turning; the shot originates at the model.
-    att=e.LookupAttachment and e.GetAttachment and e:GetAttachment(e:LookupAttachment('muzzle'))
-    if att and att.Pos then src=att.Pos+Vector(0,0,4); dir=(goal-src):GetNormalized() end
-    tr=util.TraceLine({start=src,endpos=goal,filter=e,mask=MASK_SHOT})
-    if tr.StartSolid or (tr.Hit and tr.Entity~=p and tr.Entity~=body) then return false end
-    if not W.Finite(src,32768) or not W.Finite(dir,1.01) then return false end
-    local n=e:Clip1()
-    if type(e.Drum)=='table' then
-        if e.Drum[1]~=1 or not e.ShiftDrum or not e.SendDrum then return false end
-        e.Drum[1]=-1
-        e:ShiftDrum(1)
-        e:SendDrum()
+    local drum=type(e.Drum)=='table'
+    if drum and (e.Drum[1]~=1 or not e.ShiftDrum or not e.SendDrum) or not drum and e.drawBullet==false then return false end
+    local body=BZ.Body(p)
+    local goal,boneName,bonePos,boneAng=calf(body)
+    if not goal then return false end
+    local ph=not held and e:GetPhysicsObject()
+    if not held and (not IsValid(ph) or not ph:IsMotionEnabled()) then return false end
+    local src=muzzle(e,held)
+    if not W.Finite(src,32768) or src:DistToSqr(goal)>600^2 then return false end
+    if ph and e.SetAngles then
+        local ang=(goal-src):Angle()
+        if e.GetAngles then ang=LerpAngle(0.28,e:GetAngles(),ang) end
+        e:SetAngles(ang)
+        src=muzzle(e,false)
     end
-    e:SetClip1(n-1); if e.SetNWInt then e:SetNWInt('Clip1',n-1) end
-    e.drawBullet=e.AutomaticDraw and n>1 or false
-    local bullet={Src=src,Dir=dir,Attacker=e,Inflictor=e,IgnoreEntity=e,Num=1,
-        Damage=math.Clamp(tonumber(settings.Damage) or 20,8,28),Force=math.Clamp(tonumber(settings.Force) or 10,1,20),
-        Spread=Vector(0.008,0.008,0),AmmoType=e.Primary.Ammo,Distance=1200,Tracer=1,Filter={e},DontUsePhysBullets=true}
-    local ok,err=pcall(e.FireBullets,e,bullet)
-    -- The engine may have dispatched a callback before raising. Never
-    -- refund or retry an ambiguous shot.
-    if not ok then a.reaction='loose shot / '..tostring(err); return false end
-    local snd=e.Primary.Sound
-    if type(snd)=='table' then snd=snd[1] end
-    if e.EmitSound and type(snd)=='string' then pcall(e.EmitSound,e,snd,80,100,0.8) end
-    a.reaction='loose weapon / one shot'; return true
+    local dir=(goal-src):GetNormalized()
+    if not W.Finite(dir,1.01) or dir:LengthSqr()<0.9 then return false end
+    local tr=util.TraceLine({start=src,endpos=goal,filter={e,p,body,e.worldModel},mask=MASK_SHOT})
+    if tr.StartSolid or tr.AllSolid or tr.Hit then a.reaction='blocked leg trace'; return false end
+    local d=DamageInfo()
+    d:SetDamageType(DMG_BULLET); d:SetDamage(math.Clamp(tonumber(settings.Damage) or 20,8,28))
+    -- HG retraces from the entry position. Start just outside the calf
+    -- when the model exposes a matching leg hitbox.
+    local entry=util.TraceLine({start=goal-dir*12,endpos=goal,filter=e,mask=MASK_SHOT})
+    if entry.Entity==body and entry.HitPos and not entry.StartSolid
+        and (entry.HitGroup==HITGROUP_LEFTLEG or entry.HitGroup==HITGROUP_RIGHTLEG) then
+        goal=entry.HitPos-dir*0.2
+    end
+    d:SetAttacker(e); d:SetInflictor(e); d:SetDamagePosition(goal)
+    if d.SetAmmoType and e.GetPrimaryAmmoType then d:SetAmmoType(e:GetPrimaryAmmoType()) end
+    d:SetReportedPosition(src); d:SetDamageForce(dir*math.Clamp(tonumber(settings.Force) or 10,1,20))
+    local n=e:Clip1()
+    if drum then e.Drum[1]=-1; e:ShiftDrum(1); e:SendDrum() end
+    e:SetClip1(n-1); e:SetNWInt('Clip1',n-1)
+    e.drawBullet=drum and e.Drum[1]==1 or not drum and e.AutomaticDraw and n>1 or false
+    if held then W.WeaponSync(p,e,0,false) else
+        ph:Wake(); ph:SetVelocity(-dir*105+Vector(0,0,36)); ph:AddAngleVelocity(Vector(0,67,22))
+    end
+    local class=e:GetClass()
+    local sent=pcall(presentation,e,p,src,dir)
+    -- HG sorts wounds by severity. Preserve every pre-existing entry by
+    -- reference, including its position and blood loss.
+    local wounds=body.organism and body.organism.wounds
+    local before={}
+    if wounds then for _,w in ipairs(wounds) do before[w]=true end end
+    local prev=W.artificial[p]; W.artificial[p]=true
+    local ok,err=pcall(body.TakeDamageInfo,body,d)
+    W.artificial[p]=prev
+    if ok and boneAng and wounds and IsValid(body) and body.organism and body.organism.wounds==wounds then
+        for _,w in ipairs(wounds) do
+            if not before[w] and w[5]==CurTime() and w[4]~=boneName then
+                w[2],w[3]=WorldToLocal(goal,dir:Angle(),bonePos,boneAng)
+                w[4]=boneName
+            end
+        end
+    end
+    a.reaction=string.format('%s clip=%d->%d recoil=%s fx=%s injury dispatched=%s',class,n,n-1,tostring(not held),tostring(sent),tostring(ok))
+    if not ok then ErrorNoHalt('[BZR WOU] '..tostring(err)..'\n') end
+    return true
 end
 
 local function spin(r)
@@ -226,9 +302,17 @@ local function spin(r)
     if not W.Finite(src,32768) or not W.Finite(delta,2048) or not W.Finite(p:GetVelocity(),5000)
         or not ph:IsMotionEnabled() or constraint.HasConstraints(e) or delta:Length()>(r.id=='loose_weapon' and 600 or 350) or delta:Length()<3 then return false end
     if not W.PathBudget(CurTime()) then return true end
+    if r.id=='unfortunate_discharge' and e.BoundingRadius then
+        local ground=util.TraceLine({start=src,endpos=src-Vector(0,0,math.min(25,e:BoundingRadius()+4)),
+            filter={p,e},mask=MASK_SOLID})
+        if not ground.Hit then return CurTime()<r.ends-0.1 end
+    end
     if (r.id=='unfortunate_discharge' or r.id=='loose_weapon') and W.Gun(e) and not r.attempted then
         r.attempted=true
-        r.shot=W.LooseShot(e,p,r.a)
+        if r.id=='unfortunate_discharge' or r.a.score>=75 or r.force then
+            r.shot=W.LegShot(e,p,r.a,false)
+            if r.shot or r.id=='unfortunate_discharge' then return false end
+        end
         if r.done or not IsValid(e) or not IsValid(ph) or IsValid(e:GetOwner()) then return false end
     end
     local ext=Vector(3,3,3)
@@ -254,8 +338,10 @@ local function update(r,now)
     local p=a.q
     if now>=r.ends or not W.Live(p) or not W.Live(a.owner) or not W.owners[a.owner] then return false end
     if r.wait then
+        if not r.force and (not a.active or W.Forced(a.owner,now)) then return false end
         if spin(r) then return true end
-        a.pathRefusal='drop unavailable or path blocked'
+        if r.shot then a.path=r.id..' / simulated shot completed'; a.pathRefusal=nil
+        else a.pathRefusal='drop unavailable or path blocked' end
         return false
     end
     if r.id=='road_accident' and not r.hit and r.started and now-r.started>0.30 then
@@ -285,11 +371,15 @@ function W.PhysicsTick()
     W.CheckThrows(now)
     for i=#W.flights,1,-1 do
         local r=W.flights[i]
-        local ok,keep=pcall(update,r,now)
-        if not ok then ErrorNoHalt('[BZR WOU] physics '..tostring(keep)..'\n') end
-        if W.flights[i]==r and (not ok or not keep) then
-            if not r.hit and r.a.path and r.a.path:find('launched',1,true) then r.a.path=r.id..' / missed or blocked' end
-            finish(i)
+        -- A damage hook can synchronously tear down the entire list.
+        if r and not r.done and r.step~=now then
+            r.step=now
+            local ok,keep=pcall(update,r,now)
+            if not ok then ErrorNoHalt('[BZR WOU] physics '..tostring(keep)..'\n') end
+            if W.flights[i]==r and (not ok or not keep) then
+                if not r.hit and r.a.path and r.a.path:find('launched',1,true) then r.a.path=r.id..' / missed or blocked' end
+                finish(i)
+            end
         end
     end
 end

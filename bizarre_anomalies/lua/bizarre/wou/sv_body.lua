@@ -18,18 +18,18 @@ local function fall(x)
     hg.Fake(x.p,nil,true)
     return IsValid(x.p.FakeRagdoll)
 end
-local function event(id,tier,min,check,run,cd,trigger)
-    W.Register{id=id,category='body',tier=tier,min=min,check=check,run=run,cooldown=cd,trigger=trigger}
+local function event(id,check,run,cd,trigger)
+    W.Register{id=id,category='body',check=check,run=run,cooldown=cd,trigger=trigger}
 end
 
-event('stumble',1,20,function(x)
+event('stumble',function(x)
     return moving(x),'not walking',x.speed>180 and 2 or 1
 end,function(x)
     x.p:ViewPunch(Angle(1.25,0,0.65))
     return slow(x,0.52,C.Stumble)
 end)
 
-event('cough',1,20,function(x)
+event('cough',function(x)
     local m=hg.organism.module.random_events
     local class=x.p.GetPlayerClass and x.p:GetPlayerClass()
     return m and isfunction(m.TriggerRandomEvent) and (not class or class.CanEmitRNDSound~=false)
@@ -39,7 +39,7 @@ end,function(x)
     return true
 end,22)
 
-event('dizziness',1,20,function(x)
+event('dizziness',function(x)
     return type(x.o.disorientation)=='number' and x.o.disorientation<0.25,'already dizzy'
 end,function(x)
     -- sv_pain decays disorientation by 0.2 per second.
@@ -48,14 +48,14 @@ end,function(x)
     return true
 end,20)
 
-event('hand_spasm',1,20,function(x)
+event('hand_spasm',function(x)
     return W.Gun(x.w) and x.w.IsZoom and x.w:IsZoom(),'not aiming',2
 end,function(x)
     x.p:ViewPunch(Angle(-1.6,math.random(2)==1 and -2.3 or 2.3,0.6))
     return true
 end)
 
-event('loss_of_balance',2,30,function(x)
+event('loss_of_balance',function(x)
     -- A real committed close swing shifts the centre of balance even at rest.
     if x.reaction=='melee' then
         return x.ground and x.p:GetMoveType()==MOVETYPE_WALK and x.p:WaterLevel()<2 and not x.p:IsBerserk(),'no footing'
@@ -63,7 +63,7 @@ event('loss_of_balance',2,30,function(x)
     return moving(x) and x.speed>115 and not x.p:IsBerserk(),'not running',x.speed>210 and 2 or 1
 end,fall,23)
 
-event('leg_failure',2,30,function(x)
+event('leg_failure',function(x)
     if not moving(x) then return false,'not moving' end
     local step=util.TraceLine({start=x.pos+Vector(0,0,24)+x.vel:GetNormalized()*24,
         endpos=x.pos-Vector(0,0,24)+x.vel:GetNormalized()*24,mask=MASK_PLAYERSOLID,filter=x.p})
@@ -77,7 +77,7 @@ end,function(x,high)
     return slow(x,0.4,C.Leg)
 end,23)
 
-event('bad_landing',2,35,function(x)
+event('bad_landing',function(x)
     if x.trigger=='landing' then return x.v.landing~=nil,'landing' end
     return not x.ground and x.p:GetMoveType()==MOVETYPE_WALK and x.p:WaterLevel()==0,'landing',3
 end,function(x)
@@ -96,7 +96,7 @@ function W.Landing(p,water,floater,speed)
     v.landing=nil
 end
 
-event('wound_reopening',3,55,function(x)
+event('wound_reopening',function(x)
     if BZ.Rage.ServerLevel(x.p)>0 then return false,'rage support' end
     local wound
     for _,w in ipairs(x.o.wounds or {}) do
@@ -109,7 +109,7 @@ end,function(x,wound)
     return true
 end,32)
 
-event('loss_of_grip',3,50,function(x)
+event('loss_of_grip',function(x)
     if x.p:GetMoveType()==MOVETYPE_LADDER then return true,'ladder',3 end
     if IsValid(x.w) and x.w.GetCarrying and x.w.SetCarrying and IsValid(x.w:GetCarrying()) then
         return true,x.w:GetCarrying(),3
@@ -124,7 +124,7 @@ end,function(x,obj)
     return true
 end,25)
 
-event('blackout',4,90,function(x)
+event('blackout',function(x)
     if BZ.Rage.ServerLevel(x.p)>0 or x.p:IsBerserk() or not hg.Fake then return false,'unsupported physiology' end
     if not x.ground or x.vehicle then return false,'need ground' end
     local o=x.o
@@ -146,7 +146,7 @@ end,function(x)
     return fall(x)
 end,45)
 
-W.Register{id='steering_slip',category='vehicle',vehicle=true,tier=2,min=45,cooldown=24,
+W.Register{id='steering_slip',category='vehicle',vehicle=true,cooldown=24,
     check=function(x)
         if not x.vehicle then return false,'not driving' end
         local car=x.p:GetVehicle():GetParent()

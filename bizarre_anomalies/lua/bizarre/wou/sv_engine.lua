@@ -1,7 +1,18 @@
 local W,C=BZ.WOU,BZ.WOUConfig
 W.events={}
 W.registry={}
+-- Common thresholds for natural, reactive and admin-tested incidents.
+local levels={
+    [20]='door_slam breaking_glass cough hand_spasm dizziness stumble falling_object rolling_object misfire',
+    [45]='weapon_jam reload_failure medicine_drop loss_of_grip weapon_drop tripping_object flying_disaster bad_landing return_to_sender grenade_slip returning_weapon loose_weapon',
+    [75]='heavy_object_fall magazine_failure weapon_failure betrayal_of_weapon unfortunate_discharge accidental_discharge friendly_fire leg_failure loss_of_balance wound_reopening',
+    [95]='road_accident chain_reaction explosive_accident blackout empty_hope steering_slip'
+}
+local minimum={}
+for n,ids in pairs(levels) do for id in ids:gmatch('%S+') do minimum[id]=n end end
 function W.Register(e)
+    e.min=assert(minimum[e.id],e.id)
+    e.tier=({[20]=1,[45]=2,[75]=3,[95]=4})[e.min]
     assert(e.id and not W.registry[e.id] and e.category and e.tier>=1 and e.tier<=4
         and e.min and e.check and e.run,'bad WOU incident')
     e.weight=e.weight or 1
@@ -38,12 +49,13 @@ function W.Allowed(a,v,now,force,reaction,urgent)
     local s=W.owners[a.owner]
     if not s or s.pairs[a.q]~=a or not W.Live(a.owner) or not W.Live(a.q)
         or not W.Authorized(s) then return false,'gone' end
+    if not force and W.Window(a,now) and reaction~='grenade' then return false,'recovery window' end
     if force and not W.Debugging() then return false,'debug disabled' end
     if not force and (not a.awakened or not a.active or a.defense>now or (not reaction and not W.Band(a.score))) then return false,'inactive' end
     if W.Forced(a.owner,now) or W.Forced(a.q,now) or W.Immobile(a.q,now)
         or v.down or (not force and not urgent and v.safe>now) then return false,'protected' end
     if (not force and not urgent and not reaction and v.gap>now) or v.running then return false,'victim cooldown' end
-    if v.pending and v.pending.a~=a then return false,'reserved' end
+    if reaction~='door' and v.pending and v.pending.a~=a then return false,'reserved' end
     return true
 end
 
@@ -58,12 +70,13 @@ end
 local function check(e,x,force)
     local a,v=x.a,x.v
     if x.exclude and x.exclude[e] then return nil,'failed validation' end
+    if not force and x.v.safe>x.now and e.tier>=2 and x.reaction~='shot' and x.reaction~='grenade' then return nil,'ragdoll recovery' end
     if not force and not x.urgent then
         local counter=x.reaction=='melee' and e.id=='loss_of_balance'
         if not counter and (e.min>a.score or W.Band(a.score).weights[e.tier]==0) then return nil,'tier' end
         if e.tier==4 and v.critical>x.now then return nil,'critical cooldown' end
         if (v.cool[e.id] or 0)>x.now or (a.cool[e.id] or 0)>x.now then return nil,'repeat cooldown' end
-        if not e.short and #v.history>=2 and v.history[1]==e.id and v.history[2]==e.id and v.last+C.RepeatGap*3>x.now then
+        if not e.short and #v.history>=2 and v.history[1]==e.id and v.history[2]==e.id then
             return nil,'repetition'
         end
     end
@@ -78,6 +91,7 @@ local function check(e,x,force)
     end
     if not ok then return nil,obj or 'context' end
     local weight=e.weight*(mul or 1)
+    if W.LastCalamity(a,x.now) and e.physical then weight=weight*4 end
     for i,id in ipairs(v.history) do
         if e.id==id then weight=weight*(i==1 and 0.15 or 0.6) end
     end
@@ -105,7 +119,7 @@ function W.Choose(x)
     a.options=debug
     for _,e in ipairs(W.events) do
         local c,reason
-        if (e.trigger and e.trigger~='landing') or e.id=='medicine_drop' then reason='reactive only' else c,reason=check(e,x) end
+        if (e.trigger and e.trigger~='landing') or e.id=='medicine_drop' or e.id=='door_slam' or e.id=='accidental_discharge' then reason='reactive only' else c,reason=check(e,x) end
         if debug then debug[#debug+1]=e.id..'='..(c and 'ok' or tostring(reason)) end
         if c then
             local g=groups[e.tier] or {items={},total=0,weight=band.weights[e.tier]}
@@ -131,36 +145,35 @@ local function remember(t,e,now)
     t.last=now
 end
 
--- First window is not a repeat interval. Keep the earliest deadline through
--- repeated hits, band changes, short aim breaks and temporary victim cooldowns.
-function W.First(a,now)
-    local deadline=now+C.FirstMin+math.random()*(C.FirstMax-C.FirstMin)
-    a.due=math.min(a.due or deadline,deadline)
-    a.first=true
-    a.waitBand=W.Band(a.score)
-end
-
 local function schedule(a,now)
     a.first=nil
     local b=W.Band(a.score)
     if not a.active or not b then a.due=nil; return end
+    if W.LastCalamity(a,now) then a.waitBand=b; a.due=now+math.Rand(C.LastMin,C.LastMax); return end
     local mul=W.Boosted(a,now) and C.Boost or 1
     a.waitBand=b
     a.due=now+math.max(C.MinGap,(b.lo+math.random()*(b.hi-b.lo))/mul)
 end
 
+function W.First(a,now)
+    if not a.due then schedule(a,now) end
+end
+
 local function execute(r,trigger)
     local a,v,e,now=r.a,r.v,r.e,CurTime()
     local ok,why=W.Allowed(a,v,now,r.force,r.reaction,r.urgent)
-    if not ok then W.Cancel(a,why); return false,why end
+    if not ok then
+        if v.pending==r then W.Cancel(a,why) end
+        return false,why
+    end
     local x=context(a,v,now,trigger)
     x.reaction=r.reaction; x.force=r.force; x.plan=r.obj; x.urgent=r.urgent
     local valid,reason=check(e,x,r.force)
     if not valid or (r.obj~=nil and r.obj~=valid.obj) or (e.trigger and trigger~=e.trigger) then
-        W.Cancel(a,reason or 'changed')
+        if v.pending==r then W.Cancel(a,reason or 'changed') end
         return false,reason or 'changed'
     end
-    W.Cancel(a)
+    if v.pending==r then W.Cancel(a) end
     v.running=true
     local success,result=pcall(e.run,x,valid.obj)
     v.running=nil
@@ -173,9 +186,10 @@ local function execute(r,trigger)
     remember(a,e,now)
     if not r.reaction then
         v.gap=now+C.MinGap
-        if e.tier==4 then v.critical=now+C.CriticalGap end
         schedule(a,now)
     end
+    if e.tier==4 then v.critical=now+C.CriticalGap end
+    if e.trigger=='shot' or e.id=='weapon_drop' or e.id=='unfortunate_discharge' or e.id=='betrayal_of_weapon' or e.id=='reload_failure' then W.Recover(a,now) end
     a.chosen=e.id
     return true
 end
@@ -209,7 +223,7 @@ end
 
 function W.Attempt(a,v,now,requested,force,reaction,actor,exclude,urgent)
     local ok,reason=W.Allowed(a,v,now,force,reaction,urgent)
-    if not ok or v.pending or W.assists[a.q] then return false,reason or 'reserved' end
+    if not ok or (v.pending and reaction~='door') or W.assists[a.q] then return false,reason or 'reserved' end
     local x=context(a,v,now,reaction)
     x.reaction=reaction; x.force=force; x.actor=actor; x.exclude=exclude; x.urgent=urgent
     local c
@@ -244,9 +258,6 @@ function W.Attempt(a,v,now,requested,force,reaction,actor,exclude,urgent)
         local ran,armed=pcall(e.arm,r)
         if not ran or not armed then W.Cancel(a,'adapter refused'); return false,'adapter refused' end
     end
-    if math.random()<C.WarningChance and (v.warn or 0)<=now then
-        W.Cue(a.q,'omen'); v.warn=now+C.AlarmGap
-    end
     return true
 end
 
@@ -273,6 +284,9 @@ function W.StepVictim(v,now)
 end
 
 function W.StepPair(a,now)
+    if a.lastEnd and now>=a.lastEnd then
+        a.lastEnd=nil; a.waitBand=nil; schedule(a,now)
+    end
     if not a.active then return end
     local band=W.Band(a.score)
     if not band then return end
@@ -284,30 +298,17 @@ function W.StepPair(a,now)
         schedule(a,now)
         a.due=math.min(old,a.due)
     end
-    local boosted=W.Boosted(a,now)
-    if a.score>=75 and (v.alarm or 0)<=now then
-        v.alarm=now+C.AlarmGap
-        if math.random()<0.22 then W.Cue(a.q,'critical') end
-    end
     if now<a.due then
-        if boosted and a.due-now<C.WorldCache then W.World(v,now,true) end
+        if W.Boosted(a,now) and a.due-now<C.WorldCache then W.World(v,now,true) end
         return
     end
     schedule(a,now)
-    if v.struck and (v.struckUntil or 0)>now and a.score>=100 and math.random()<0.15
-        and W.Attempt(a,v,now,'explosive_accident') then return end
-    local chance=(boosted or a.score>=75) and 1 or C.Chance
-    if chance>=1 or math.random()<chance then
-        local ok
-        if a.score>=75 and math.random()<0.85 then
-            -- Independent, frequent physical trouble; try feasible serious events first.
-            local ids=a.score>=95 and {'road_accident','loose_weapon','unfortunate_discharge','flying_disaster','heavy_object_fall','chain_reaction','rolling_object'} or {'flying_disaster','loose_weapon','unfortunate_discharge','chain_reaction','rolling_object'}
-            local offset=math.random(#ids)
-            for i=1,#ids do
-                ok=W.Attempt(a,v,now,ids[(offset+i-2)%#ids+1]); if ok then break end
-            end
+    if W.LastCalamity(a,now) then
+        local ids={'flying_disaster','heavy_object_fall','chain_reaction','road_accident','loose_weapon'}
+        local offset=math.random(#ids)
+        for i=1,#ids do
+            if W.Attempt(a,v,now,ids[(offset+i-2)%#ids+1]) then return end
         end
-        if not ok then ok=W.Attempt(a,v,now) end
-        if not ok then a.due=now+0.65 end
     end
+    W.Attempt(a,v,now)
 end

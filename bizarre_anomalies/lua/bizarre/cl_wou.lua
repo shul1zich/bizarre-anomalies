@@ -12,17 +12,59 @@ end
 local function clearOwner()
     owner=nil; compass=nil
     hook.Remove('HUDPaint',ID)
-    for _,k in ipairs({'ambient','grant','sense','fate'}) do stop(k) end
+    for _,k in ipairs({'mark','sense','awaken','death'}) do stop(k) end
 end
+-- Leave the command intact. Gated local HG effects and the resulting
+-- clip arrive in one ordered message, independent of observer replication.
+local guarded,raw,shootRaw,shootGuard
+local function suppress() return false end
+local function release()
+    if IsValid(guarded) and guarded.PrimaryAttack==suppress then guarded.PrimaryAttack=raw end
+    if IsValid(guarded) and guarded.Shoot==shootGuard then guarded.Shoot=shootRaw end
+    guarded=nil; raw=nil; shootRaw=nil; shootGuard=nil
+end
+local function syncGuard()
+    local p=LocalPlayer()
+    local w=active(p) and p:GetActiveWeapon()
+    if guarded~=w or guarded and (not IsValid(guarded) or guarded:GetOwner()~=p) then release() end
+    if not guarded and IsValid(w) and not w.ismelee2 and w.FireBullet and w.Shoot and w.PrimaryAttack
+        and (w.ishgweapon or w.Base=='homigrad_base' or weapons.IsBasedOn and weapons.IsBasedOn(w:GetClass(),'homigrad_base')) then
+        guarded=w; raw=rawget(w:GetTable(),'PrimaryAttack'); w.PrimaryAttack=suppress
+        -- Some derived SWEPs enter Shoot without going through PrimaryAttack.
+        local old=w.Shoot
+        shootRaw=rawget(w:GetTable(),'Shoot')
+        shootGuard=function(self,confirmed,...)
+            if not confirmed and self:GetOwner()==LocalPlayer() then return false end
+            return old(self,confirmed,...)
+        end
+        w.Shoot=shootGuard
+    end
+end
+local function gate(on)
+    release()
+    for _,name in ipairs({'Think','StartCommand'}) do
+        if on then hook.Add(name,ID..'.gate',syncGuard) else hook.Remove(name,ID..'.gate') end
+    end
+    if on then syncGuard() end
+end
+net.Receive('bz_wou_gate',function() gate(net.ReadBool()) end)
+
+local function releaseJam()
+    if jam and IsValid(jam.w) and jam.w.Reload==suppress then jam.w.Reload=jam.raw end
+    jam=nil
+    timer.Remove(ID..'.jam')
+end
+
 function W.ClearClient()
+    gate(false)
+    releaseJam()
     clearOwner()
     for k in pairs(C.Sounds) do stop(k) end
-    slow=nil; jam=nil
+    slow=nil
     hook.Remove('HG_MovementCalc_2',ID)
     hook.Remove('StartCommand',ID)
     hook.Remove('SetupMove',ID)
     timer.Remove(ID..'.slow')
-    timer.Remove(ID..'.jam')
 end
 hook.Add('PostCleanupMap',ID,W.ClearClient)
 hook.Add('ShutDown',ID,W.ClearClient)
@@ -50,6 +92,15 @@ local function updateCommands()
     else hook.Remove('StartCommand',ID); hook.Remove('SetupMove',ID) end
 end
 
+net.Receive('bz_wou_discharge',function()
+    local src,dir,snd=net.ReadVector(),net.ReadVector(),net.ReadString()
+    local personal=net.ReadBool()
+    if snd~='' then sound.Play(snd,personal and LocalPlayer():EyePos() or src,85,100,0.9) end
+    local fx=EffectData()
+    fx:SetOrigin(src); fx:SetAngles(dir:Angle()); fx:SetScale(0.65)
+    util.Effect('MuzzleFlash',fx)
+end)
+
 net.Receive('bz_wou_cue',function()
     local k=net.ReadString()
     if not C.Sounds[k] or not active(LocalPlayer()) then return end
@@ -57,7 +108,7 @@ net.Receive('bz_wou_cue',function()
     if not file.Exists('sound/bizarre_anomalies/'..path,'GAME') then return end
     stop(k)
     BZ.Audio.Play('wou_'..k,path,C.Sounds[k][2],false)
-    timer.Create(ID..'.'..k,k=='ambient' and 20 or k=='fate' and C.Fate or C.Omen,1,function() stop(k) end)
+    timer.Create(ID..'.'..k,12,1,function() stop(k) end)
 end)
 
 net.Receive('bz_wou_effect',function()
@@ -80,6 +131,7 @@ end)
 net.Receive('bz_wou_weapon',function()
     local w,ends,abort=net.ReadEntity(),net.ReadFloat(),net.ReadBool()
     local stamp,clip,chamber=net.ReadFloat(),net.ReadInt(16),net.ReadUInt(2)
+    local manual,present=net.ReadBool(),net.ReadBool()
     if not IsValid(w) then return end
     if abort then
         if w.LastReload and w.LastReload>stamp+0.02 then return end
@@ -88,16 +140,28 @@ net.Receive('bz_wou_weapon',function()
         if w.PlayAnim and w.ShouldUseFakeModel and w:ShouldUseFakeModel() then w:PlayAnim('idle',1,true) end
     end
     if w:GetOwner()~=LocalPlayer() then return end
-    do
-        w:SetClip1(clip)
-        if chamber==0 then w.drawBullet=nil else w.drawBullet=chamber==1 end
+    if present and not abort and w.PrimaryShoot and w==LocalPlayer():GetActiveWeapon() then
+        -- Only replay HG's local shot effects. Calling Shoot again would
+        -- also advance the revolver's networked drum a second time.
+        w:SetClip1(clip+1)
+        w.drawBullet=true
+        local ok,err=pcall(w.PrimaryShoot,w)
+        if not ok then ErrorNoHalt('[BZR WOU] confirmation '..tostring(err)..'\n') end
+        if not IsValid(w) then return end
     end
-    if abort then return end
-    timer.Remove(ID..'.jam')
-    jam=nil
+    w:SetClip1(clip)
+    if chamber==0 then w.drawBullet=nil else w.drawBullet=chamber==1 end
+    if abort or jam and jam.w~=w and ends<=CurTime() then return end
+    releaseJam()
     if ends>CurTime() then
         jam={w=w,ends=ends}
-        timer.Create(ID..'.jam',ends-CurTime(),1,function() jam=nil; updateCommands() end)
+        -- R must reach the server for the one-second hold. Defer local
+        -- reload prediction until the server releases this instance.
+        if manual and w.Reload then
+            jam.raw=rawget(w:GetTable(),'Reload')
+            w.Reload=suppress
+        end
+        timer.Create(ID..'.jam',ends-CurTime(),1,function() releaseJam(); updateCommands() end)
     end
     updateCommands()
 end)

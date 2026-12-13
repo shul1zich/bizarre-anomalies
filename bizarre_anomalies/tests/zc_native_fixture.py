@@ -29,4 +29,8 @@ chunks.append(glua(extract(revolver,'SWEP:ShiftDrum')).replace('function SWEP:Sh
 drop=(z/'weapons/homigrad_base/sv_drop.lua').read_text(encoding='utf-8-sig')
 source=drop.replace('local function drop(', 'function drop(')
 chunks.append(drop[drop.index('local vpang'):drop.index('local function drop')]+glua(extract(source,'drop')).replace('function drop(', 'function BZNativeDrop('))
+physiology=(z/'homigrad/organism/tier_1/sv_input.lua').read_text(encoding='utf-8-sig')
+wound=glua(extract(physiology,'hg.organism.AddWound')).replace('function hg.organism.AddWound(', 'function BZNativeAddWound(')
+# continue on the last iteration is equivalent to break in plain Lua.
+chunks.append(wound.replace('if i == 2 and not outputHole[1] then continue end','if i == 2 and not outputHole[1] then break end'))
 Path(sys.argv[2]).write_text('\n\n'.join(chunks)+'\n',encoding='utf-8')

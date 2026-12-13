@@ -113,14 +113,44 @@ receive('weapon',w,0,true,12,7,0)
 assert(w.reload==20,'stale cancellation ignored')
 receive('weapon',w,0,true,13,7,0)
 assert(not w.reload and w.clip==7 and w.drawBullet==nil)
-receive('cue','ambient')
+w.ishgweapon=true; w.GetTable=function() return w end; w.FireBullet=noop
+w.Reload=noop
+receive('weapon',w,now+8,false,13,0,2,true)
+assert(w:Reload()==false,'manual jam suppresses predicted reload')
+receive('weapon',w,0,false,13,0,2,false)
+assert(w.Reload==noop,'manual jam restores reload')
+local shots=0
+w.PrimaryAttack=function() shots=shots+1 end
+w.Shoot=w.PrimaryAttack
+receive('gate',true); w:PrimaryAttack(); w:Shoot()
+assert(shots==0,'suppress local prediction')
+w.PrimaryShoot=function(self) shots=shots+1; self.clip=self.clip-1 end
+receive('weapon',w,0,false,13,6,1,false,true)
+assert(shots==1 and w.clip==6,'one local presentation and authoritative clip')
+receive('weapon',w,now+0.55,false,13,6,1,false,false)
+assert(shots==1 and w.clip==6,'blocked attack has no local presentation')
+receive('weapon',w,0,false,13,6,1,false,false)
+receive('gate',false); w:PrimaryAttack()
+assert(shots==2 and not hooks.Think,'restore original primary')
+net.ReadVector=net.ReadString
+local audio,flash=0,0
+local ear,source,heard={},{},nil
+p.EyePos=function() return ear end
+sound={Play=function(_,pos) audio=audio+1; heard=pos end}
+util={Effect=function() flash=flash+1 end}
+function EffectData() return {SetOrigin=noop,SetAngles=noop,SetScale=noop} end
+receive('discharge',source,{Angle=noop},'test.wav',true)
+assert(audio==1 and flash==1 and heard==ear,'one personal discharge')
+receive('discharge',source,{Angle=noop},'test.wav',false)
+assert(audio==2 and flash==2 and heard==source,'one spatial discharge')
+receive('cue','mark')
 assert(not next(sounds),'missing sound')
 file.Exists=function() return true end
-receive('cue','ambient')
-assert(sounds.wou_ambient=='wou/calamity_ambient.wav')
+receive('cue','mark')
+assert(sounds.wou_mark=='wou/calamity_mark.wav')
 receive('state',false)
 assert(not next(sounds) and not hooks.HUDPaint)
-receive('cue','critical')
+receive('cue','awaken')
 receive('effect','slow',16,0.65)
 hooks.PostCleanupMap()
 assert(not next(timers) and not next(sounds) and not hooks.HG_MovementCalc_2 and not hooks.StartCommand)

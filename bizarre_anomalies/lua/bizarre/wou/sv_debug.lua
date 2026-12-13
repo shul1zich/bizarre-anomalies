@@ -44,8 +44,7 @@ command('bz_wou_status','[owner userid] [target userid]',function(args,out)
             out('owner=%d OMEN %.1f (CD %.1f) FATE %.1f (CD %.1f)',p:UserID(),remaining(s.omen,now),
                 remaining(s.omenCD,now),remaining(s.fate,now),remaining(s.fateCD,now))
             local _,mine=W.CountFlights(p)
-            out('defense attempts=%d success=%d CD=%.2f temporary=%d/%d',s.attempts,s.successes,
-                remaining(s.defenseReady,now),mine,C.TempOwner)
+            out('firearm decisions=%d denied=%d temporary=%d/%d',s.attempts,s.successes,mine,C.TempOwner)
             if target and not s.pairs[target] then out('Нет наблюдений для выбранной пары.') end
             for q,a in pairs(s.pairs) do
                 if IsValid(q) and (not target or target==q) then
@@ -70,7 +69,7 @@ command('bz_wou_status','[owner userid] [target userid]',function(args,out)
                         W.Gun(w) and w:GetPrimaryAmmoType()>=0 and tostring(q:GetAmmoCount(w:GetPrimaryAmmoType())) or '-')
                     out('requests=%d directed=%d engine_post=%d phys_setup=%d vetoes=%d ammo=%s',v.requests or 0,
                         a.requested or 0,v.enginePost or 0,v.physSetup or 0,v.vetoes or 0,a.ammo or '-')
-                    out('trigger=%s last_defense_cd=%.1f projectile=%s',a.activation or '-',remaining(s.lastReady,now),a.projectile or '-')
+                    out('trigger=%s last_remaining=%.1f projectile=%s',a.activation or '-',remaining(s.lastEnd,now),a.projectile or '-')
                     out('pending=%s selected=%s cancelled=%s history=%s',v.pending and v.pending.e.id or '-',
                         a.chosen or '-',a.cancel or '-',table.concat(a.history,', '))
                     out('reaction=%s source=%s path=%s refused=%s contacts=%d',a.reaction or '-',a.source or '-',
@@ -78,6 +77,14 @@ command('bz_wou_status','[owner userid] [target userid]',function(args,out)
                     if v.pending then out('awaiting=%s time=%.2f',v.pending.e.id,remaining(v.pending.expires,now)) end
                     for id,t in pairs(v.cool or {}) do if t>now then out('%s %.1f',id,t-now) end end
                     if a.options then out('last selection %s',table.concat(a.options,' | ')) end
+                    out('initiator=%s mark_spent=%s last_used=%s window=%.2f recovery=%.2f door=%s',
+                        a.initiator or '-',tostring(a.spent==true),tostring(a.owner.BZWOUUsedLast==true),
+                        remaining(a.window,now),remaining(a.recover,now),a.doorStatus or '-')
+                    local action=a.action
+                    local status=a.impact or (action and (action.blocked and 'blocked' or
+                        now-action.time>C.ProjectileLife and 'no confirmed hit' or 'awaiting impact') or '-')
+                    out('attack=%s result=%s gate=%s friend=%s',action and action.kind or '-',status,
+                        tostring(W.gates[q]==true),a.friendReason or '-')
                     if a.log then out('score trace %s',table.concat(a.log,' | ')) end
                 end
             end
@@ -98,10 +105,10 @@ command('bz_wou_setscore','<owner userid> <target userid> <value>',function(args
     if not a then return end
     a.score=math.Clamp(n,0,100)
     a.awakened=a.score>0; a.active=a.awakened; a.peak=a.score
-    a.defense=0; a.firstUnmarked=nil; a.firstMarked=nil; a.preview=nil
+    a.action=nil; a.defense=0; a.firstUnmarked=nil; a.firstMarked=nil; a.preview=nil
     a.hostile=CurTime(); a.attack=CurTime()+30; a.retired=nil; a.stop=nil
     if a.active then W.First(a,CurTime()) else W.StopPursuit(a,'admin reset') end
-    a.stoppedAt=nil; a.activation='admin'; a.reason='admin'
+    a.stoppedAt=nil; a.activation='admin'; a.reason='admin'; W.UpdateGate(a.q)
     out('score=%.2f pursuit=%s',a.score,tostring(a.active))
     return true
 end)
@@ -111,12 +118,12 @@ local descriptions={
     hand_spasm='целится из HG',loss_of_balance='бежит',leg_failure='в движении',
     bad_landing='в воздухе, затем приземление',wound_reopening='есть открытая рана',
     loss_of_grip='лестница или перенос предмета',blackout='уже есть кровопотеря, боль или шок',
-    steering_slip='водитель движущегося Glide',misfire='заряженный HG, следующая попытка выстрела',magazine_failure='пустой магазин',empty_hope='пустой магазин и резерв',
+    steering_slip='водитель движущегося Glide',misfire='заряженный HG, следующая попытка выстрела',magazine_failure='заряженный магазин',empty_hope='заряженный магазин, поддерживаемый резерв',
     weapon_jam='заряженный HG, следующая попытка выстрела',weapon_failure='заряженный HG, следующая попытка выстрела',
     reload_failure='идёт штатная перезарядка HG',weapon_drop='доступный предмет в инвентаре HG',
     accidental_discharge='заряженный HG, в том числе PhysBullet',
-    door_slam='открытая дверь на пути',door_impact='рядом поворотная дверь',
-    door_collapse='подходящая закрытая дверь карты',breaking_glass='рядом разрушаемое стекло',
+    door_slam='открытая дверь на пути или попытка открыть дверь',
+    breaking_glass='рядом разрушаемое стекло',
     falling_object='свободная траектория падения',heavy_object_fall='свободное место для тяжёлого предмета',
     flying_disaster='свободная дуга полёта',road_accident='ровная полоса под открытым небом',
     betrayal_of_weapon='холодное оружие HG в руках',unfortunate_discharge='заряженный HG, выпадение и выстрел',loose_weapon='свободное оружие рядом',
@@ -144,7 +151,7 @@ local function test(force)
         if not a then return end
         local v=W.Victim(a.q)
         if force and v.pending then W.Cancel(v.pending.a,'admin replacement') end
-        if force and e.category=='world' then v.cache=nil end
+        if force and (e.category=='world' or e.id=='loose_weapon') then v.cache=nil end
         local ok,why=W.Attempt(a,v,CurTime(),e.id,force,nil,actor)
         if not ok then
             if why=='execution refused' and e.category=='world' and a.pathRefusal then why=a.pathRefusal end
@@ -161,7 +168,7 @@ local function test(force)
         elseif e.physical or e.id=='loose_weapon' or e.id=='unfortunate_discharge' or e.id=='betrayal_of_weapon' then
             out('%s / %s',e.id,a.path or 'prepared')
         elseif e.id=='medicine_drop' or e.id=='weapon_drop' then out('%s / hg.drop requested',e.id)
-        else out('%s executed',e.id) end
+        elseif e.id=='door_slam' then out('door_slam waiting / open then close') else out('%s started',e.id) end
         return true
     end
 end
