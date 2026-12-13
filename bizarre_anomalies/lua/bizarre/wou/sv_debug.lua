@@ -47,12 +47,23 @@ command('bz_wou_status','[owner userid] [target userid]',function(args,out)
             out('firearm decisions=%d denied=%d temporary=%d/%d',s.attempts,s.successes,mine,C.TempOwner)
             if target and not s.pairs[target] then out('Нет наблюдений для выбранной пары.') end
             for q,a in pairs(s.pairs) do
-                if IsValid(q) and (not target or target==q) then
+                if W.Live(p) and W.Live(q) and (not target or target==q) then
                     local v=W.victims[q] or {}
                     local w=q:GetActiveWeapon()
                     out('target=%d score=%.2f pursuit=%s reason=%s gain=%s loss=%s defense=%.1f first=%s',
                         q:UserID(),a.score,tostring(a.active),a.stop or a.reason,a.lastGain or '-',a.lastLoss or '-',
                         remaining(a.defense,now),a.initiator or '-')
+                    local storm=W.LastCalamity(a,now)
+                    local nextFlight=storm and a.lastDue or a.physicalDue
+                    local why=a.stop or (storm and 'emergency' or a.intent and 'direct pursuit'
+                        or (a.breakTime or 0)>0 and 'confirming departure' or a.active and 'proximity' or 'dormant')
+                    out('passive=%s intent=%s zone=%s cause=%s break=%.1f retreat=%.1f',
+                        tostring(a.awakened==true and a.active and a.score>=20),tostring(a.intent==true),
+                        a.zone or 'awaiting scan',why,a.breakTime or 0,a.away or 0)
+                    out('normal=%s emergency=%s LAST=%.2fs physical=%s in flight=%d',
+                        a.due and 'scheduled' or 'idle',storm and 'active' or 'off',remaining(a.lastEnd,now),
+                        a.active and nextFlight and string.format('%.2fs',remaining(nextFlight,now)) or '-', W.InFlight(q))
+                    out('friendly_fire last refusal=%s last rejected ray=%s',a.friendReject or '-',a.friendRay or '-')
                     local d=W.DirectorContext(a,now)
                     out('director: %s / owner %s / physical x%.1f / visible=%s',d.mode,d.state,d.mult,tostring(a.visible))
                     out('away=%.1fs memoryFloor=%.1f conflictRemaining=%.1fs',a.away or 0,W.MemoryFloor(a),
@@ -114,11 +125,46 @@ command('bz_wou_setscore','<owner userid> <target userid> <value>',function(args
     if not a then return end
     a.score=math.Clamp(n,0,100)
     a.awakened=a.score>0; a.active=a.awakened; a.peak=a.score
-    a.away=0; a.lostSight=nil; a.due=nil; a.action=nil; a.defense=0; a.firstUnmarked=nil; a.firstMarked=nil; a.preview=nil
+    a.breakTime=0; a.escape=0; a.travel=0; a.escaped=nil; a.ownerClosed=nil; a.physicalDue=nil; a.physicalBand=nil
+    a.away=0; a.due=nil; a.action=nil; a.defense=0; a.firstUnmarked=nil; a.firstMarked=nil; a.preview=nil
     a.hostile=CurTime(); a.attack=CurTime()+30; a.retired=nil; a.stop=nil
     if a.active then W.First(a,CurTime()) else W.StopPursuit(a,'admin reset') end
     a.stoppedAt=nil; a.activation='admin'; a.reason='admin'; W.UpdateGate(a.q)
     out('score=%.2f pursuit=%s',a.score,tostring(a.active))
+    return true
+end)
+
+command('bz_wou_force_last','<owner userid> <target userid>',function(args,out)
+    if #args~=2 then return end
+    local a=pair(args,out,true)
+    if not a then return end
+    local now=CurTime()
+    if a.owner.BZWOUUsedLast or W.LastCalamity(a,now) then
+        out('LAST already used this life'); return true
+    end
+    if W.Forced(a.owner,now) or W.Forced(a.q,now) then out('External control'); return true end
+    -- The same per-life latch, enrollment and deadline as a native finisher.
+    if not W.Emergency(a,now,true) then out('LAST refused'); return true end
+    a.active=true; a.awakened=true; a.dormant=nil; a.retired=nil; a.stoppedAt=nil
+    a.score=100; a.peak=100; a.hostile=now; a.away=0; a.breakTime=0; a.defense=0
+    a.escaped=nil; a.ownerClosed=nil; a.escape=0; a.travel=0; a.stop=nil; a.activation='admin LAST'
+    W.UpdateGate(a.q)
+    out('LAST CALAMITY %.1fs',remaining(a.lastEnd,now))
+    return true
+end)
+
+command('bz_wou_director_stats','<owner userid> <target userid>',function(args,out)
+    if #args~=2 then return end
+    local a=pair(args,out,false)
+    if not a then return end
+    local t=W.Totals(a)
+    out('DIRECTOR STATISTICS / LAST 60 SECONDS')
+    out('Scheduled=%d Successful=%d Failed candidates=%d Fallback attempts=%d Successful fallbacks=%d',
+        t.scheduled or 0,t.success or 0,t.failed or 0,t.fallback or 0,t.fallbackSuccess or 0)
+    out('Physical launches=%d Contacts=%d Near misses=%d Existing=%d Temporary=%d Chain links=%d Protected=%.2fs',
+        t.launches or 0,t.contacts or 0,t.near or 0,t.existing or 0,t.temporary or 0,t.links or 0,t.protected or 0)
+    for k,n in pairs(t) do if k:sub(1,7)=='reject/' then out('%s: %d',k:sub(8),n) end end
+    out('FRIENDLY FIRE rolls=%d passed=%d last=%s refusal=%s',t.rolls or 0,t.passed or 0,a.friendReason or '-',a.friendReject or a.friendRay or '-')
     return true
 end)
 

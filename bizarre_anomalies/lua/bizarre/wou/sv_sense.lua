@@ -443,12 +443,12 @@ local function signs(a,f,o,now,dt)
     local closing=t.dist and (t.dist-dist)/math.max(0.01,dt) or 0
     local retreat=f.speed>C.MinSpeed and f.dir:Dot(towards)<-0.25 and (not t.dist or closing< -C.Closing)
     local visible=false
-    local occluded=false
-    if ((advancing or f.armed) and facing>C.LookDot) or (a.awakened and dist>C.Near and dist<=C.Near*2) then
+    local uncertain=false
+    if ((advancing or f.armed) and facing>C.LookDot) then
         if W.traces<C.SightBudget then
             W.traces=W.traces+1
             visible=direct(f.p,o.p,f.src,o.pos)
-            occluded=not visible
+        else uncertain=true
         end -- A missed sight sample cannot erase known hostility or proximity.
     end
     local aim=false
@@ -482,8 +482,9 @@ local function signs(a,f,o,now,dt)
     end
     t.lastDir=o.speed>=C.MinSpeed and o.dir or nil
     t.dist=dist
-    return {distance=dist,weapon=f.w,occluded=occluded,visible=visible,aim=aim,moving=advancing and facing>C.LookDot,
-        retreat=retreat,closing=closing>C.Closing,focus=facing>0.965,
+    return {distance=dist,weapon=f.w,uncertain=uncertain,visible=visible,aim=aim,moving=advancing and facing>C.LookDot,
+        retreat=retreat,outward=math.max(0,-f.dir:Dot(towards)*f.speed),
+        followed=o.speed>C.MinSpeed and o.dir:Dot(towards)<-0.45,closing=closing>C.Closing,focus=facing>0.965,
         intercept=o.speed<30 or f.dir:Dot(o.dir)<0.55,
         matched=t.repeated and now-t.repeated<C.HistorySeconds,
         returned=t.returned and now-t.returned<C.HistorySeconds}
@@ -510,7 +511,7 @@ function W.Scan(now,dt)
                     if a then
                         local x
                         if f.disabled or f.blocked or o.blocked then x={blocked='control',weapon=f.w}
-                        elseif near or a.active then x=signs(a,f,o,now,dt)
+                        elseif near or a.awakened then x=signs(a,f,o,now,dt)
                         else x={weapon=f.w,distance=(o.pos-f.pos):Length(),retreat=true} end
                         W.StepIntent(a,x,now,dt)
                         local v=W.victims[q]

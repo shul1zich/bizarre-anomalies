@@ -159,14 +159,31 @@ function W.StepDoors(now)
             W.doorJobs[e]=nil; v.slam=nil
             v.doorCD=v.doorCD or setmetatable({},{__mode='k'})
             v.doorCD[e]=now+C.DoorGap
-            -- SetVelocity is additive on players. Cancel approach speed
-            -- before the small backwards impulse; never launch a ragdoll.
+            -- Same native body handoff as DOOR PARADOX. Physics is
+            -- touched here in Tick only after a confirmed closing transition.
             local approach=a.q:GetVelocity():Dot(j.dir)
-            if approach> -80 and BZ.Body(a.q)==a.q then
-                local push=math.Clamp(approach+125,0,350)
-                a.q:SetVelocity(j.dir*(-push)+Vector(0,0,28))
+            local impulse=j.dir*(-math.Clamp(approach+125,0,350))+Vector(0,0,28)
+            local body
+            if not a.q:IsBerserk() and BZ.ZCity then
+                body=BZ.ZCity.Fake(a.q)
+                if not IsValid(body) and hg.Fake and W.Live(a.q) and not W.Immobile(a.q,now) then
+                    hg.Fake(a.q,nil,true)
+                    body=a.q.FakeRagdoll
+                end
             end
-            a.doorStatus='closing / push'
+            if IsValid(body) then
+                for i=0,body:GetPhysicsObjectCount()-1 do
+                    local ph=body:GetPhysicsObjectNum(i)
+                    if IsValid(ph) then ph:AddVelocity(impulse) end
+                end
+                W.Protect(a.q,now,true)
+                a.doorStatus='closing / native fall'
+            elseif BZ.Body(a.q)==a.q then
+                a.q:SetVelocity(impulse)
+                a.doorStatus='closing / push'
+            end
+            W.RecordOutcome(v,'balance',now)
+            W.Stat(a,'success')
         elseif (state=='open' or state=='opening') and (not j.sent or now>=j.retry) then
             -- A rotating door may ignore Close while opening. Retry only
             -- until the state changes or the bounded job expires.
@@ -248,7 +265,7 @@ W.Register{id='explosive_accident',category='world',cooldown=60,weight=0.12,
         if not IsValid(e) or (x.v.struckUntil or 0)<x.now then return false,'no recent impact on map explosive' end
         if not explosive(e) or fixed(e) or e:Health()<=0 or e:GetName()~=''
             or (hg.expItems and hg.expItems[e:GetModel()]) then return false,'unsafe or unsupported explosive' end
-        local pt=k==kind and nearby(e,x)
+        local pt=nearby(e,x)
         if not pt or pt:DistToSqr(x.pos)>130^2 then return false,'explosive obstructed or distant' end
         for _,other in ipairs(ents.FindInSphere(pt,640)) do
             if other~=e and other~=x.p and (other:IsPlayer() or other:IsNPC() or other:IsVehicle() or other:IsRagdoll()

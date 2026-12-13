@@ -224,6 +224,7 @@ local function input(t,pressed,reload)
     t.keys[IN_ATTACK]=pressed; t.keys[IN_RELOAD]=reload
     local cmd={KeyDown=function(_,k) return t.keys[k] end,RemoveKey=function(_,k) t.keys[k]=false end}
     hook.Run('StartCommand',t,cmd)
+    if t==other then hook.Run('Tick') end
 end
 local s=reset(); local a=mark(s)
 check(a.score==0 and not a.active and not a.awakened and W.Marked(a,now),'silent mark')
@@ -233,12 +234,12 @@ input(q,true); gun:PrimaryAttack()
 check(gun.clip==0 and gun.click and a.score==60 and a.awakened,'marked first native shot blocked')
 now=now+1; W.UpdateEffects(W.Victim(q),now); input(q,false); W.Aggression(a,false,'shot',now)
 check(a.score==70 and a.peak==70,'repeat attack +10')
-now=now+1; W.StepIntent(a,{retreat=true},now,1)
-check(a.score==67 and not a.active and a.retired,'retreat decay')
+now=now+3; W.StepIntent(a,{retreat=true,distance=1900},now,3)
+check(a.score==61 and not a.active and a.retired,'retreat decay')
 W.StepIntent(a,{weapon=gun,retreat=true},now+15,15)
-check(a.score==22,'gradual decay')
+check(a.score==16,'gradual decay')
 W.StepIntent(a,{weapon=gun,visible=true,moving=true,closing=true,focus=true},now+16,1)
-check(eq(a.score,70*(1-16/60)+2) and a.active,'return restores only faded memory plus chase')
+check(eq(a.score,70*(1-18/60)+2) and a.active,'return restores only faded memory plus chase')
 s=reset(); input(q,true); gun:PrimaryAttack()
 a=s.pairs[q]; check(a and a.awakened and a.score==60 and gun.clip==7 and not gun.click,'unmarked first native shot goes through')
 s=reset(); a=mark(s); W.Aggression(a,true,'shot',now); check(a.score==20 and not s.mark,'initiator'); W.Aggression(a,false,'shot',now)
@@ -428,7 +429,7 @@ check(a.active and a.due,'rising reschedules incidents')
 now=now+20; W.StepIntent(a,{distance=300,weapon=gun},now,1)
 check(a.active and a.score>=75,'brief stop near owner does not retire curse after attack timer')
 W.StepIntent(a,{retreat=true,distance=850},now+1,1)
-check(not a.active and a.retired,'genuine retreat still stops pursuit')
+check(a.active and not a.retired,'short withdrawal inside the zone stays dangerous')
 -- Forced ammo changes synchronize the actual revolver cylinder in addition to Clip1.
 s=reset(); gun.Drum={1,1,1,1,0,-1}; gun.clip=4; gun.SendDrum=function(self) self.drumSent=true end
 force('magazine_failure'); input(q,true)
@@ -700,14 +701,85 @@ do
     check(a.links==1 and chain.tries==1,'failed route costs one try, not a link')
     util.TraceHull=hull
     hg.Fake(q,nil,true)
-    for i=1,5 do now=now+.55; W.StepChains(now) end
-    check(a.links==a.goal and a.links>=3 and a.links<=4 and not W.chains[q],'bounded successful sequence after fall')
+    for i=1,10 do now=now+.55; W.StepChains(now) end
+    check(a.links==a.goal and a.links>=4 and a.links<=6 and not W.chains[q],'bounded successful sequence after fall')
     check((generated[#generated].pos-q.pos):Length2D()>120,'later objects miss downed target')
     v=prepare(); check(W.Attempt(a,v,now,'chain_reaction'),'start cancellable chain')
     hook.Run('DoPlayerDeath',p)
     old=#generated; now=now+1; W.StepChains(now)
     check(#generated==old and not next(W.chains) and not next(W.flights),'no new links on owner death')
     ents.Create=factory
+    -- Physical selection must not pay for all possible trajectories.
+    v=prepare()
+    local before=W.paths
+    local x={a=a,v=v,p=q,o=q.organism,w=gun,now=now,ground=true,speed=0,vel=q.vel,
+        pos=q.pos,body=q,director=W.DirectorContext(a,now),onlyPhysics=true}
+    check(W.Choose(x) and before==W.paths,'shortlist without tracing paths')
+    local oldRandom=math.random
+    math.random=function(n) return n and 1 or 0 end
+    local ceiling=util.TraceHull
+    util.TraceHull=function(t)
+        if t.endpos.z-t.start.z>120 then return {StartSolid=true} end
+        return {Hit=false}
+    end
+    -- Force random draw to the first tier. A blocked overhead route must
+    -- give way to a different incident in the same decision.
+    check(W.Attempt(a,v,now,nil,false,'physical'),'local geometry refusal fallback')
+    local report=W.Totals(a)
+    check(report.failed and report.fallbackSuccess==1 and report.launches==1,'one real fallback counted')
+    math.random=oldRandom
+    v=prepare()
+    local count=0
+    util.TraceHull=function() count=count+1; return {StartSolid=true} end
+    a.physicalDue=now; a.physicalBand=5; a.due=now+9
+    W.StepPair(a,now)
+    check(a.physicalDue==now+C.Retry and count>0 and count<=C.MaxPaths*5 and not W.Totals(a).success,'bounded failed physical search')
+    util.TraceHull=ceiling
+    force('misfire')
+    now=now+.41; W.StepPair(a,now)
+    check(v.pending and W.Totals(a).launches==1 and a.physicalDue>now+1.4,'pending reaction independent of physical clock')
+    W.CleanupFlights()
+    v=prepare()
+    cmds.bz_wou_setscore(nil,nil,{'1','2','100'})
+    check(not s.lastEnd and not p.BZWOUUsedLast,'setscore cannot invoke LAST')
+    cmds.bz_wou_force_last(q,nil,{'1','2'})
+    check(not s.lastEnd,'admin required for LAST')
+    debugOn=false
+    cmds.bz_wou_force_last(nil,nil,{'1','2'})
+    check(not s.lastEnd,'debug required for LAST')
+    debugOn=true
+    cmds.bz_wou_force_last(nil,nil,{'1','2'})
+    local start=now
+    check(s.lastEnd==start+12 and a.lastDue==now and W.DefenseChance(a,now)==1,'debug invokes actual LAST')
+    v.hardUntil=now+8; v.critical=now+20; v.gap=now+8
+    for _,e in ipairs(W.events) do v.cool[e.id]=start+15 end
+    for i=0,59 do
+        now=start+i*.2
+        if i==4 then
+            cmds.bz_wou_force_last(nil,nil,{'1','2'})
+            check(s.lastEnd==start+12,'LAST cannot be extended')
+            hg.Fake(q)
+        end
+        if i==30 then q.FakeRagdoll=nil; hook.Run('Fake Up',q) end
+        W.PhysicsTick(); W.StepChains(now); W.Tick()
+        if i==0 then check(#W.flights==1 and a.lastDue>now and a.lastDue<=now+1,'immediate emergency launch') end
+        if i==25 then check((W.Totals(a).launches or 0)>3,'scenic flights continue while down') end
+        check(W.InFlight(q)<=C.TargetFlights and #W.flights<=C.LastFlights,'emergency limits')
+    end
+    now=start+12; W.StepPair(a,now); W.StepChains(now)
+    local endCount=W.Totals(a).launches
+    check(endCount>=8 and not a.lastDue and not a.lastEnd and W.DefenseChance(a,now)==.6,'storm ends on time with normal defense')
+    cmds.bz_wou_director_stats(nil,nil,{'1','2'})
+    cmds.bz_wou_status(nil,nil,{'1','2'})
+    now=now+61; check(not next(W.Totals(a)),'stats expire')
+    s=reset(); p.organism.blood=2400
+    input(q,true)
+    a=s.pairs[q]; check(a and a.lastDue==now and a.score==100 and a.hits==0,'native intent before impact')
+    W.StepPair(a,now)
+    check((W.Totals(a).launches or 0)==1,'natural activation runs same scheduler')
+    hook.Run('DoPlayerDeath',p)
+    check(not next(W.flights) and not next(W.chains) and not timers['BZ.WOU'],'LAST owner death teardown')
+    p.organism.blood=5000
 end
 ents.Create=realCreate
 if BZNativeDrop then
@@ -885,7 +957,7 @@ do
     check(W.Window(a,now) and a.window==now+2,'delayed ready weapon receives a full window')
     now=now+2; check(not W.Window(a,now),'delayed window expires normally')
     s=reset(); a=W.Pair(s,q); W.Aggression(a,false,'shot',now)
-    W.StepIntent(a,{retreat=true},now+1,1)
+    W.StepIntent(a,{retreat=true,distance=2100},now+3,3)
     W.StepIntent(a,{retreat=true},now+182,1)
     check(a.score==0 and not a.awakened and not W.gates[q],'memory expiry clears eligibility')
     -- Door completion requires observed movement, never merely Fire(Close).
@@ -917,6 +989,23 @@ do
     check(not W.doorJobs[door],'door-specific cooldown')
     now=now+16; q.vel=Vector(80,0,0); W.CheckDoors(now)
     check(door.requests==2,'approach open door after cooldown')
+    -- Test native body handoff as well as fallback on unsupported rigs.
+    local previous=BZ.ZCity
+    local pushes={}
+    BZ.ZCity={Fake=function(player)
+        hg.Fake(player)
+        local body=player.FakeRagdoll
+        body.GetPhysicsObjectCount=function() return 3 end
+        body.GetPhysicsObjectNum=function() return {valid=true,AddVelocity=function(_,vec) pushes[#pushes+1]=vec end} end
+        return body
+    end}
+    door.n=3; W.StepDoors(now+.2)
+    check(q.FakeRagdoll and #pushes==3 and pushes[1].x<0 and pushes[1]:Length()<355,'door native bounded ragdoll')
+    q.FakeRagdoll=nil; hook.Run('Fake Up',q)
+    secondDoor.n=2
+    W.Used(q,secondDoor); W.CheckDoors(now+.3)
+    check(not W.doorJobs[secondDoor],'another door cannot chain fake after rising')
+    BZ.ZCity=previous
     objects={}; q.SetVelocity=nil
 end
 do
@@ -1011,9 +1100,9 @@ do
     check(W.DirectorContext(a,now).mult==4,'LAST modifier never stacks')
     p.keys={}; p.organism.blood=5000
     s=reset(); a=mark(s); input(q,true); input(q,false)
-    p.pos=Vector(1500,0,0); q.look=Vector(-1,0,0)
-    for i=1,61 do now=now+1; W.Scan(now,1)
-        if i==30 then check(eq(W.MemoryFloor(a),30),'half minute floor') end
+    p.pos=Vector(2100,0,0); q.look=Vector(-1,0,0)
+    for i=1,64 do now=now+1; W.Scan(now,1)
+        if i==32 then check(eq(W.MemoryFloor(a),30),'half minute floor') end
     end
     check(a.retired and a.score==0 and a.awakened and W.MemoryFloor(a)==0 and a.spent,'separate memory and spent mark')
     W.Aggression(a,false,'shot',now)
@@ -1064,6 +1153,97 @@ do
     math.random=function(n) return n and 1 or .99 end
     input(other,false); math.random=savedRandom
     check(g.clip==7,'LAST guaranteed friendly opportunity')
+    -- Detection uses the server Tick hook with no StartCommand or equipment event.
+    v=pursuit(75); g=third(false)
+    local priorTransform=LocalToWorld
+    if BZNativeTrace then
+        LocalToWorld=function(_,_,origin,angle) return origin,angle end
+        g.GetTrace=BZNativeTrace
+        g.GetWeaponEntity=function() return g end
+        g.WorldModel_Transform=function() return other:GetShootPos(),{Forward=function() return other.look end} end
+    end
+    force('misfire')
+    local reserved=v.pending
+    local normal,physical=a.due,a.physicalDue
+    v.hardUntil=now+3
+    math.random=function(n) return n and 1 or .39 end
+    g.reload=now+1; hook.Run('Tick')
+    check(not W.Totals(a).rolls and g.clip==8,'not ready never consumes a roll')
+    g.reload=nil
+    local clearRay=trace
+    trace=function(t) return {Hit=true,HitWorld=true,HitPos=t.start} end
+    now=now+.16; hook.Run('Tick')
+    check(not W.Totals(a).rolls,'obstacle does not count as a muzzle opportunity')
+    trace=clearRay; now=now+.16; hook.Run('Tick')
+    check(g.clip==7 and g.bullets==1 and W.Totals(a).rolls==1,'independent natural shot without commands')
+    check(v.pending==reserved and a.due==normal and a.physicalDue==physical,'preserve pending slot and both timers')
+    check(a.friendReason:find('40%%') and a.friendReason:find('muzzle confirmed'),'FF stage diagnostics')
+    if BZNativeTrace then check(g.cache_trace and g.cache_trace[1].Entity==q,'HG refreshed actual trace') end
+    LocalToWorld=priorTransform
+    math.random=savedRandom
+    for _,row in ipairs({{44,0},{45,.15},{74,.15},{75,.4},{84,.4},{85,.6},{94,.6},{95,.75},{100,.75}}) do
+        v=pursuit(row[1]); g=third(false)
+        math.random=function(n) return n and 1 or row[2]+.001 end
+        for i=1,10 do now=now+.16; hook.Run('Tick') end
+        check(g.clip==8 and (W.Totals(a).rolls or 0)==(row[1]<45 and 0 or 1),'single roll boundary '..row[1])
+        math.random=savedRandom
+    end
+    v=pursuit(95); g=third(false); W.Conflict(q,other,now)
+    hook.Run('Tick')
+    check(g.clip==8 and not W.Totals(a).rolls,'exclude recent conflict')
+    v=pursuit(95); g=third(false)
+    local extra=make(42,250)
+    check(W.Give(extra),'second owner for same opportunity')
+    cmds.bz_wou_setscore(nil,nil,{'42','2','45'})
+    local lower=W.owners[extra].pairs[q]
+    math.random=function(n) return n and 1 or .6 end
+    hook.Run('Tick')
+    check(g.clip==7 and W.Totals(a).rolls==1 and not W.Totals(lower).rolls,'highest eligible owner, one shared sight episode')
+    math.random=savedRandom
+    hook.Run('PlayerDisconnected',extra)
+    list[#list]=nil
+    v=pursuit(100); g=third(false)
+    local budget=C.FriendSightBudget
+    C.FriendSightBudget=1
+    local first=make(51,200)
+    first:Give('gun')
+    list[3],list[4]=list[4],list[3]
+    local firstRay=trace
+    trace=function(t)
+        if t.filter[1]==first then return {Hit=false} end
+        return firstRay(t)
+    end
+    math.random=function(n) return n and 1 or .4 end
+    hook.Run('Tick')
+    check(g.clip==8,'scanner respects strict one-actor budget')
+    now=now+.16; hook.Run('Tick')
+    check(g.clip==7,'rotation prevents later actor starvation')
+    C.FriendSightBudget=budget; math.random=savedRandom
+    list[3]=other; list[4]=nil
+    v=pursuit(95); q.active=nil; q.look=Vector(-1,0,0)
+    trace=function() return {Hit=true,HitWorld=true} end
+    for i=1,60 do now=now+.2; W.Scan(now,.2) end
+    check(a.zone=='inside' and a.active and a.score==95 and not a.intent,'idle hidden cursed player stays exposed')
+    p.pos=Vector(1400,0,0); now=now+.2; W.Scan(now,.2)
+    check(a.zone=='transition' and a.active,'transition holds existing conflict')
+    p.pos=Vector(1870,0,0); now=now+.2; W.Scan(now,.2)
+    p.pos=Vector(1780,0,0); now=now+.2; W.Scan(now,.2)
+    check(a.zone=='outside' and a.active,'boundary hysteresis with confirmation')
+    p.pos=Vector(2200,0,0)
+    for i=1,16 do now=now+.2; W.Scan(now,.2) end
+    check(a.retired and a.score<95,'real departure confirmed')
+    p.pos=Vector(650,0,0); now=now+.2; W.Scan(now,.2)
+    check(a.active and a.away==0,'short return interrupts fading')
+    v=pursuit(100)
+    q.vel=Vector(-240,0,0); p.vel=q.vel; q.look=Vector(-1,0,0)
+    for i=1,33 do
+        now=now+.2; q.pos=q.pos+q.vel*.2; p.pos=p.pos+p.vel*.2
+        W.Scan(now,.2)
+    end
+    check(a.retired and a.escaped and a.score<100,'owner tailing a retreat cannot sustain curse')
+    q.vel=Vector(); p.vel=Vector()
+    now=now+.2; W.Scan(now,.2)
+    check(a.retired,'owner approaching cannot reacquire escaped runner')
     s=reset(); hook.Run('PlayerSpawn',p)
     local start=#sent
     check(W.Give(p) and W.Give(p),'repeat grant')
@@ -1097,4 +1277,4 @@ do
 
 end
 W.Reset(); check(not next(W.owners) and not next(W.bursts) and not next(W.redirects),'cleanup')
-print('WOU v0.12.10 checks passed:',n,nativeFixture and '(Z-City source fixture: shooting, Throw, CustomAttack2, ammo Use, drop, revolver, AddWound)' or '(mock)')
+print('WOU v0.12.11 checks passed:',n,nativeFixture and '(Z-City source fixture: GetTrace, shooting, Throw, CustomAttack2, ammo Use, drop, revolver, AddWound)' or '(mock)')

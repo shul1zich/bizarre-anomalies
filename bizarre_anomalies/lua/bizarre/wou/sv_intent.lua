@@ -61,7 +61,7 @@ function W.StopPursuit(a,reason)
     a.active=false
     a.boost=nil
     a.due=nil
-    a.waitBand=nil
+    a.waitBand=nil; a.physicalDue=nil; a.physicalBand=nil; a.lastDue=nil
     a.first=nil
     a.attack=0
     a.lastContact=nil
@@ -93,7 +93,7 @@ local function resume(a,now)
     change(a,math.max(0,W.MemoryFloor(a)-a.score),'return',now)
     -- A second short retreat cannot recover an already forgotten peak.
     a.peak=a.score
-    a.away=0; a.lostSight=nil
+    a.away=0; a.breakTime=0; a.escape=0; a.travel=0; a.escaped=nil; a.ownerClosed=nil
 end
 
 function W.Aggression(a,byOwner,kind,now,record,criticalBefore)
@@ -141,6 +141,7 @@ function W.Aggression(a,byOwner,kind,now,record,criticalBefore)
         if a.retired and a.awakened then
             resume(a,now)
         end
+        a.breakTime=0; a.escape=0; a.travel=0; a.escaped=nil; a.ownerClosed=nil
         a.action=record
         a.awakened=true; a.dormant=nil; a.initiator=a.initiator or 'pursuer'
         a.hostile=now; a.attack=now+C.Aggression; a.active=true; a.retired=nil
@@ -175,38 +176,53 @@ function W.StepIntent(a,x,now,dt)
     a.distance=x.distance
     a.visible=x.visible
     if now-(a.stoppedAt or a.hostile)>C.Memory and not a.active then
-        a.awakened=nil; a.ownerStarted=nil; a.initiator=nil; a.peak=nil; a.action=nil; a.awaitReady=nil; a.recover=nil; a.window=nil; a.away=0; a.lostSight=nil
+        a.awakened=nil; a.ownerStarted=nil; a.initiator=nil; a.peak=nil; a.action=nil; a.awaitReady=nil; a.recover=nil; a.window=nil; a.away=0; a.breakTime=0; a.escape=0; a.travel=0; a.escaped=nil; a.ownerClosed=nil
         a.score=0; a.reason='forgotten'; a.preview=nil; W.UpdateGate(a.q); return
     end
     if not a.awakened then return end
+    local distance=x.distance or math.huge
+    local old=a.zone
+    if distance<=C.ZoneInner or old=='inside' and distance<C.ZoneInner+C.ZoneMargin then
+        a.zone='inside'
+    elseif distance>C.ZoneOuter or old=='outside' and distance>C.ZoneOuter-C.ZoneMargin then
+        a.zone='outside'
+    else a.zone='transition' end
+    local chase=x.visible and x.moving and (x.closing or x.focus)
+    local intent=x.aim or chase
+    a.intent=intent or false
     if W.LastCalamity(a,now) then return end
-    local far=(x.distance or math.huge)>C.Near*2
-    local pursuing=x.visible and x.moving and (x.closing or x.focus)
-    if x.occluded then a.lostSight=a.lostSight or now else a.lostSight=nil end
-    local lost=a.lostSight and now-a.lostSight>=2 and (x.distance or 0)>C.Near
-    local withdrawing=not x.aim and not pursuing and now-a.hostile>C.Lost
-    local away=withdrawing and (far or lost) and (x.retreat or not x.visible or not x.focus)
-    a.away=away and math.min(C.FadeTime,(a.away or 0)+dt) or (a.retired and a.away or 0)
-    if withdrawing and (x.retreat or away) then
-        a.retired=true; W.StopPursuit(a,'retreat'); change(a,-C.Decay*dt,'retreat',now); return
+    if x.uncertain and not intent then return end
+    -- A retreat is measured against the runner's own travel as well as range.
+    -- A following owner cannot keep a fleeing player cursed by matching speed.
+    if not intent and x.followed and (x.outward or 0)>C.MinSpeed then
+        a.escape=(a.escape or 0)+dt
+        a.travel=(a.travel or 0)+math.min(440,x.outward)*dt
+        if a.escape>=C.EscapeTime and a.travel>=C.ZoneInner then a.escaped=true end
+    else a.escape=0; a.travel=0 end
+    local leaving=not intent and (a.zone=='outside' or a.escaped)
+    if a.retired then
+        if x.followed and not x.moving then a.ownerClosed=true end
+        local returned=distance<=C.ZoneInner and not a.escaped and (not a.ownerClosed or x.moving)
+        if intent or returned or a.escaped and x.moving and x.closing then
+            resume(a,now)
+            a.retired=nil; a.stoppedAt=nil; a.active=true; W.First(a,now)
+        end
+    elseif leaving then
+        a.breakTime=math.min(C.BreakTime,(a.breakTime or 0)+dt)
+        if (a.breakTime>=C.BreakTime or a.escaped) and now-a.hostile>=C.BreakTime then
+            a.retired=true; W.StopPursuit(a,'retreat')
+        end
+    else a.breakTime=0 end
+    if a.retired then
+        a.away=math.min(C.FadeTime,(a.away or 0)+dt)
+        change(a,-C.Decay*dt,'retreat',now)
+        return
     end
-    local close=x.distance and x.distance<=C.Near*2
-    if a.retired and (x.aim or pursuing or (close and x.moving and x.closing)) then
-        resume(a,now)
-        a.retired=nil; a.stoppedAt=nil; a.active=true; W.First(a,now)
-    end
-    if a.retired and not far and not lost then
-        if (a.away or 0)>0 then a.peak=math.max(a.score,W.MemoryFloor(a)); a.away=0 end
-    end
-    if not a.retired and (a.attack>now or x.aim or pursuing or close) then
-        a.active=true; a.stop=nil; a.stoppedAt=nil
-        local rate=(x.aim and C.AimRate or 0)+(pursuing and C.ChaseRate or 0)
-        if rate>0 then change(a,rate*dt,'pursuit',now) end
-        a.peak=math.max(a.peak or 0,a.score)
-    else
-        if a.active then W.StopPursuit(a,'disengaged') end
-        a.retired=true; change(a,-C.Decay*dt,'disengaged',now)
-    end
+    a.active=true; a.stop=nil; a.stoppedAt=nil
+    a.away=0
+    local rate=(x.aim and C.AimRate or 0)+(chase and C.ChaseRate or 0)
+    if rate>0 then change(a,rate*dt,'pursuit',now) end
+    a.peak=math.max(a.peak or 0,a.score)
 end
 
 function W.Boosted(a,now)
@@ -223,6 +239,7 @@ function W.MarkFate(s,now)
     for _,a in pairs(s.pairs) do
         if W.Eligible(a,now) then
             a.boost=s.fate
+            if a.physicalDue and a.physicalDue>now then a.physicalDue=now+(a.physicalDue-now)/C.Boost end
             if not a.first and a.due and a.due>now then a.due=now+(a.due-now)/C.Boost end
         end
     end

@@ -32,7 +32,7 @@ function W.Emergency(a,now,criticalBefore)
     end
     if (s.lastEnd or 0)<=now then return false end
     if a.lastEnd~=s.lastEnd then
-        a.lastEnd=s.lastEnd; a.due=now+math.Rand(C.LastMin,C.LastMax); a.first=true
+        a.lastDue=now; a.lastEnd=s.lastEnd; a.due=now+math.Rand(C.LastMin,C.LastMax); a.first=true
         a.recover=nil; a.window=nil; a.awaitReady=nil
     end
     return true

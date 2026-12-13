@@ -183,15 +183,20 @@ assert(shown==4,'stale acknowledgement after map cleanup')
 local c={n=1,angle={p=0,y=0},CommandNumber=function(self) return self.n end,
     GetViewAngles=function(self) return self.angle end,SetViewAngles=function(self,v) self.angle=v end}
 for _,mode in ipairs({'hand_spasm','dizziness'}) do
-    local duration=mode=='hand_spasm' and 2 or 3.6
+    local duration=mode=='hand_spasm' and 2 or 5
     receive('effect',mode,now+duration,duration)
     now=now+.45
     hooks.CreateMove(c)
+    if mode=='dizziness' then
+        local view={angles={r=0}}
+        hooks.PostPostHGCalcView(p,view)
+        assert(math.abs(view.angles.r)>2 and math.abs(view.angles.r)<10,'camera roll on HG normal view')
+    end
     local offset=c.angle.y
     assert(math.abs(offset)>.05 and math.abs(offset)<3,'bounded visible command drift')
     hooks.CreateMove(c); assert(c.angle.y==offset,'prediction replay')
     receive('effect',mode,0,0)
-    assert(not hooks.CreateMove and not timers['BZ.WOU.symptom'],'early symptom cancellation')
+    assert(not hooks.PostPostHGCalcView and not hooks.PostHGCalcView and not hooks.CreateMove and not timers['BZ.WOU.symptom'],'early symptom cancellation')
     c.n=c.n+1; c.angle={p=0,y=0}
 end
 receive('effect','blackout',now+1.25,1.25)

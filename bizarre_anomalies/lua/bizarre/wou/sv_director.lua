@@ -1,5 +1,47 @@
--- One decision snapshot, shared across every candidate in the draw.
 local W,C=BZ.WOU,BZ.WOUConfig
+-- Per-pair second buckets. No retained entity handles or per-event timers.
+function W.Stat(a,key,amount)
+    local t=math.floor(CurTime())
+    local index=t%60+1
+    a.stats=a.stats or {}
+    local b=a.stats[index]
+    if not b or b.second~=t then b={second=t}; a.stats[index]=b end
+    b[key]=(b[key] or 0)+(amount or 1)
+end
+function W.Totals(a)
+    local totals={}
+    local cutoff=math.floor(CurTime())-60
+    for _,b in pairs(a.stats or {}) do
+        if b.second>cutoff then
+            for key,n in pairs(b) do
+                if key~='second' then totals[key]=(totals[key] or 0)+n end
+            end
+        end
+    end
+    return totals
+end
+
+local outcomes={
+    stumble='balance',loss_of_balance='balance',bad_landing='balance',leg_failure='balance',door_slam='balance',
+    medicine_drop='loss',weapon_drop='loss',unfortunate_discharge='loss',loss_of_grip='loss',
+    dizziness='orientation',hand_spasm='orientation',blackout='balance',
+    loose_weapon='impact',friendly_fire='impact',accidental_discharge='impact'
+}
+function W.Outcome(e)
+    return outcomes[e.id] or (e.physical and 'impact') or (e.category=='weapon' and 'malfunction')
+        or (e.category=='body' and 'physiology') or 'environment'
+end
+function W.RecordOutcome(v,kind,now)
+    v.outcomes=v.outcomes or {}
+    v.outcomes[kind]=now
+end
+function W.Index(a,now)
+    if W.LastCalamity(a,now) then return 6 end
+    for i=#C.Bands,1,-1 do if a.score>=C.Bands[i].min then return i end end
+end
+local lane={PHYSICAL=1,REACTIVE=2,PHYSIOLOGICAL=3}
+
+-- One decision snapshot, shared across every candidate in the draw.
 function W.Lane(e)
     if e.category=='body' then return 'PHYSIOLOGICAL' end
     if e.id=='loose_weapon' or e.category=='vehicle' or e.category=='world' and e.id~='door_slam' then
@@ -62,7 +104,17 @@ function W.Priority(e,x)
     elseif (id=='leg_failure' or id=='stumble') and running then factor=2.5 end
     if x.a.score>=85 and factor>1 then factor=factor*1.2 end
     if e.lane=='PHYSICAL' then factor=factor*d.mult end
-    return factor,reason
+    if d.state=='LAST' then
+        if id=='chain_reaction' then factor=factor*4
+        elseif id=='weapon_drop' then factor=factor*6 end
+    end
+    if x.v.outcomes and (x.v.outcomes.near or -100)+5>x.now and e.physical then
+        if id=='falling_object' or id=='heavy_object_fall' then factor=factor*1.6 end
+    end
+    local recent=x.v.outcomes and x.v.outcomes[W.Outcome(e)]
+    if recent and x.now-recent<8 then factor=factor*0.25 end
+    local row=C.Lanes[W.Index(x.a,x.now) or 1]
+    return factor*(row[lane[e.lane]]/30),reason
 end
 
 -- One arbiter per victim, including simultaneous owners. Pending weapon
@@ -70,10 +122,15 @@ end
 function W.ConflictReason(e,x)
     local v=x.v
     if x.force or x.reaction=='grenade' or x.reaction=='shot' or x.reaction=='melee' then return end
+    if x.reaction=='friendly' and e.id=='friendly_fire' then return end
+    if x.scenery and e.id~='flying_disaster' and e.id~='falling_object' and e.id~='heavy_object_fall' then return 'peripheral only' end
+    if e.id=='chain_reaction' and W.chains[x.p] then return 'chain in progress' end
+    if x.reaction=='emergency' and e.physical and e.id~='road_accident' and e.id~='tripping_object' then return end
+    if v.outcomes and W.Outcome(e)=='loss' and (v.outcomes.loss or -100)+4>x.now then return 'recent item loss' end
     if v.safe>x.now and e.id~='cough' then return 'ragdoll recovery' end
     if e.id=='door_slam' then return end
     if W.assists[x.p] and e.lane=='REACTIVE' then return 'participating in friendly fire' end
-    if v.pending and x.plan~=v.pending.obj and (e.trigger or e.category=='weapon') then return 'reserved' end
+    if v.pending and (not x.plan or x.plan~=v.pending.obj) and (e.trigger or e.category=='weapon') then return 'reserved' end
     if (v.hardUntil or 0)>x.now and e.id~='cough' then return 'other impact' end
     if W.chains[x.p] and e.lane~='REACTIVE' then return 'chain in progress' end
     if v.symptom and (e.lane=='PHYSIOLOGICAL' or e.tier>=3) then return 'symptom active' end

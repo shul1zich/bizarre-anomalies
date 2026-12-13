@@ -73,7 +73,7 @@ end,22)
 
 event('dizziness',function(x)
     return type(x.o.disorientation)=='number' and x.o.disorientation<0.25,'already dizzy'
-end,function(x) return symptom(x,'dizziness',3.6) end,20)
+end,function(x) return symptom(x,'dizziness',5) end,20)
 
 event('hand_spasm',function(x)
     return W.Gun(x.w) and (x.a.aim>0 or x.w.IsZoom and x.w:IsZoom()),'not aiming',2

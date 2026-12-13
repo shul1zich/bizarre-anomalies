@@ -2,6 +2,11 @@
 BZ.WOUConfig={
     Class='weapon_bz_wou', Omen=5,OmenCD=20,Fate=10,FateCD=40,Boost=1.5,FateMin=45,
     OmenSector=22.5,OmenStick=9,LastDuration=12,LastMin=1.5,LastMax=2.5,Window=2,ReadyTimeout=8,
+    ZoneInner=1200,ZoneOuter=1800,ZoneMargin=80,BreakTime=3,EscapeTime=6,
+    Physical={{12,18},{7,12},{4,7},{2.5,4},{1.5,3},{0.6,1}},
+    Lanes={{30,30,40},{45,30,25},{55,30,15},{70,20,10},{70,20,10},{85,10,5}},
+    LastFlights=18,LastTempGlobal=22,LastTempOwner=10,LastPaths=92,TargetFlights=6,
+    FriendScanTime=0.15,FriendReset=0.35,MaxCandidates=6,Retry=0.4,
     Scan=0.2,Radius=2500,Lost=0.35,Aggression=10,Conflict=8,
     AimRate=3,ChaseRate=2,Shot=10,Hit=15,Decay=3,Memory=180,FadeTime=60,
     AimDot=0.998,MoveDot=0.76,LookDot=0.55,Closing=32,MinSpeed=55,HistorySeconds=6,

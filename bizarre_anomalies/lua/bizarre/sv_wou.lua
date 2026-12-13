@@ -20,8 +20,8 @@ local function fresh()
     W.pickups=W.pickups or setmetatable({},{__mode='k'})
     W.reserved=setmetatable({},{__mode='k'})
     W.doorJobs={}; W.held={}; W.draws={}; W.conflicts={}; W.assists={}; W.meds={}
-    W.guards={}; W.meleeGuards={}; W.throws={}; W.throwables={}; W.redirects={}; W.chains={}; W.artificialFlights={}; W.bursts={}; W.friendInput={}; W.friendScan={}; W.flights={}; W.roadReady=0; W.paths=0; W.pathReset=0
-    W.friendChecks=0; W.scans=0
+    W.guards={}; W.meleeGuards={}; W.throws={}; W.throwables={}; W.redirects={}; W.chains={}; W.artificialFlights={}; W.bursts={}; W.friendInput={}; W.flights={}; W.roadReady=0; W.paths=0; W.pathReset=0
+    W.friendCursor=0; W.nextFriend=0; W.scans=0
 end
 fresh()
 include('bizarre/wou/sv_intent.lua')
@@ -290,7 +290,7 @@ local function gone(p)
             if r.a.q==p or r.a.owner==p then records[ent]=nil end
         end
     end
-    W.chains[p]=nil; W.bursts[p]=nil; W.friendInput[p]=nil; W.friendScan[p]=nil; W.artificialFlights[p]=nil
+    W.chains[p]=nil; W.bursts[p]=nil; W.friendInput[p]=nil; W.artificialFlights[p]=nil
     for _,s in pairs(W.owners) do
         if s.mark and s.mark.q==p then W.Unmark(s); state(s) end
         if s.pairs[p] then W.Cancel(s.pairs[p],'target gone'); s.pairs[p]=nil end
@@ -328,7 +328,7 @@ local last
 function W.Tick()
     local now=CurTime()
     local dt=math.Clamp(now-last,0,C.Scan*2)
-    last=now; W.scans=0; W.friendChecks=0
+    last=now; W.scans=0
     for p,r in pairs(W.artificialFlights) do if r.expires<now then W.artificialFlights[p]=nil end end
     for p,row in pairs(W.conflicts) do
         for target,expires in pairs(row) do if expires<=now then row[target]=nil end end
@@ -507,7 +507,7 @@ local function bind()
         -- Failure of one physical adapter must not starve the projectile and
         -- friendly input stages for the remainder of the round.
         local now=CurTime()
-        for _,stage in ipairs({W.PhysicsTick,W.StepDoors,W.StepThrowables,W.StepRedirects,W.StepChains,W.StepBursts,W.StepFriendlyInput}) do
+        for _,stage in ipairs({W.PhysicsTick,W.StepDoors,W.StepThrowables,W.StepRedirects,W.StepChains,W.StepBursts,W.StepFriendlyInput,W.ScanFriends}) do
             local ok,err=pcall(stage,now)
             if not ok and (W.nextPhysicsError or 0)<=now then W.nextPhysicsError=now+1; ErrorNoHalt('[BZR WOU] physics stage '..tostring(err)..'\n') end
         end

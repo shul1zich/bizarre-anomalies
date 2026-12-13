@@ -12,10 +12,19 @@ function W.CountFlights(owner)
     end
     return total,mine
 end
+function W.InFlight(q)
+    local n=0
+    for _,r in ipairs(W.flights) do
+        if r.a.q==q and not r.wait and not r.done and IsValid(r.bodies[1].ent) then n=n+1 end
+    end
+    return n
+end
 function W.FlightRoom(x,need)
-    if #W.flights>=C.MaxFlights or need>0 and not W.EdictRoom() then return false end
+    local storm=W.LastCalamity(x.a,x.now or CurTime())
+    if W.InFlight(x.a.q)>=C.TargetFlights then return false end
+    if #W.flights>=(storm and C.LastFlights or C.MaxFlights) or need>0 and not W.EdictRoom() then return false end
     local total,mine=W.CountFlights(x.a.owner)
-    return total+need<=C.TempGlobal and mine+need<=C.TempOwner
+    return total+need<=(storm and C.LastTempGlobal or C.TempGlobal) and mine+need<=(storm and C.LastTempOwner or C.TempOwner)
 end
 
 local function clean(r)
@@ -42,6 +51,11 @@ local function finish(index,defer)
     local r=table.remove(W.flights,index)
     if not r then return end
     r.done=true
+    if r.near and not r.hit and not defer then
+        W.Stat(r.a,'near')
+        local v=W.victims[r.a.q]
+        if v then W.RecordOutcome(v,'near',CurTime()) end
+    end
     if W.Debugging() then print('[BZR WOU] '..r.id..' completed / '..(r.shot and 'discharged' or r.hit and 'contact' or r.wait and 'cancelled' or 'no contact')) end
     if defer then
         retired[#retired+1]=r
@@ -63,13 +77,13 @@ local function watch(r,b)
         local hit=data.HitEntity
         local now=CurTime()
         if b.chain and W.chains[r.a.q]==b.chain and (data.Speed or 0)>65 then
-            b.chain.next=math.min(b.chain.next,now+0.29)
+            b.chain.next=math.min(b.chain.next,now+0.30)
         end
-        if b.scenery then return end
 
         if r.hit or not W.Live(r.a.q) or (hit~=r.a.q and hit~=BZ.Body(r.a.q)) then return end
         local v=W.victims[r.a.q]
-        if v then v.contact=now+3 end
+        W.Stat(r.a,'contacts')
+        if v then v.contact=now+3; W.RecordOutcome(v,'impact',now) end
         if r.id=='falling_object' and data.HitPos then
             local eye=r.a.q:EyePos()
             local head=r.a.q:LookupBone('ValveBiped.Bip01_Head1')
@@ -81,7 +95,7 @@ local function watch(r,b)
         r.a.contacts=(r.a.contacts or 0)+1
         r.a.path=string.format('%s / contact %.0f',r.id,data.Speed)
         -- Do not create a ragdoll or change collision state inside VPhysics.
-        r.impact=true
+        r.impact=not b.scenery
     end)
 end
 
@@ -161,6 +175,10 @@ function W.Launch(x,id,plan)
     -- is already part of the flight-time calculation.
     ph:SetVelocity(first.velocity)
     if first.spin then ph:AddAngleVelocity(first.spin) end
+    W.Stat(x.a,'launches')
+    W.Stat(x.a,first.model and 'temporary' or 'existing')
+    if first.model then x.v.lastModel=first.model.path end
+    if first.direction then x.v.lastDirection=first.direction end
     if W.Debugging() then print('[BZR WOU] '..id..' launched '..tostring(first.ent)..' / '..first.origin) end
     x.a.source=first.origin..(plan[2] and ' -> '..plan[2].origin or '')
     x.a.pathRefusal=nil
@@ -341,6 +359,14 @@ local function update(r,now)
         local e=r.bodies[1].ent
         if IsValid(e) and e:GetVelocity():LengthSqr()<100^2 then
             a.path='road_accident / blocked after launch'; return false
+        end
+    end
+    if not r.near and not r.hit and now-r.started<=1.2 and now>=(r.sampleAt or 0) then
+        r.sampleAt=now+0.08
+        local e=r.bodies[1].ent
+        if IsValid(e) then
+            local pt=e.WorldSpaceCenter and e:WorldSpaceCenter() or r.bodies[1].pos
+            r.near=pt:DistToSqr(BZ.Body(p):WorldSpaceCenter())<=136^2
         end
     end
     if r.impact then

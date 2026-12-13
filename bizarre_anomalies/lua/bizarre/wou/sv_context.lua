@@ -54,7 +54,7 @@ local function eligible(a,p,now,r)
     if not testing and conflict(p,a.q,now) then return false,'recent conflict' end
     if p:GetPos():DistToSqr(a.q:GetPos())>C.FriendRadius^2 then return false,'out of range' end
     local v=W.victims[p] or {}
-    if not testing and (v.recovery and W.Window(v.recovery,now) or (v.safe or 0)>now or (v.hardUntil or 0)>now) then return false,'actor recovering' end
+    if not testing and (v.recovery and W.Window(v.recovery,now) or (v.safe or 0)>now) then return false,'actor recovering' end
     if v.running or (not testing and (v.friendUntil or 0)>now) or (W.assists[p] and W.assists[p]~=r) then return false,'actor busy' end
     local w=p:GetActiveWeapon()
     if not W.Gun(w) or w:GetOwner()~=p or not w.Primary then return false,'need equipped HG gun' end
@@ -68,28 +68,24 @@ local function eligible(a,p,now,r)
     if r and r.obj and r.obj.w~=w then return false,'weapon switched' end
     return true
 end
-local function aimed(p,w,q,now)
-    if p:KeyDown(IN_ATTACK) or p:KeyDown(IN_USE) or not W.ArtificialReady(w,now) then return false end
+-- One muzzle ray per armed participant, independent of the number of owners.
+-- HG GetTrace(true) refreshes the world model and returns trace, position, angle.
+local function muzzleTarget(p,w)
+    local ok,_,pos,ang=pcall(w.GetTrace,w,true)
+    if not ok or not W.Finite(pos,32768) or not ang or not ang.Forward then return nil,'muzzle unavailable' end
+    local dir=ang:Forward()
+    if not W.Finite(dir,2) then return nil,'invalid direction' end
     local filter={p,w,BZ.Body(p)}
     for _,e in pairs({w.worldModel,w.fakeGun,w.GetWeaponEntity and w:GetWeaponEntity()}) do
         if IsValid(e) then filter[#filter+1]=e end
     end
-    local function aimedRay(pos,dir)
-        if not W.Finite(pos,32768) or not W.Finite(dir,2) then return false end
-        local tr=util.TraceLine({start=pos,endpos=pos+dir*(C.FriendRadius+100),mask=MASK_SHOT,filter=filter})
-        if tr.StartSolid or tr.AllSolid then return false end
-        if BZ.PlayerOfBody(tr.Entity)==q then return true end
-        if tr.Hit and (not tr.HitPos or tr.HitPos:DistToSqr(pos)<BZ.Body(q):WorldSpaceCenter():DistToSqr(pos)) then return false end
-        local point=BZ.Body(q):WorldSpaceCenter(); local delta=point-pos
-        local along=delta:Dot(dir)
-        if along>0 and delta:Length()<C.FriendRadius+100 and (pos+dir*along):DistToSqr(point)<40^2 then
-            local sight=util.TraceLine({start=pos,endpos=point,mask=MASK_SHOT,filter=filter})
-            return not sight.Hit or BZ.PlayerOfBody(sight.Entity)==q
-        end
-        return false
-    end
-    local ok,_,pos,ang=pcall(w.GetTrace,w,true)
-    return ok and pos and ang and aimedRay(pos,ang:Forward())
+    local tr=util.TraceLine({start=pos,endpos=pos+dir*(C.FriendRadius+100),mask=MASK_SHOT,filter=filter})
+    if tr.StartSolid or tr.AllSolid then return nil,'muzzle obstructed' end
+    return BZ.PlayerOfBody(tr.Entity),tr.Hit and 'obstructed / other target' or 'not aiming'
+end
+local function aimed(p,w,q,now)
+    return not p:KeyDown(IN_ATTACK) and not p:KeyDown(IN_USE) and W.ArtificialReady(w,now)
+        and muzzleTarget(p,w)==q
 end
 
 local function auto(w)
@@ -107,16 +103,23 @@ W.Register{id='friendly_fire',category='context',short=true,cooldown=C.FriendGap
     check=function(x)
         if not x.force and (x.v.friendUntil or 0)>x.now then return false,'participant cooldown' end
         local r=x.v.pending
+        if r and (r.e.id~='friendly_fire' or x.reaction=='friendly') then r=nil end
+        if x.trigger=='friendly' and not x.plan and x.actor then
+            local ok,why=eligible(x.a,x.actor,x.now)
+            if not ok then return false,why end
+            local w=x.actor:GetActiveWeapon()
+            return true,{p=x.actor,w=w,clip=w:Clip1()}
+        end
         if x.trigger=='friendly' then
             local b=x.plan
             if not b or not IsValid(b.w) or b.w:Clip1()~=b.clip or not eligible(x.a,b.p,x.now,r) or not aimed(b.p,b.w,x.p,x.now) then return false,'aim lost' end
             return true,b
         end
-        if not x.actor and not x.force then return false,'waiting for third party aim' end
+        if not x.force then return false,'automatic from natural muzzle aim' end
         local rejects={}
         for _,p in ipairs(x.actor and {x.actor} or player.GetAll()) do
             local ok,why=eligible(x.a,p,x.now,x.force and {force=true} or nil)
-            if ok and (x.force or aimed(p,p:GetActiveWeapon(),x.p,x.now)) then
+            if ok then
                 local w=p:GetActiveWeapon()
                 return true,{p=p,w=w,clip=w:Clip1()}
             end
@@ -165,54 +168,97 @@ W.Register{id='friendly_fire',category='context',short=true,cooldown=C.FriendGap
             W.bursts[b.p]={w=b.w,a=x.a,left=math.min(2,b.w:Clip1()),expires=x.now+2,next=x.now+math.max(0.05,tonumber(primary.Wait) or 0.1),shots=1,force=x.force}
         end
         x.a.reaction="friendly_fire / 1 shot"
-        actor.gap=x.now+C.MinGap
         return true
     end}
 
--- One roll for a continuous sight line, shared by all owners. A failed
--- roll stays latched through brief jitter, attack input and cooldowns.
-local function draw(p,now)
-    local candidates={}
+local function observe(a,p,now,target,reason)
+    local v=W.Victim(a.q)
+    local sight=v.friendSight and v.friendSight[p]
+    if target~=a.q then
+        if sight then
+            sight.lost=sight.lost or now
+            if now-sight.lost>=C.FriendReset then v.friendSight[p]=nil end
+        end
+        if W.Debugging() then a.friendRay=p:UserID()..' / '..reason end
+        return
+    end
+    if sight then sight.lost=nil; return end
+    local ok,why=eligible(a,p,now)
+    if ok then ok,why=W.Allowed(a,v,now,false,'friendly') end
+    if ok and (v.safe>now or (v.cool.friendly_fire or 0)>now or (v.friendUntil or 0)>now) then
+        ok,why=false,'target recovery / cooldown'
+    end
+    if not ok then
+        if W.Debugging() then a.friendReject=p:UserID()..' / natural aim, muzzle confirmed / '..why end
+        return
+    end
+    v.friendSight=v.friendSight or setmetatable({},{__mode='k'})
+    v.friendSight[p]={owner=a.owner}
+    local chance=W.LastCalamity(a,now) and 1 or W.Band(a.score).friend
+    W.Stat(a,'rolls')
+    local pass=chance==1 or math.random()<chance
+    local result='missed roll'
+    if pass then
+        W.Stat(a,'passed')
+        -- Same registered incident, no pending slot. Revalidate the actual muzzle
+        -- immediately before native fire. Do not disturb a pending landing etc.
+        local fired,err=W.Attempt(a,v,now,'friendly_fire',false,'friendly',p)
+        result=fired and (a.reaction or 'initiated') or tostring(err)
+    end
+    if W.Debugging() then
+        a.friendReason=string.format('%d natural aim / muzzle confirmed / ready / %.0f%% / %s / %s',
+            p:UserID(),100*chance,pass and 'pass' or 'fail',result)
+    end
+end
+
+function W.ScanFriends(now)
+    if now<W.nextFriend then return end
+    W.nextFriend=now+C.FriendScanTime
+    local targets={}
     for _,s in pairs(W.owners) do
         for q,a in pairs(s.pairs) do
-            if a.score>=45 and a.active and a.defense<=now and p~=q and p~=a.owner
-                and (not candidates[q] or a.score>candidates[q].score or W.LastCalamity(a,now)) then
-                candidates[q]=a
+            if a.active and a.awakened and a.score>=45 and a.defense<=now and W.Live(q) and W.Live(a.owner) then
+                local ok,why=W.Allowed(a,W.Victim(q),now,false,'friendly')
+                if ok then
+                    local best=targets[q]
+                    local rank=a.score+(W.LastCalamity(a,now) and 101 or 0)
+                    if not best or rank>best.rank then targets[q]={a=a,pos=q:GetPos(),rank=rank} end
+                elseif W.Debugging() then a.friendReject=why end
             end
         end
     end
-    local best
-    for q,a in pairs(candidates) do
-        local v=W.Victim(q)
-        local sight=v.friendSight and v.friendSight[p]
-        local ok,why=eligible(a,p,now)
-        if ok then ok,why=W.Allowed(a,v,now,false,'friendly') end
-        if sight and not ok and (why=='out of range' or why=='need equipped HG gun') then
-            sight.lost=sight.lost or now
-            if now-sight.lost>=0.35 then v.friendSight[p]=nil end
-        end
-        if ok and not v.pending and (v.cool.friendly_fire or 0)<=now and (v.friendUntil or 0)<=now
-            and (v.hardUntil or 0)<=now and v.safe<=now and W.friendChecks<C.FriendSightBudget then
-            W.friendChecks=W.friendChecks+1
-            if aimed(p,p:GetActiveWeapon(),q,now) then
-                if not sight then
-                    if not best or a.score>best.score or W.LastCalamity(a,now) then best=a end
-                else sight.lost=nil end
-            elseif sight then
-                sight.lost=sight.lost or now
-                if now-sight.lost>=0.35 then v.friendSight[p]=nil end
+    if not next(targets) then return end
+    local roster=player.GetAll()
+    local used=0
+    for i=1,#roster do
+        local index=(W.friendCursor+i-1)%#roster+1
+        local p=roster[index]
+        if W.Live(p) and not W.assists[p] and not W.bursts[p] and not W.friendInput[p] then
+            local w=p:GetActiveWeapon()
+            local gun=W.Gun(w) and w.GetTrace
+            local checked,target,reason
+            for q,row in pairs(targets) do
+                local a=row.a
+                if p~=q and p~=a.owner then
+                    if not gun or p:GetPos():DistToSqr(row.pos)>C.FriendRadius^2 then
+                        local v=W.victims[q]
+                        if v and v.friendSight and v.friendSight[p] then observe(a,p,now,nil,'away / holstered') end
+                    elseif not p:KeyDown(IN_ATTACK) and not p:KeyDown(IN_USE) then
+                        if not checked then
+                            if used>=C.FriendSightBudget then W.friendCursor=index-1; return end
+                            used=used+1
+                            local ok
+                            ok,target,reason=pcall(muzzleTarget,p,w)
+                            if not ok then target=nil; reason='muzzle adapter error' end
+                            checked=true
+                        end
+                        observe(a,p,now,target,reason)
+                    end
+                end
             end
-        elseif why and W.Debugging() then a.friendReason=p:UserID()..' / '..why end
+        end
     end
-    if not best then return end
-    local v=W.Victim(best.q)
-    v.friendSight=v.friendSight or setmetatable({},{__mode='k'})
-    v.friendSight[p]={owner=best.owner}
-    local chance=W.LastCalamity(best,now) and 1 or W.Band(best.score).friend
-    if chance<1 and math.random()>=chance then best.friendReason='natural aim / roll missed'; return end
-    local ok,why=W.Attempt(best,v,now,'friendly_fire',false,'aim',p)
-    if ok then ok,why=W.Trigger(best.q,'friendly') end
-    best.friendReason=ok and 'natural aim / triggered' or why or 'trigger refused'
+    W.friendCursor=0
 end
 
 local function medicalInput(p,w,cmd,now,equipped)
@@ -274,9 +320,6 @@ function W.ContextCommand(p,cmd,now)
         W.draws[p]=nil
     end
     if medicine(w) then medicalInput(p,w,cmd,now,equipped) else W.meds[p]=nil end
-    if W.Gun(w) and cmd.KeyDown and not cmd:KeyDown(IN_ATTACK) and not cmd:KeyDown(IN_USE) and not W.assists[p] and not W.bursts[p] and not W.friendInput[p] and (W.friendScan[p] or 0)<=now then
-        W.friendScan[p]=now+0.2; draw(p,now)
-    end
     local r=W.assists[p]
     if not r or (r.checkAt or 0)>now then return end
     r.checkAt=now+0.05
@@ -337,6 +380,10 @@ function W.StepFriendlyInput(now)
                 r.a.reaction='friendly_fire / unexpected clip or missing launch'
                 W.friendInput[p]=nil
             elseif spent==1 then
+                if r.shots==0 then
+                    W.Stat(r.a,'success')
+                    W.RecordOutcome(W.Victim(r.a.q),'impact',now)
+                end
                 r.shots=r.shots+spent; r.left=r.left-spent; r.sent=nil
                 r.next=now+math.max(0.07,tonumber(w.Primary.Wait) or 0.1)
                 local own=not (game and game.SinglePlayer and game.SinglePlayer())

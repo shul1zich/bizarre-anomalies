@@ -38,9 +38,9 @@ local function dimensions(m)
     return bounds[path]
 end
 
-function W.PathBudget(now)
+function W.PathBudget(now,a)
     if W.pathReset<=now then W.paths=0; W.pathReset=now+C.Scan end
-    if W.paths>=C.MaxPaths then return false end
+    if W.paths>=(a and W.LastCalamity(a,now) and C.LastPaths or C.MaxPaths) then return false end
     W.paths=W.paths+1
     return true
 end
@@ -117,9 +117,12 @@ end
 local function route(x,kind,b,i)
     local fall=kind=='falling_object' or kind=='heavy_object_fall'
     local size=math.max(b.half.x,b.half.y,b.half.z)
-    local pos=x.p:WorldSpaceCenter()
+    local pos=BZ.Body(x.p):WorldSpaceCenter()
     if not W.Finite(pos,32768) or not W.Finite(x.vel,5000) or not W.Finite(b.half,160) then return nil,'invalid geometry' end
-    local dir=peripheral(x,x.direction and (i+x.direction-2)%5+1 or i)
+    local rotation=x.direction or (x.v.lastDirection and x.v.lastDirection%5+1) or 1
+    b.direction=(i+rotation-2)%5+1
+    b.scenery=x.scenery
+    local dir=peripheral(x,b.direction)
     local t=0.38
     local goal
     if kind=='tripping_object' then
@@ -153,7 +156,7 @@ local function route(x,kind,b,i)
         b.spin=Vector(-forward.y,forward.x,0)*math.min(900,math.deg(b.velocity:Length()/size))
         return b
     elseif fall then
-        local head=x.sideFall and BZ.Body(x.p):WorldSpaceCenter()+dir*155+up*12 or x.p:EyePos()+up*12
+        local head=x.scenery and BZ.Body(x.p):WorldSpaceCenter()+dir*155+up*12 or x.p:EyePos()+up*12
         local low=head+up*(b.half.z+6)
         if W.Gravity().z>=-1 then return nil,'gravity' end
         if not b.pos then
@@ -161,17 +164,31 @@ local function route(x,kind,b,i)
             if tr.StartSolid or tr.AllSolid then return nil,'low ceiling' end
             b.pos=tr.Hit and tr.HitPos-up*3 or low+up*132
         end
-        if x.sideFall and (b.pos-pos):Length2D()<125 then return nil,'too near fallen player' end
+        if x.scenery and (b.pos-pos):Length2D()<125 then return nil,'too near fallen player' end
         if b.pos.z<low.z or b.pos.z>low.z+145 or (b.pos-head):Length2D()>10 then return nil,'not overhead' end
         if not clear(b.pos,head,b.half,{x.p,b.ent}) or traffic(x,b.pos,head,0,0.75,size) then return nil,'fall blocked' end
         b.velocity=Vector(0,0,0)
         return b
+    elseif x.scenery then
+        -- Cross beside the body, even when reusing an existing map prop.
+        -- Require horizontal separation along the whole segment, including
+        -- the point closest to the player. No extra impact on contact.
+        local side=Vector(-dir.y,dir.x,0)
+        local offset=side*(size+88)
+        b.pos=b.pos or pos+dir*164+offset+up*(size+12)
+        goal=pos-dir*108+offset+up*18
+        local rel=b.pos-pos
+        local path=goal-b.pos
+        local u=math.Clamp(-(rel.x*path.x+rel.y*path.y)/math.max(1,path.x^2+path.y^2),0,1)
+        if (rel+path*u):Length2D()<size+76 then return nil,'too near fallen body' end
+        t=math.Clamp(path:Length()/560,0.28,C.Horizon)
     else
-        if not b.pos then b.pos=pos+dir*(i<=2 and 198 or 92)+up*(size+8) end
+        local height=x.height or 8
+        if not b.pos then b.pos=pos+dir*(i<=2 and 198 or 92)+up*(size+height) end
         local dist=(b.pos-pos):Length()
         if dist<55 then return nil,'too close' end
         t=math.Clamp(dist/(x.a.score>=95 and 720 or 590),0.20,C.Horizon)
-        goal=forecast(x,t)
+        goal=forecast(x,t)+(x.offset or vector_origin)
     end
     if not b.ent then
         local delta=b.pos-x.p:EyePos()
@@ -196,7 +213,7 @@ local function source(x,kind)
         if index>C.MaxChecks or tried>=4 then break end
         local ph,origin=W.FreeObject(e,x)
         if ph and not (x.skip and x.skip[e]) and (kind~='rolling_object' or (e:GetModel() or ''):find('tire',1,true)) and ph:GetMass()>=min and ph:GetMass()<=max and e:BoundingRadius()<=68 then
-            if not W.PathBudget(x.now) then return nil,'path budget' end
+            if not W.PathBudget(x.now,x.a) then return nil,'path budget' end
             tried=tried+1
             local size=math.max(1,e:BoundingRadius()*0.48)
             local half=Vector(size,size,size)
@@ -216,13 +233,14 @@ local function source(x,kind)
     if fallback then return fallback end
     if not W.FlightRoom(x,1) then return nil,'temporary prop limit' end
     local offset=math.random(#pool)
+    if 'models/'..pool[offset][1]..'.mdl'==x.v.lastModel then offset=offset%#pool+1 end
     -- Try different models and directions, never substitute a light
     -- bottle for an unavailable heavy object.
     local tries=heavy and #pool or 5
     for i=1,tries do
         local model=dimensions(pool[(offset+i-2)%#pool+1])
         if model and not (x.skip and x.skip[model.path]) then
-            if not W.PathBudget(x.now) then return nil,'path budget' end
+            if not W.PathBudget(x.now,x.a) then return nil,'path budget' end
             local plan
             plan,why=route(x,kind,{model=model,half=model.half,origin='temporary',min=min,max=max},i)
             if plan then return plan end
@@ -243,7 +261,7 @@ local function road(x)
     local l,r=math.max(half.x,half.y),math.min(half.x,half.y)
     if l<58 or r<22 or half.z>58 then return nil,'car dimensions' end
     for i=1,3 do
-        if not W.PathBudget(x.now) then return nil,'path budget' end
+        if not W.PathBudget(x.now,x.a) then return nil,'path budget' end
         local dir=peripheral(x,i)
         local side=Vector(-dir.y,dir.x,0)
         local goal=forecast(x,0.72)
@@ -297,6 +315,7 @@ local function physical(id,cd,weight)
             if x.plan then return true,x.plan end
             if not W.FlightRoom(x,0) then return false,'flight limit' end
             local b,why
+            if id=='chain_reaction' and W.chains[x.p] then return false,'chain running' end
             if id=='road_accident' then b,why=road(x)
             else b,why=source(x,id) end
             if not b then x.a.pathRefusal=id..' / '..tostring(why); return false,why end
@@ -306,9 +325,11 @@ local function physical(id,cd,weight)
             local b=launch(x,id,plan[1])
             if not b then return false end
             if id=='chain_reaction' then
-                local goal=math.random(3,4)
+                local goal=math.random(4,6)
+                W.Stat(x.a,'links')
                 x.a.links=1; x.a.goal=goal
-                local chain={a=x.a,force=x.force,next=x.now+0.52,ends=x.now+4.5,tries=0,
+                local chain={a=x.a,force=x.force,next=x.now+math.Rand(0.3,0.7),ends=x.now+6,tries=0,
+                    deadline=W.LastCalamity(x.a,x.now) and x.a.lastEnd or nil,
                     goal=goal,links=1,last=b.model and b.model.path}
                 W.chains[x.p]=chain
                 b.chain=chain
@@ -324,32 +345,38 @@ physical('chain_reaction',9,3.5)
 physical('rolling_object',7,2)
 physical('tripping_object',20,1.8)
 
-local links={'rolling_object','falling_object','flying_disaster'}
 function W.StepChains(now)
     for p,r in pairs(W.chains) do
         local s=W.owners[r.a.owner]
         local v=W.victims[p]
-        if now>=r.ends or not v or not W.Live(p) or not W.Live(r.a.owner) or not s
+        if now>=r.ends or r.deadline and now>=r.deadline or not v or not W.Live(p) or not W.Live(r.a.owner) or not s or not W.Authorized(s)
             or W.Forced(p,now) or W.Forced(r.a.owner,now) or s.pairs[p]~=r.a
             or not r.force and (not r.a.active or r.a.defense>now or W.Window(r.a,now))
             or r.force and not W.Debugging() then
             W.chains[p]=nil
         elseif now>=r.next then
-            r.next=now+0.48
             r.tries=r.tries+1
+            r.next=now+math.Rand(0.3,0.7)
             local side=W.Immobile(p,now) or v.down or v.safe>now
-            local kind=side and 'falling_object' or links[(r.tries-1)%#links+1]
+            local direction=1+(r.tries*2)%5
             local x={a=r.a,v=v,p=p,now=now,pos=p:GetPos(),vel=p:GetVelocity(),ground=p:IsOnGround(),
-                direction=1+r.tries%5,sideFall=side,skip={}}
+                direction=direction,scenery=side,skip={},height=4+(r.tries%3)*9}
             if r.last then x.skip[r.last]=true end
-            local b=source(x,kind)
-            if b and W.Launch(x,kind,{b}) then
+            if not side and r.links%2==1 then
+                x.offset=peripheral(x,1+direction%5)*69
+            end
+            local b,why=source(x,'chain_reaction')
+            if b and W.Launch(x,'chain_reaction',{b}) then
+                W.Stat(r.a,'links')
                 r.links=r.links+1; r.a.links=r.links
                 r.last=b.model and b.model.path
-                b.chain=r; b.scenery=side
+                b.chain=r
                 v.hardUntil=now+C.MinGap
+            else
+                W.Stat(r.a,'reject/'..(why or 'chain launch refused'))
+                r.next=now+0.3
             end
-            if r.links>=r.goal or r.tries>=8 then W.chains[p]=nil end
+            if r.links>=r.goal or r.tries>=10 then W.chains[p]=nil end
         end
     end
 end

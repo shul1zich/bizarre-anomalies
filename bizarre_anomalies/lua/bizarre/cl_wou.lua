@@ -61,6 +61,8 @@ W.emptyAmmo=W.emptyAmmo or setmetatable({},{__mode='k'})
 local empty=W.emptyAmmo
 local function clearSymptom()
     hook.Remove('CreateMove',ID..'.sway')
+    hook.Remove('PostHGCalcView',ID..'.roll')
+    hook.Remove('PostPostHGCalcView',ID..'.roll')
     hook.Remove('HUDPaint',ID..'.shade')
     timer.Remove(ID..'.symptom')
 end
@@ -138,6 +140,16 @@ net.Receive('bz_wou_effect',function()
         else
             -- Apply deltas once to the real command. The server sees the
             -- same angles. Never steer toward a target or touch CalcView.
+            if kind=='dizziness' then
+                -- Only roll around the current sight line. Aim deltas remain in the command.
+                local function roll(p,view)
+                    if not active(p) or not view or not view.angles then return end
+                    local t=CurTime()-start
+                    view.angles.r=view.angles.r+9*math.sin(3*t)*envelope(t)
+                end
+                hook.Add('PostHGCalcView',ID..'.roll',roll)
+                hook.Add('PostPostHGCalcView',ID..'.roll',roll)
+            end
             local oldP,oldY,seq=0,0,0
             hook.Add('CreateMove',ID..'.sway',function(cmd)
                 if not active(LocalPlayer()) then clearSymptom(); return end
@@ -151,8 +163,8 @@ net.Receive('bz_wou_effect',function()
                     pitch=k*(math.sin(t*31)+0.43*math.sin(t*58))
                     yaw=k*(1.55*math.sin(t*25)+0.55*math.sin(t*46))
                 else
-                    pitch=k*1.25*math.sin(t*3.2)
-                    yaw=k*2.35*math.sin(t*4.6)
+                    pitch=k*3.25*math.sin(t*3.2)
+                    yaw=k*5.25*math.sin(t*4.1)
                 end
                 local ang=cmd:GetViewAngles()
                 ang.p=math.Clamp(ang.p+pitch-oldP,-89,89)

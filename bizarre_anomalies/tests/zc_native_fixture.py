@@ -18,6 +18,9 @@ def glua(s):
     s=s.replace('!=','~=').replace('!','not ')
     return s
 chunks=[glua(extract(base,'SWEP:'+n)) for n in ('Shoot','PrimaryAttack','PrimaryShoot','Draw')]
+bullet=(z/'weapons/homigrad_base/sh_bullet.lua').read_text(encoding='utf-8-sig')
+trace=glua(extract(bullet,'SWEP:GetTrace')).replace('function SWEP:GetTrace(', 'function BZNativeTrace(self,')
+chunks.append('local tr = {}\nlocal util_TraceLine = util.TraceLine\n'+trace)
 chunks.append(glua(extract(ammo,'ENT:Use')).replace('function ENT:Use(activator)','function BZNativeAmmoUse(self,activator)'))
 gren=(z/'weapons/weapon_hg_grenade_tpik.lua').read_text(encoding='utf-8-sig')
 tom=(z/'weapons/weapon_tomahawk.lua').read_text(encoding='utf-8-sig')
