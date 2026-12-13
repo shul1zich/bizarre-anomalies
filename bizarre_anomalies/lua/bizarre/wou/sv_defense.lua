@@ -33,31 +33,45 @@ function W.Emergency(a,now,criticalBefore)
     if (s.lastEnd or 0)<=now then return false end
     if a.lastEnd~=s.lastEnd then
         a.lastEnd=s.lastEnd; a.due=now+math.Rand(C.LastMin,C.LastMax); a.first=true
-        a.recover=nil; a.window=nil
+        a.recover=nil; a.window=nil; a.awaitReady=nil
     end
     return true
 end
 
 function W.Recover(a,now)
     if W.LastCalamity(a,now) then return end
-    a.recover=now+C.ReadyTimeout; a.window=nil
+    a.recover=now+C.ReadyTimeout; a.window=nil; a.awaitReady=nil
+    local v=W.Victim(a.q)
+    v.recovery=a
+    W.StopSymptom(v)
 end
 function W.Window(a,now)
     if W.LastCalamity(a,now) then return false end
-    if a.recover then
+    local victim=W.victims[a.q]
+    local other=victim and victim.recovery
+    if other and other~=a and W.owners[other.owner] and W.Window(other,now) then return true end
+    if a.recover or a.awaitReady then
         local p=a.q
         local w=p:GetActiveWeapon()
         local v=W.victims[p]
         local jam=v and v.jam
-        local ready=IsValid(w) and w:GetOwner()==p and not w.deploy and not w.reload
+        local ready=(a.droppingUntil or 0)<=now and IsValid(w) and w:GetOwner()==p and not w.deploy and not w.reload
             and not (jam and jam.weapon==w and jam.ends>now) and not W.Immobile(p,now)
             and (w.ismelee2 and (not w.GetInAttack or not w:GetInAttack())
                 and (not w.GetNextPrimaryFire or w:GetNextPrimaryFire()<=now)
                 or W.Gun(w) and W.ArtificialReady(w,now))
-        if not ready and now<a.recover then return true end
-        a.window=math.min(now,a.recover)+C.Window; a.recover=nil
+        -- Cap the initial quiet period even when no weapon is equipped.
+        -- A delayed reload still receives exactly one actual ready window.
+        if ready then
+            a.window=now+C.Window; a.recover=nil; a.awaitReady=nil
+        elseif a.recover then
+            if now<a.recover then return true end
+            a.window=a.recover+C.Window; a.recover=nil; a.awaitReady=true
+        end
     end
-    return (a.window or 0)>now
+    if (a.window or 0)>now then return true end
+    if other==a and not a.awaitReady then victim.recovery=nil end
+    return false
 end
 
 function W.Defend(a,kind,now,token)
@@ -67,13 +81,13 @@ function W.Defend(a,kind,now,token)
     if not urgent and (W.Window(a,now) or math.random()>=W.DefenseChance(a,now)) then return end
     local w=a.q:GetActiveWeapon()
     if not IsValid(w) or not w.ismelee2 then return end
-    if not urgent and a.score>=75 and W.Attempt(a,W.Victim(a.q),now,'betrayal_of_weapon',false,'melee') then
-        a.action.blocked=true; a.reaction='melee / betrayal'
-        return 'betrayal_of_weapon'
+    if W.Attempt(a,W.Victim(a.q),now,'weapon_drop',false,'melee',nil,nil,urgent) then
+        a.action.blocked=true; a.reaction='melee / drop'
+        return 'weapon_drop'
     end
     if w.SetInAttack then w:SetInAttack(false) end
     if hg.drop and not w.NoDrop and w:GetOwner()==a.q then hg.drop(a.q,w,nil,55) end
     W.Recover(a,now)
     a.action.blocked=true; a.reaction='melee / disarmed'
-    return 'betrayal_of_weapon'
+    return 'weapon_drop'
 end

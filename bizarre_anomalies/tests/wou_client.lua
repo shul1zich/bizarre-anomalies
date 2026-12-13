@@ -146,6 +146,8 @@ assert(audio==2 and flash==2 and heard==source,'one spatial discharge')
 receive('cue','mark')
 assert(not next(sounds),'missing sound')
 file.Exists=function() return true end
+receive('cue','grant')
+assert(sounds.wou_grant=='wou/first_grant.wav','private first grant resource')
 receive('cue','mark')
 assert(sounds.wou_mark=='wou/calamity_mark.wav')
 receive('state',false)
@@ -154,4 +156,46 @@ receive('cue','awaken')
 receive('effect','slow',16,0.65)
 hooks.PostCleanupMap()
 assert(not next(timers) and not next(sounds) and not hooks.HG_MovementCalc_2 and not hooks.StartCommand)
+-- Native default HUD must see the empty acknowledgement even if Think
+-- reapplied a stale replicated Clip1 between the packet and DrawHUD.
+local shown
+p.GetAmmoCount=function() shown=w.clip; return 7 end
+w.Drum={1,-1,1,0,0,0}; w.reload=nil; w.LastReload=13
+receive('weapon',w,0,false,13,0,2,false,false)
+w.clip=6
+methods.Default(w)
+assert(shown==0 and w.drawBullet==false and w.Drum[1]==0 and w.Drum[2]==-1 and w.Drum[3]==0,'stale clip/drum at inspection')
+w.LastReload=now; w.clip=4; methods.Default(w)
+assert(shown==4,'new reload is never overwritten by the empty snapshot')
+-- An already wrapped HG drawing method must observe confirmations from
+-- the freshly reloaded receiver without nesting wrappers or retaining state.
+local defaultHUD=methods.Default
+receive('weapon',w,0,false,now,0,2,false,false)
+dofile('lua/bizarre/cl_wou.lua')
+w.clip=4; methods.Default(w)
+assert(shown==4 and methods.Default==defaultHUD,'old acknowledgement or duplicate HUD wrapper after reload')
+receive('weapon',w,0,false,now,0,2,false,false)
+w.clip=4; methods.Default(w)
+assert(shown==0,'confirmation after hot reload')
+hooks.PostCleanupMap()
+w.clip=4; methods.Default(w)
+assert(shown==4,'stale acknowledgement after map cleanup')
+local c={n=1,angle={p=0,y=0},CommandNumber=function(self) return self.n end,
+    GetViewAngles=function(self) return self.angle end,SetViewAngles=function(self,v) self.angle=v end}
+for _,mode in ipairs({'hand_spasm','dizziness'}) do
+    local duration=mode=='hand_spasm' and 2 or 3.6
+    receive('effect',mode,now+duration,duration)
+    now=now+.45
+    hooks.CreateMove(c)
+    local offset=c.angle.y
+    assert(math.abs(offset)>.05 and math.abs(offset)<3,'bounded visible command drift')
+    hooks.CreateMove(c); assert(c.angle.y==offset,'prediction replay')
+    receive('effect',mode,0,0)
+    assert(not hooks.CreateMove and not timers['BZ.WOU.symptom'],'early symptom cancellation')
+    c.n=c.n+1; c.angle={p=0,y=0}
+end
+receive('effect','blackout',now+1.25,1.25)
+assert(hooks.HUDPaint and not hooks.CreateMove)
+hooks.PostCleanupMap()
+assert(not hooks.HUDPaint and not next(timers))
 print('WOU client OK / 4 resolutions, OMEN privacy, timed controls, ammo reconciliation, audio, cleanup')

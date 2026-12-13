@@ -24,11 +24,8 @@ local function clean(r)
         if IsValid(e) then
             if b.callback then e:RemoveCallback('PhysicsCollide',b.callback) end
             if b.sound then e:StopSound(b.sound) end
-            if b.group and e:GetCollisionGroup()==COLLISION_GROUP_NONE then e:SetCollisionGroup(b.group) end
             if b.model and e.BZWOUTemp then
-                if r.detached and r.ends>CurTime() and SafeRemoveEntityDelayed then
-                    SafeRemoveEntityDelayed(e,r.ends-CurTime())
-                else e:Remove() end
+                e:Remove()
             end
         end
     end
@@ -55,7 +52,6 @@ function W.CleanupFlights(p,defer)
     for i=#W.flights,1,-1 do
         local a=W.flights[i].a
         if not p or p==a.q or p==a.owner then
-            W.flights[i].detached=p~=nil
             finish(i,defer)
         end
     end
@@ -65,8 +61,22 @@ local function watch(r,b)
     b.callback=b.ent:AddCallback('PhysicsCollide',function(_,data)
         if r.done or not data or (data.Speed or 0)<32 then return end
         local hit=data.HitEntity
+        local now=CurTime()
+        if b.chain and W.chains[r.a.q]==b.chain and (data.Speed or 0)>65 then
+            b.chain.next=math.min(b.chain.next,now+0.29)
+        end
+        if b.scenery then return end
 
         if r.hit or not W.Live(r.a.q) or (hit~=r.a.q and hit~=BZ.Body(r.a.q)) then return end
+        local v=W.victims[r.a.q]
+        if v then v.contact=now+3 end
+        if r.id=='falling_object' and data.HitPos then
+            local eye=r.a.q:EyePos()
+            local head=r.a.q:LookupBone('ValveBiped.Bip01_Head1')
+            local pos=head and r.a.q:GetBonePosition(head)
+            if pos and pos:DistToSqr(eye)<20^2 then eye=pos end
+            r.head=data.HitPos:DistToSqr(eye)<=12^2
+        end
         r.hit=data.Speed
         r.a.contacts=(r.a.contacts or 0)+1
         r.a.path=string.format('%s / contact %.0f',r.id,data.Speed)
@@ -98,9 +108,14 @@ local function spawn(b)
         center:Rotate(b.angle)
         half=b.half
     end
+    if not b.angle and (half.x>b.half.x+2 or half.y>b.half.y+2 or half.z>b.half.z+2) then
+        -- Remember measured dimensions for the next route, not this one.
+        b.model.half=half
+    end
     if half.x>b.half.x+2 or half.y>b.half.y+2 or half.z>b.half.z+2 then return false,'model larger than planned' end
     if not space(b.pos,half) then return false,'spawn obstruction' end
     e:SetPos(b.pos-center)
+    if e.SetKeyValue then e:SetKeyValue('spawnflags','256') end -- prevent +use pickup
     e:Spawn()
     if not IsValid(e) then return false,'spawn rejected' end
     e:Activate()
@@ -132,7 +147,7 @@ function W.Launch(x,id,plan)
         return true
     end
     local ran,ok,why=pcall(prepare)
-    if not ran or not ok then
+    if not ran or not ok or not W.Live(x.a.owner) or not W.owners[x.a.owner] or not W.Live(x.p) then
         x.a.pathRefusal=id..' / '..tostring(ran and why or ok)
         clean(r)
         return false
@@ -148,6 +163,7 @@ function W.Launch(x,id,plan)
     if first.spin then ph:AddAngleVelocity(first.spin) end
     if W.Debugging() then print('[BZR WOU] '..id..' launched '..tostring(first.ent)..' / '..first.origin) end
     x.a.source=first.origin..(plan[2] and ' -> '..plan[2].origin or '')
+    x.a.pathRefusal=nil
     x.a.path=id..' / clear, launched'
     if first.road then
         W.roadReady=x.now+C.RoadGlobal; x.v.roadReady=x.now+C.RoadGap
@@ -161,11 +177,10 @@ function W.Launch(x,id,plan)
 end
 
 function W.WatchDrop(x,w,id)
-    id=id or 'betrayal_of_weapon'
     local r={a=x.a,id=id,force=x.force,bodies={{ent=w}},ends=x.now+4.0,wait=0}
     W.reserved[w]=x.now+8
     W.flights[#W.flights+1]=r
-    x.a.path=id..' / prepared'; x.a.source=id=='loose_weapon' and 'loose HG' or 'HG inventory'
+    x.a.path=id..' / prepared'; x.a.source='HG inventory'
 end
 -- HG resolves anatomy from the position and direction in DamageInfo.
 -- Send exactly one local injury through its normal entity damage hook.
@@ -300,37 +315,15 @@ local function spin(r)
     local delta=BZ.Body(p):WorldSpaceCenter()-src
     if not IsValid(ph) then return CurTime()<r.ends-0.2 end
     if not W.Finite(src,32768) or not W.Finite(delta,2048) or not W.Finite(p:GetVelocity(),5000)
-        or not ph:IsMotionEnabled() or constraint.HasConstraints(e) or delta:Length()>(r.id=='loose_weapon' and 600 or 350) or delta:Length()<3 then return false end
+        or not ph:IsMotionEnabled() or constraint.HasConstraints(e) or delta:Length()>350 or delta:Length()<3 then return false end
     if not W.PathBudget(CurTime()) then return true end
     if r.id=='unfortunate_discharge' and e.BoundingRadius then
         local ground=util.TraceLine({start=src,endpos=src-Vector(0,0,math.min(25,e:BoundingRadius()+4)),
             filter={p,e},mask=MASK_SOLID})
         if not ground.Hit then return CurTime()<r.ends-0.1 end
     end
-    if (r.id=='unfortunate_discharge' or r.id=='loose_weapon') and W.Gun(e) and not r.attempted then
-        r.attempted=true
-        if r.id=='unfortunate_discharge' or r.a.score>=75 or r.force then
-            r.shot=W.LegShot(e,p,r.a,false)
-            if r.shot or r.id=='unfortunate_discharge' then return false end
-        end
-        if r.done or not IsValid(e) or not IsValid(ph) or IsValid(e:GetOwner()) then return false end
-    end
-    local ext=Vector(3,3,3)
-    local tr=util.TraceHull({start=src,endpos=src+delta,mins=-ext,maxs=ext,filter={p,e},mask=MASK_SOLID})
-    if tr.StartSolid or (tr.Hit and tr.Entity~=p and tr.Entity~=BZ.Body(p)) then
-        if not r.lifted then r.lifted=true; ph:Wake(); ph:SetVelocity(Vector(0,0,155)) end
-        return CurTime()<r.ends-0.2
-    end
-    b.group=e:GetCollisionGroup()
-    e:SetCollisionGroup(COLLISION_GROUP_NONE)
-    watch(r,b)
-    ph:Wake()
-    local vel=delta:GetNormalized()*(r.a.score>=95 and 880 or 600)+Vector(0,0,30)+p:GetVelocity()
-    ph:SetVelocity(vel:GetNormalized()*math.min(vel:Length(),1000))
-    ph:AddAngleVelocity(Vector(380,160,70))
-    r.a.path=r.id..' / clear, launched'
-    r.wait=nil
-    return true
+    if W.Gun(e) then r.shot=W.LegShot(e,p,r.a,false) end
+    return false
 end
 
 local function update(r,now)
@@ -353,15 +346,19 @@ local function update(r,now)
     if r.impact then
         r.impact=nil
         local v=W.victims[p]
-        if v and v.safe<=now and not W.Immobile(p,now) and not W.Forced(p,now) and not p:InVehicle() then
+        if v and v.safe<=now and not W.Window(a,now) and not W.Immobile(p,now) and not W.Forced(p,now) and not p:InVehicle() then
             if W.Debugging() then print('[BZR WOU] '..r.id..' contact '..math.floor(r.hit)) end
-            if (r.id=='road_accident' or r.id=='flying_disaster' or r.id=='heavy_object_fall' or r.id=='chain_reaction' or r.id=='rolling_object' or r.id=='betrayal_of_weapon' or r.id=='loose_weapon' or r.id=='unfortunate_discharge') and r.hit>(a.score>=95 and 55 or 85) and not p:IsBerserk() and hg.Fake then
+            if r.id=='tripping_object' then
+                if p:IsOnGround() and p:GetVelocity():Length2D()>55 then W.Stumble(p,v,a,now) end
+            elseif r.head and not p:IsBerserk() and hg.Fake then
+                hg.Fake(p,nil,true)
+            elseif (r.id=='road_accident' or r.id=='flying_disaster' or r.id=='heavy_object_fall' or r.id=='chain_reaction' or r.id=='rolling_object') and r.hit>(a.score>=95 and 55 or 85) and not p:IsBerserk() and hg.Fake then
                 hg.Fake(p,nil,true)
             else p:ViewPunch(Angle(4,1,2)) end
         end
     end
     for _,b in ipairs(r.bodies) do
-        if IsValid(b.ent) and (not b.group or not IsValid(b.ent:GetOwner())) then return true end
+        if IsValid(b.ent) then return true end
     end
     return false
 end

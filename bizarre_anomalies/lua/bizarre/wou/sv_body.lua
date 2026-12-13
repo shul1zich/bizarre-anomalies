@@ -22,45 +22,69 @@ local function event(id,check,run,cd,trigger)
     W.Register{id=id,category='body',check=check,run=run,cooldown=cd,trigger=trigger}
 end
 
+function W.Stumble(p,v,a,now)
+    p:ViewPunch(Angle(1.7,0,1.1))
+    return slow({p=p,v=v,a=a,now=now},0.42,C.Stumble)
+end
 event('stumble',function(x)
     return moving(x),'not walking',x.speed>180 and 2 or 1
-end,function(x)
-    x.p:ViewPunch(Angle(1.25,0,0.65))
-    return slow(x,0.52,C.Stumble)
-end)
+end,function(x) return W.Stumble(x.p,x.v,x.a,x.now) end)
 
-event('cough',function(x)
-    local m=hg.organism.module.random_events
-    local class=x.p.GetPlayerClass and x.p:GetPlayerClass()
+-- Only one short symptom per victim. No organ field is borrowed for
+-- a temporary screen effect or for aiming.
+function W.StopSymptom(v,owner)
+    local s=v.symptom
+    if not s or owner and s.a.owner~=owner then return end
+    v.symptom=nil
+    if s.kind~='cough' then W.Effect(v.q,s.kind,0,0) end
+end
+local function symptom(x,kind,duration)
+    W.StopSymptom(x.v)
+    x.v.symptom={kind=kind,a=x.a,ends=x.now+duration,force=x.force}
+    if kind~='cough' then W.Effect(x.p,kind,x.now+duration,duration) end
+    return true
+end
+local function canCough(p,now)
+    local m=hg.organism.module and hg.organism.module.random_events
+    local class=p.GetPlayerClass and p:GetPlayerClass()
     return m and isfunction(m.TriggerRandomEvent) and (not class or class.CanEmitRNDSound~=false)
-        and x.p:WaterLevel()<3 and (x.p.phrCld or 0)<=x.now,'unable to cough'
+        and p:WaterLevel()<3 and (p.phrCld or 0)<=now and not p.organism.otrub
+end
+function W.StepSymptom(v,now)
+    local s=v.symptom
+    if not s then return end
+    local a=s.a
+    if now>=s.ends or not W.Live(a.owner) or not W.owners[a.owner] or W.Forced(a.owner,now)
+        or not s.force and (not a.active or W.Window(a,now)) then W.StopSymptom(v); return end
+    if s.kind=='cough' and s.left>0 and now>=s.next and canCough(v.q,now) then
+        s.left=s.left-1; s.next=now+s.pause
+        hg.organism.module.random_events.TriggerRandomEvent(v.q,'Cough')
+    end
+end
+event('cough',function(x)
+    return canCough(x.p,x.now),'unable to cough'
 end,function(x)
+    symptom(x,'cough',2.6)
+    local s=x.v.symptom
+    s.left=math.random(2,3); s.pause=2.1/s.left; s.next=x.now+s.pause
     hg.organism.module.random_events.TriggerRandomEvent(x.p,'Cough')
     return true
 end,22)
 
 event('dizziness',function(x)
     return type(x.o.disorientation)=='number' and x.o.disorientation<0.25,'already dizzy'
-end,function(x)
-    -- sv_pain decays disorientation by 0.2 per second.
-    x.o.disorientation=x.o.disorientation+0.25
-    x.p:ViewPunch(Angle(0.3,0,1.1))
-    return true
-end,20)
+end,function(x) return symptom(x,'dizziness',3.6) end,20)
 
 event('hand_spasm',function(x)
-    return W.Gun(x.w) and x.w.IsZoom and x.w:IsZoom(),'not aiming',2
-end,function(x)
-    x.p:ViewPunch(Angle(-1.6,math.random(2)==1 and -2.3 or 2.3,0.6))
-    return true
-end)
+    return W.Gun(x.w) and (x.a.aim>0 or x.w.IsZoom and x.w:IsZoom()),'not aiming',2
+end,function(x) return symptom(x,'hand_spasm',2) end)
 
 event('loss_of_balance',function(x)
     -- A real committed close swing shifts the centre of balance even at rest.
     if x.reaction=='melee' then
         return x.ground and x.p:GetMoveType()==MOVETYPE_WALK and x.p:WaterLevel()<2 and not x.p:IsBerserk(),'no footing'
     end
-    return moving(x) and x.speed>115 and not x.p:IsBerserk(),'not running',x.speed>210 and 2 or 1
+    return moving(x) and (x.speed>115 or x.director.melee) and not x.p:IsBerserk(),'not running',x.speed>210 and 2 or 1
 end,fall,23)
 
 event('leg_failure',function(x)
@@ -69,12 +93,12 @@ event('leg_failure',function(x)
         endpos=x.pos-Vector(0,0,24)+x.vel:GetNormalized()*24,mask=MASK_PLAYERSOLID,filter=x.p})
     local stairs=step.Hit and math.abs(step.HitPos.z-x.pos.z)>4
     local weak=math.max(x.o.lleg or 0,x.o.rleg or 0)>0.25
-    local high=weak or stairs or x.speed>185
-    return true,high,high and 2.2 or 0.5
+    local high=x.speed>=155 or x.p.GetWalkSpeed and x.speed>x.p:GetWalkSpeed()+10
+    return true,high,(high or weak or stairs) and 2.2 or 0.5
 end,function(x,high)
-    if high and x.a.score>=60 and not x.p:IsBerserk() then return fall(x) end
+    if high and not x.p:IsBerserk() then return fall(x) end
     x.p:ViewPunch(Angle(2,0,1))
-    return slow(x,0.4,C.Leg)
+    return slow(x,0.18,C.Leg)
 end,23)
 
 event('bad_landing',function(x)
@@ -116,7 +140,7 @@ event('loss_of_grip',function(x)
     end
     local held=x.p:GetNetVar('carryent2')
     if IsValid(held) and hg.SetCarryEnt2 and not x.p:GetNW2Bool('FloorReloading',false) then return true,held,3 end
-    return false,'empty hands'
+    return false,'need a ladder or a physical object carried with hands (not an equipped weapon)'
 end,function(x,obj)
     if obj=='ladder' then return fall(x) end
     if x.p:GetNetVar('carryent2')==obj then hg.SetCarryEnt2(x.p)
@@ -134,14 +158,19 @@ event('blackout',function(x)
     return true
 end,function(x)
     local o=x.o
+    symptom(x,'blackout',1.25)
     if hg.organism.paincheck and o.shock_turn and o.shock and o.analgesia and o.blood and o.pain then
         local threshold=o.shock_turn*4*(1+4*o.analgesia)
         if (o.blood<2900 or o.pain>65) and o.shock>=threshold-4 and o.shock<=threshold and threshold<68 then
             o.shock=math.min(70,o.shock+6)
-            if hg.organism.paincheck(o) then x.a.path='blackout / shock threshold reached'; return true end
+            if hg.organism.paincheck(o) then
+                -- Same request consumed by Z-City as in sv_pain.
+                o.needotrub=true
+                x.a.path='blackout / shock threshold reached'
+                return true
+            end
         end
     end
-    if type(o.disorientation)=='number' then o.disorientation=math.max(o.disorientation,0.45) end
     x.a.path='blackout / balance collapse fallback'
     return fall(x)
 end,45)

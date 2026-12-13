@@ -269,13 +269,9 @@ function W.BeforeShot(p,w,now,armed,commandDir)
         local roll=math.random()
         local id
         if roll>=0.95 then id='weapon_drop'
-        elseif roll>=0.80 then
-            if a.score>=95 and roll<0.81 and v.critical<=now then id='empty_hope'
-            elseif a.score>=75 and roll<0.88 then id='magazine_failure'
-            elseif a.score>=45 and (v.reserveReady or 0)<=now and W.LoseReserve(p,w,a) then
-                v.reserveReady=now+15
-            end
-        elseif roll>=0.55 then id=a.score>=75 and roll>0.76 and 'weapon_failure' or 'weapon_jam' end
+        elseif roll>=0.80 and a.score>=75 then
+            id=a.score>=95 and roll<0.81 and v.critical<=now and 'empty_hope' or 'magazine_failure'
+        elseif roll>=0.55 and a.score>=45 then id='weapon_jam' end
         if id and a.score>=W.registry[id].min and (v.cool[id] or 0)<=now and (a.cool[id] or 0)<=now then
             blocked=W.Attempt(a,v,now,id,false,'shot',nil,nil,true)
         end
@@ -367,7 +363,7 @@ function W.GuardMelee(p,w)
         local a=intended(p,q,'swing',now)
         if a and a.firstUnmarked~=now then
             local id=W.Defend(a,'melee',now,stamp)
-            if id=='betrayal_of_weapon' or id=='loss_of_balance' then
+            if id=='weapon_drop' or id=='loss_of_balance' then
                 if IsValid(self) then self:SetInAttack(false) end
                 return nil
             end
@@ -406,7 +402,7 @@ function W.ObserveMelee(p,now)
         local a=intended(p,q,'swing',now)
         if a and a.firstUnmarked~=now then
             local id=W.Defend(a,'melee',now,stamp)
-            if (id=='betrayal_of_weapon' or id=='loss_of_balance') and IsValid(w) and w.SetInAttack then w:SetInAttack(false) end
+            if (id=='weapon_drop' or id=='loss_of_balance') and IsValid(w) and w.SetInAttack then w:SetInAttack(false) end
         end
     elseif q and W.owners[p] then W.swings[p]=stamp; intended(p,q,'swing',now) end
 end
@@ -447,10 +443,12 @@ local function signs(a,f,o,now,dt)
     local closing=t.dist and (t.dist-dist)/math.max(0.01,dt) or 0
     local retreat=f.speed>C.MinSpeed and f.dir:Dot(towards)<-0.25 and (not t.dist or closing< -C.Closing)
     local visible=false
-    if (advancing or f.armed) and facing>C.LookDot then
+    local occluded=false
+    if ((advancing or f.armed) and facing>C.LookDot) or (a.awakened and dist>C.Near and dist<=C.Near*2) then
         if W.traces<C.SightBudget then
             W.traces=W.traces+1
             visible=direct(f.p,o.p,f.src,o.pos)
+            occluded=not visible
         end -- A missed sight sample cannot erase known hostility or proximity.
     end
     local aim=false
@@ -484,7 +482,7 @@ local function signs(a,f,o,now,dt)
     end
     t.lastDir=o.speed>=C.MinSpeed and o.dir or nil
     t.dist=dist
-    return {distance=dist,weapon=f.w,visible=visible,aim=aim,moving=advancing and facing>C.LookDot,
+    return {distance=dist,weapon=f.w,occluded=occluded,visible=visible,aim=aim,moving=advancing and facing>C.LookDot,
         retreat=retreat,closing=closing>C.Closing,focus=facing>0.965,
         intercept=o.speed<30 or f.dir:Dot(o.dir)<0.55,
         matched=t.repeated and now-t.repeated<C.HistorySeconds,
@@ -513,7 +511,7 @@ function W.Scan(now,dt)
                         local x
                         if f.disabled or f.blocked or o.blocked then x={blocked='control',weapon=f.w}
                         elseif near or a.active then x=signs(a,f,o,now,dt)
-                        else x={weapon=f.w,retreat=true} end
+                        else x={weapon=f.w,distance=(o.pos-f.pos):Length(),retreat=true} end
                         W.StepIntent(a,x,now,dt)
                         local v=W.victims[q]
                         if s.mark~=a and not (v and v.pending and v.pending.a==a)

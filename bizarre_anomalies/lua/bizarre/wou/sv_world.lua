@@ -24,29 +24,19 @@ local function movable(e)
     if IsValid(ph) and ph:IsMotionEnabled() and ph:IsGravityEnabled()
         and ph:GetVelocity():LengthSqr()<35^2 and ph:GetMass()>=0.5 then return ph end
 end
-local function slope(e,center)
-    local tr=util.TraceLine({start=center,endpos=center-Vector(0,0,e:BoundingRadius()+12),filter=e,mask=MASK_SOLID})
-    if tr.Hit and tr.HitNormal.z>0.6 then return tr.HitNormal end
-end
-local function clearPath(e,a,b,size)
-    local ext=Vector(size,size,size)
-    local tr=util.TraceHull({start=a,endpos=b,mins=-ext,maxs=ext,filter=e,mask=MASK_SOLID})
-    return not tr.StartSolid and not tr.Hit
-end
-
 -- Cache entity references only. Every candidate gets fresh checks before use.
 function W.World(v,now,boost)
     local pos=v.q:GetPos()
     local c=v.cache
     if c and c.expires>now and pos:DistToSqr(c.pos)<72^2 then return c.list end
-    if W.scans>=C.MaxWorldScans then return {} end
+    if W.scans>=C.MaxWorldScans then return {},'scan budget' end
     W.scans=W.scans+1
     -- Keep a bounded, sorted shortlist even in a large pile of props.
     -- Calculate each distance once. Map entities sort before loose props.
     local list,rank,loose={},{},{}
     for _,e in ipairs(ents.FindInSphere(pos,C.WorldRadius)) do
         local class=e:GetClass()
-        if #loose<C.MaxChecks and e:IsWeapon() and (W.Gun(e) or e.ismelee2) and not IsValid(e:GetOwner()) then
+        if #loose<C.MaxChecks and e:IsWeapon() and W.Gun(e) and not IsValid(e:GetOwner()) then
             loose[#loose+1]=e
         end
         if (props[class] or doorClasses[class] or class=='func_breakable' or class=='func_breakable_surf')
@@ -76,7 +66,7 @@ local function candidate(x,kind)
             if IsValid(e) then
                 local class=e:GetClass()
                 local k=doorClasses[class] and 'door' or props[class] and 'prop' or 'glass'
-                local pt=nearby(e,x)
+                local pt=k==kind and nearby(e,x)
                 if pt then
                     x.objects[k]=x.objects[k] or {}
                     x.objects[k][#x.objects[k]+1]={e=e,pt=pt}
@@ -106,7 +96,7 @@ local function world(id,kind,valid,apply,cd,weight)
 end
 
 local function doorState(e)
-    if fixed(e) or e.LockedDoor or e.DuctTape then return end
+    if fixed(e) or e.LockedDoor or e.LockedDoorNail or e.DuctTape or type(e.Nails)=='table' and next(e.Nails) then return end
     local locked,brush=e:GetInternalVariable('m_bLocked'),e:GetInternalVariable('m_bIsLocked')
     if locked==true or locked==1 or brush==true or brush==1 then return end
     local prop=e:GetClass()=='prop_door_rotating'
@@ -156,18 +146,27 @@ function W.CheckDoors(now)
             end
         end
     end
+    W.StepDoors(now)
+end
+function W.StepDoors(now)
     for e,j in pairs(W.doorJobs) do
         local a,v=j.a,j.v
         local state=doorState(e)
         if not state or now>=j.ends or not W.Allowed(a,v,now,j.force,'door')
             or e:NearestPoint(a.q:WorldSpaceCenter()):DistToSqr(a.q:WorldSpaceCenter())>135^2 then
             a.doorStatus='cancelled / '..tostring(state); W.doorJobs[e]=nil; v.slam=nil
-        elseif j.sent and state=='closed' then
+        elseif j.sent and (state=='closing' or state=='closed') then
             W.doorJobs[e]=nil; v.slam=nil
             v.doorCD=v.doorCD or setmetatable({},{__mode='k'})
             v.doorCD[e]=now+C.DoorGap
-            a.q:SetVelocity(j.dir*(-86))
-            a.doorStatus='closed / push 86'
+            -- SetVelocity is additive on players. Cancel approach speed
+            -- before the small backwards impulse; never launch a ragdoll.
+            local approach=a.q:GetVelocity():Dot(j.dir)
+            if approach> -80 and BZ.Body(a.q)==a.q then
+                local push=math.Clamp(approach+125,0,350)
+                a.q:SetVelocity(j.dir*(-push)+Vector(0,0,28))
+            end
+            a.doorStatus='closing / push'
         elseif (state=='open' or state=='opening') and (not j.sent or now>=j.retry) then
             -- A rotating door may ignore Close while opening. Retry only
             -- until the state changes or the bounded job expires.
@@ -193,13 +192,20 @@ end,function(_,e)
     return true
 end,28)
 
-local function impulse(e,dir,amount)
-    local ph=movable(e)
-    if not ph then return false end
-    ph:Wake()
-    ph:ApplyForceCenter(dir*ph:GetMass()*amount)
-    return true
+function W.Carried(x,e)
+    if not x.carried then
+        x.carried={}
+        for _,p in ipairs(player.GetAll()) do
+            local w=p:GetActiveWeapon()
+            local one=IsValid(w) and (w.CarryEnt or w.GetCarrying and w:GetCarrying())
+            local two=p:GetNetVar('carryent2')
+            if IsValid(one) then x.carried[one]=true end
+            if IsValid(two) then x.carried[two]=true end
+        end
+    end
+    return x.carried[e]
 end
+
 -- A loose prop is not necessarily public. Unknown ownership is not permission.
 function W.FreeObject(e,x)
     if fixed(e,true) or not props[e:GetClass()] or magnitude(e)>0 or e:GetName()~=''
@@ -207,17 +213,7 @@ function W.FreeObject(e,x)
     local name=string.lower(e:GetModel() or '')
     if name:find('explos',1,true) or name:find('propane',1,true) or name:find('gascan',1,true)
         or name:find('bomb',1,true) or name:find('grenade',1,true) then return end
-    if not x.carried then
-        x.carried={}
-        for _,p in ipairs(player.GetAll()) do
-            local w=p:GetActiveWeapon()
-            local one=IsValid(w) and w.CarryEnt
-            local two=p:GetNetVar('carryent2')
-            if IsValid(one) then x.carried[one]=true end
-            if IsValid(two) then x.carried[two]=true end
-        end
-    end
-    if x.carried[e] then return end
+    if W.Carried(x,e) then return end
     local ph=movable(e)
     if not ph or (ph.IsCollisionEnabled and not ph:IsCollisionEnabled()) then return end
     local creator=e:GetCreator()
@@ -230,17 +226,6 @@ function W.FreeObject(e,x)
     if e.CPPIGetOwner and owner and not IsValid(owner) and not isentity(owner) then return end
     return ph,e:CreatedByMap() and 'map' or 'loose'
 end
-
-world('tripping_object','prop',function(x,e,pt)
-    if not x.ground or x.speed<100 or math.abs(pt.z-x.pos.z)>16 then return false end
-    local ph=movable(e)
-    if not ph or ph:GetMass()>6 or e:BoundingRadius()>18 then return false end
-    local aim=x.pos+x.vel:GetNormalized()*34
-    local diff=Vector(aim.x-pt.x,aim.y-pt.y,0)
-    if diff:Length()<6 or diff:Length()>22 or not clearPath(e,pt,pt+diff,2) then return false end
-    x.tripping=diff:GetNormalized()
-    return true,1.8
-end,function(x,e) return impulse(e,x.tripping,48) end,20)
 
 -- Do not treat arbitrary props as explosives. Accept breakables and
 -- physics objects with a real, bounded Source explosion configured by the map.
@@ -263,7 +248,7 @@ W.Register{id='explosive_accident',category='world',cooldown=60,weight=0.12,
         if not IsValid(e) or (x.v.struckUntil or 0)<x.now then return false,'no recent impact on map explosive' end
         if not explosive(e) or fixed(e) or e:Health()<=0 or e:GetName()~=''
             or (hg.expItems and hg.expItems[e:GetModel()]) then return false,'unsafe or unsupported explosive' end
-        local pt=nearby(e,x)
+        local pt=k==kind and nearby(e,x)
         if not pt or pt:DistToSqr(x.pos)>130^2 then return false,'explosive obstructed or distant' end
         for _,other in ipairs(ents.FindInSphere(pt,640)) do
             if other~=e and other~=x.p and (other:IsPlayer() or other:IsNPC() or other:IsVehicle() or other:IsRagdoll()

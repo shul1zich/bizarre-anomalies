@@ -68,6 +68,9 @@ function W.StopPursuit(a,reason)
     a.stop=reason
     a.stoppedAt=a.stoppedAt or CurTime()
     local v=W.victims[a.q]
+    if v and v.friendSight then
+        for actor,record in pairs(v.friendSight) do if record.owner==a.owner then v.friendSight[actor]=nil end end
+    end
     local testing=v and v.pending and v.pending.force
     if not testing or (reason~='disengaged' and reason~='retreat') then W.Cancel(a,reason) end
 end
@@ -80,6 +83,17 @@ function W.BeginInput(p,cmd)
     if not cmd:KeyDown(IN_ATTACK) then W.presses[p]=nil
     elseif not W.presses[p] or W.presses[p].weapon~=w then W.presses[p]={weapon=w,gated=W.gates[p]}
     else W.presses[p].gated=W.gates[p] end
+end
+
+-- Retain conflict identity separately from the weight of an old pursuit.
+function W.MemoryFloor(a)
+    return math.min(75,a.peak or 0)*math.Clamp(1-(a.away or 0)/C.FadeTime,0,1)
+end
+local function resume(a,now)
+    change(a,math.max(0,W.MemoryFloor(a)-a.score),'return',now)
+    -- A second short retreat cannot recover an already forgotten peak.
+    a.peak=a.score
+    a.away=0; a.lostSight=nil
 end
 
 function W.Aggression(a,byOwner,kind,now,record,criticalBefore)
@@ -125,7 +139,7 @@ function W.Aggression(a,byOwner,kind,now,record,criticalBefore)
         local marked=first and not reply and W.Marked(a,now) and not a.spent
         record={time=now,press=press,first=first,reply=reply,marked=marked,kind=kind}
         if a.retired and a.awakened then
-            change(a,math.max(0,math.min(75,a.peak or 0)-a.score),'return',now)
+            resume(a,now)
         end
         a.action=record
         a.awakened=true; a.dormant=nil; a.initiator=a.initiator or 'pursuer'
@@ -155,21 +169,34 @@ end
 function W.StepIntent(a,x,now,dt)
     if not a.awakened and not a.ownerStarted then return end
     if a.defense>now then W.StopPursuit(a,'self-defense'); a.retired=true; return end
-    if x.blocked then return end
+    if x.blocked then a.aim=0; a.chase=0; return end
+    a.aim=x.aim and a.aim+dt or 0
+    a.chase=x.moving and (x.closing or x.focus) and a.chase+dt or 0
+    a.distance=x.distance
+    a.visible=x.visible
     if now-(a.stoppedAt or a.hostile)>C.Memory and not a.active then
-        a.awakened=nil; a.ownerStarted=nil; a.initiator=nil; a.peak=nil; a.action=nil
+        a.awakened=nil; a.ownerStarted=nil; a.initiator=nil; a.peak=nil; a.action=nil; a.awaitReady=nil; a.recover=nil; a.window=nil; a.away=0; a.lostSight=nil
         a.score=0; a.reason='forgotten'; a.preview=nil; W.UpdateGate(a.q); return
     end
     if not a.awakened then return end
     if W.LastCalamity(a,now) then return end
-    if x.retreat and not x.aim and now-a.hostile>C.Lost then
+    local far=(x.distance or math.huge)>C.Near*2
+    local pursuing=x.visible and x.moving and (x.closing or x.focus)
+    if x.occluded then a.lostSight=a.lostSight or now else a.lostSight=nil end
+    local lost=a.lostSight and now-a.lostSight>=2 and (x.distance or 0)>C.Near
+    local withdrawing=not x.aim and not pursuing and now-a.hostile>C.Lost
+    local away=withdrawing and (far or lost) and (x.retreat or not x.visible or not x.focus)
+    a.away=away and math.min(C.FadeTime,(a.away or 0)+dt) or (a.retired and a.away or 0)
+    if withdrawing and (x.retreat or away) then
         a.retired=true; W.StopPursuit(a,'retreat'); change(a,-C.Decay*dt,'retreat',now); return
     end
-    local pursuing=x.visible and x.moving and (x.closing or x.focus)
     local close=x.distance and x.distance<=C.Near*2
     if a.retired and (x.aim or pursuing or (close and x.moving and x.closing)) then
-        change(a,math.max(a.score,math.min(a.peak or 0,75))-a.score,'return',now)
+        resume(a,now)
         a.retired=nil; a.stoppedAt=nil; a.active=true; W.First(a,now)
+    end
+    if a.retired and not far and not lost then
+        if (a.away or 0)>0 then a.peak=math.max(a.score,W.MemoryFloor(a)); a.away=0 end
     end
     if not a.retired and (a.attack>now or x.aim or pursuing or close) then
         a.active=true; a.stop=nil; a.stoppedAt=nil

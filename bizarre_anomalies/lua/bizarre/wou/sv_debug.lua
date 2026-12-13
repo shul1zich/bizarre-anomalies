@@ -53,6 +53,15 @@ command('bz_wou_status','[owner userid] [target userid]',function(args,out)
                     out('target=%d score=%.2f pursuit=%s reason=%s gain=%s loss=%s defense=%.1f first=%s',
                         q:UserID(),a.score,tostring(a.active),a.stop or a.reason,a.lastGain or '-',a.lastLoss or '-',
                         remaining(a.defense,now),a.initiator or '-')
+                    local d=W.DirectorContext(a,now)
+                    out('director: %s / owner %s / physical x%.1f / visible=%s',d.mode,d.state,d.mult,tostring(a.visible))
+                    out('away=%.1fs memoryFloor=%.1f conflictRemaining=%.1fs',a.away or 0,W.MemoryFloor(a),
+                        a.active and C.Memory or remaining((a.stoppedAt or a.hostile)+C.Memory,now))
+                    out('schedule=%s / ready pending=%s / shared protection=%s',
+                        a.due and 'contextual draw' or 'idle',tostring(a.awaitReady==true),
+                        tostring(v.recovery~=nil and v.recovery~=a))
+                    out('lane=%s reason=%s weight x%.2f refused=%s chain=%d/%d',
+                        a.lane or '-',a.choice or '-',a.factor or 1,a.refused or '-',a.links or 0,a.goal or 0)
                     out('awakened=%s peak=%.1f',tostring(a.awakened),a.peak or 0)
                     out('marked=%s mark=%.1f distance=%.1f weapon=%s gun=%s reload=%s shots=%d hits=%d rejected=%s',
                         tostring(W.Marked(a,now)),remaining(a.markUntil,now),
@@ -105,7 +114,7 @@ command('bz_wou_setscore','<owner userid> <target userid> <value>',function(args
     if not a then return end
     a.score=math.Clamp(n,0,100)
     a.awakened=a.score>0; a.active=a.awakened; a.peak=a.score
-    a.action=nil; a.defense=0; a.firstUnmarked=nil; a.firstMarked=nil; a.preview=nil
+    a.away=0; a.lostSight=nil; a.due=nil; a.action=nil; a.defense=0; a.firstUnmarked=nil; a.firstMarked=nil; a.preview=nil
     a.hostile=CurTime(); a.attack=CurTime()+30; a.retired=nil; a.stop=nil
     if a.active then W.First(a,CurTime()) else W.StopPursuit(a,'admin reset') end
     a.stoppedAt=nil; a.activation='admin'; a.reason='admin'; W.UpdateGate(a.q)
@@ -119,14 +128,14 @@ local descriptions={
     bad_landing='в воздухе, затем приземление',wound_reopening='есть открытая рана',
     loss_of_grip='лестница или перенос предмета',blackout='уже есть кровопотеря, боль или шок',
     steering_slip='водитель движущегося Glide',misfire='заряженный HG, следующая попытка выстрела',magazine_failure='заряженный магазин',empty_hope='заряженный магазин, поддерживаемый резерв',
-    weapon_jam='заряженный HG, следующая попытка выстрела',weapon_failure='заряженный HG, следующая попытка выстрела',
+    weapon_jam='заряженный HG, следующая попытка выстрела',
     reload_failure='идёт штатная перезарядка HG',weapon_drop='доступный предмет в инвентаре HG',
     accidental_discharge='заряженный HG, в том числе PhysBullet',
     door_slam='открытая дверь на пути или попытка открыть дверь',
     breaking_glass='рядом разрушаемое стекло',
     falling_object='свободная траектория падения',heavy_object_fall='свободное место для тяжёлого предмета',
     flying_disaster='свободная дуга полёта',road_accident='ровная полоса под открытым небом',
-    betrayal_of_weapon='холодное оружие HG в руках',unfortunate_discharge='заряженный HG, выпадение и выстрел',loose_weapon='свободное оружие рядом',
+    unfortunate_discharge='заряженный HG, выпадение и выстрел',loose_weapon='заряженное свободное огнестрельное оружие рядом',
     return_to_sender='бросок гранаты HG',returning_weapon='бросок ent_throwable (топор/копьё)' ,chain_reaction='свободная траектория для серии предметов',
     grenade_slip='обычный бросок HG',medicine_drop='медикамент HG в руках',
     friendly_fire='третий игрок с заряженным HG без недавнего конфликта',
@@ -151,7 +160,7 @@ local function test(force)
         if not a then return end
         local v=W.Victim(a.q)
         if force and v.pending then W.Cancel(v.pending.a,'admin replacement') end
-        if force and (e.category=='world' or e.id=='loose_weapon') then v.cache=nil end
+        if force and (e.category=='world') then v.cache=nil end
         local ok,why=W.Attempt(a,v,CurTime(),e.id,force,nil,actor)
         if not ok then
             if why=='execution refused' and e.category=='world' and a.pathRefusal then why=a.pathRefusal end
@@ -165,7 +174,7 @@ local function test(force)
                 action='естественное наведение игрока '..v.pending.obj.p:UserID()..' на преследователя'
             end
             out('%s armed / ожидается %s, до %.1f с',e.id,action,v.pending.expires-CurTime())
-        elseif e.physical or e.id=='loose_weapon' or e.id=='unfortunate_discharge' or e.id=='betrayal_of_weapon' then
+        elseif e.physical or e.id=='unfortunate_discharge' then
             out('%s / %s',e.id,a.path or 'prepared')
         elseif e.id=='medicine_drop' or e.id=='weapon_drop' then out('%s / hg.drop requested',e.id)
         elseif e.id=='door_slam' then out('door_slam waiting / open then close') else out('%s started',e.id) end

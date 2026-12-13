@@ -194,6 +194,7 @@ local function click(x,duration,slot)
         w.PrimaryAttack=jam.primaryWrapper
     end
     W.WeaponSync(x.p,w,x.v.jam.ends,false)
+    if w:Clip1()==0 then x.v.syncEmpty={w=w,at=x.now+0.2,owner=x.a.owner} end
     if not W.Cue(x.p,slot) then
         local ok=w.PrimaryShootEmpty and pcall(w.PrimaryShootEmpty,w)
         if not ok and w.EmitSound then w:EmitSound('weapons/pistol/pistol_empty.wav',65,100,0.8) end
@@ -237,20 +238,6 @@ function W.EmptyFallback(p,w,a,now,marked)
     a.reaction='magazine disabled ('..n..')'
     return true
 end
-function W.LoseReserve(p,w,a)
-    if not p.SetAmmo or not p.GetAmmoCount or not w.GetPrimaryAmmoType then return false end
-    local ammo=w:GetPrimaryAmmoType()
-    if ammo<0 then return false end
-    local before=p:GetAmmoCount(ammo)
-    if before<=0 then return false end
-    p:SetAmmo(before-math.ceil(before*0.25),ammo)
-    local lost=math.Clamp(before-p:GetAmmoCount(ammo),0,before)
-    if lost==0 then return false end
-    pcall(spill,{p=p},w,lost)
-    a.ammo='reserve lost '..lost
-    return true
-end
-
 local function refusal(id,duration,slot,cooldown)
     W.Register{id=id,category='weapon',cooldown=cooldown,short=true,trigger='shot',
         check=function(x)
@@ -263,7 +250,6 @@ local function refusal(id,duration,slot,cooldown)
 end
 refusal('misfire',0.55,'misfire',0.7)
 refusal('weapon_jam',C.Jam,'failure',8)
-refusal('weapon_failure',C.Failure,'failure',15)
 
 -- Z-City sh_ammostuff registers ent_ammo_<internal key>. ammo_base:Use
 -- gives exactly entity.AmmoCount of entity.AmmoType. No fake or duplicate rounds.
@@ -357,7 +343,8 @@ local function droppable(x,medical)
     return true,w
 end
 local function drop(x,w)
-    hg.drop(x.p,w,nil,24)
+    if w.ismelee2 and w.SetInAttack then w:SetInAttack(false) end
+    hg.drop(x.p,w,nil,x.reaction=='melee' and 55 or 24)
     return true
 end
 W.Register{id='weapon_drop',category='weapon',cooldown=30,check=droppable,run=drop}
@@ -372,22 +359,6 @@ W.Register{id='unfortunate_discharge',category='weapon',cooldown=12,
         hg.drop(x.p,w,nil,90); W.WatchDrop(x,w,'unfortunate_discharge'); return true
     end}
 
-W.Register{id='betrayal_of_weapon',category='weapon',cooldown=18,
-    check=function(x)
-        local ok,w=droppable(x)
-        if not ok then return false,w end
-        if not w.ismelee2 or not w.SetInAttack or not w.GetInAttack then return false,'need HG melee' end
-        if not x.force and (x.reaction~='melee' or not w:GetInAttack()) then return false,'no active swing' end
-        if not W.FlightRoom(x,0) then return false,'flight limit' end
-        return true,w
-    end,
-    run=function(x,w)
-        w:SetInAttack(false)
-        hg.drop(x.p,w,nil,55)
-        W.WatchDrop(x,w)
-        return true
-    end}
-
 W.Register{id='loose_weapon',category='weapon',cooldown=6,
     check=function(x)
         if not W.FlightRoom(x,0) then return false,'flight limit' end
@@ -396,8 +367,8 @@ W.Register{id='loose_weapon',category='weapon',cooldown=6,
         W.World(x.v,x.now,false)
         local cache=x.v.cache
         for _,w in ipairs(cache and cache.loose or {}) do
-            if IsValid(w) and (W.Gun(w) or w.ismelee2) and not IsValid(w:GetOwner())
-                and not IsValid(w:GetParent()) and not w:IsPlayerHolding() and not BZ.Mandom.IsProtected(w)
+            if W.Gun(w) and w:Clip1()>0 and chamber(w) and not w.reload and not IsValid(w:GetOwner())
+                and not IsValid(w:GetParent()) and not w:IsPlayerHolding() and not W.Carried(x,w) and not BZ.Mandom.IsProtected(w)
                 and not constraint.HasConstraints(w) and (W.reserved[w] or 0)<=x.now then
                 local ph=w:GetPhysicsObject(); local d=w:WorldSpaceCenter():DistToSqr(x.p:WorldSpaceCenter())
                 if IsValid(ph) and ph:IsMotionEnabled() and d>16^2 and d<=600^2 and (not dist or d<dist)
@@ -407,10 +378,13 @@ W.Register{id='loose_weapon',category='weapon',cooldown=6,
                 end
             end
         end
-        return best~=nil,best or 'no loose HG weapon'
+        return best~=nil,best or 'need a loaded loose HG gun'
     end,
     run=function(x,w)
-        W.WatchDrop(x,w,'loose_weapon'); return true
+        if not W.LegShot(w,x.p,x.a,false) then return false end
+        W.reserved[w]=x.now+8
+        x.a.path='loose_weapon / simulated shot completed'; x.a.source='loose HG'
+        return true
     end}
 
 W.Register{id='accidental_discharge',category='weapon',cooldown=30,weight=0.4,
@@ -435,7 +409,9 @@ clearJam=function(v)
     v.jam=nil
 end
 
-function W.ClearEffects(v,owner)
+function W.ClearEffects(v,owner,down)
+    if v.syncEmpty and (not owner or v.syncEmpty.owner==owner) then v.syncEmpty=nil end
+    if not down or not v.symptom or v.symptom.kind~='blackout' then W.StopSymptom(v,owner) end
     if v.slow and (not owner or v.slow.owner==owner) then
         v.slow=nil
         W.Effect(v.q,'slow',0,1)
@@ -460,7 +436,21 @@ function W.ClearJamInput(p,cmd,now)
 end
 function W.UpdateEffects(v,now)
     local q=v.q
-    if v.down then W.ClearEffects(v); return end
+    if v.down then
+        W.ClearEffects(v,nil,true)
+        W.StepSymptom(v,now)
+        return
+    end
+    local sync=v.syncEmpty
+    if sync and now>=sync.at then
+        v.syncEmpty=nil
+        local w=sync.w
+        if IsValid(w) and w:GetOwner()==q and w:Clip1()==0 and not w.reload then
+            if type(w.Drum)=='table' and w.SendDrum then w:SendDrum() end
+            W.WeaponSync(q,w,v.jam and v.jam.weapon==w and v.jam.ends or 0,false)
+        end
+    end
+    W.StepSymptom(v,now)
     if v.slow and v.slow.ends<=now then v.slow=nil end
     if v.jam and (v.jam.ends<=now or not IsValid(v.jam.weapon) or v.jam.weapon:GetOwner()~=q) then
         clearJam(v)

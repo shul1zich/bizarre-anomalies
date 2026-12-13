@@ -21,11 +21,12 @@ local function fresh()
     W.reserved=setmetatable({},{__mode='k'})
     W.doorJobs={}; W.held={}; W.draws={}; W.conflicts={}; W.assists={}; W.meds={}
     W.guards={}; W.meleeGuards={}; W.throws={}; W.throwables={}; W.redirects={}; W.chains={}; W.artificialFlights={}; W.bursts={}; W.friendInput={}; W.friendScan={}; W.flights={}; W.roadReady=0; W.paths=0; W.pathReset=0
-    W.doorReady=0; W.scans=0
+    W.friendChecks=0; W.scans=0
 end
 fresh()
 include('bizarre/wou/sv_intent.lua')
 include('bizarre/wou/sv_sense.lua')
+include('bizarre/wou/sv_director.lua')
 include('bizarre/wou/sv_engine.lua')
 include('bizarre/wou/sv_body.lua')
 include('bizarre/wou/sv_weapon.lua')
@@ -255,7 +256,13 @@ local function revoke(p,remove)
     W.owners[p]=nil
     for q,a in pairs(s.pairs) do W.Cancel(a,'owner removed'); W.UpdateGate(q) end
     if W.Debugging() and IsValid(p) then print('[BZR WOU] owner '..p:UserID()..' stopped') end
-    for _,v in pairs(W.victims) do W.ClearEffects(v,p) end
+    for _,v in pairs(W.victims) do
+        for actor,record in pairs(v.friendSight or {}) do
+            if record.owner==p then v.friendSight[actor]=nil end
+        end
+        if v.recovery and v.recovery.owner==p then v.recovery=nil end
+        W.ClearEffects(v,p)
+    end
     state(s,true)
     if IsValid(s.w) then
         s.w.BZWOUOwner=nil
@@ -321,7 +328,7 @@ local last
 function W.Tick()
     local now=CurTime()
     local dt=math.Clamp(now-last,0,C.Scan*2)
-    last=now; W.scans=0
+    last=now; W.scans=0; W.friendChecks=0
     for p,r in pairs(W.artificialFlights) do if r.expires<now then W.artificialFlights[p]=nil end end
     for p,row in pairs(W.conflicts) do
         for target,expires in pairs(row) do if expires<=now then row[target]=nil end end
@@ -452,7 +459,7 @@ function W.NoteBullet(p,phys)
 end
 -- Life scope survives SWEP removal, re-grant and anomaly resets.
 hook.Add('PlayerSpawn','BZ.WOU.Life',function(p)
-    if not OverrideSpawn then p.BZWOUUsedLast=nil end
+    if not OverrideSpawn then p.BZWOUUsedLast=nil; p.BZWOUIntro=nil end
 end)
 local function bind()
     if bound then return true end
@@ -500,7 +507,7 @@ local function bind()
         -- Failure of one physical adapter must not starve the projectile and
         -- friendly input stages for the remainder of the round.
         local now=CurTime()
-        for _,stage in ipairs({W.PhysicsTick,W.StepThrowables,W.StepRedirects,W.StepChains,W.StepBursts,W.StepFriendlyInput}) do
+        for _,stage in ipairs({W.PhysicsTick,W.StepDoors,W.StepThrowables,W.StepRedirects,W.StepChains,W.StepBursts,W.StepFriendlyInput}) do
             local ok,err=pcall(stage,now)
             if not ok and (W.nextPhysicsError or 0)<=now then W.nextPhysicsError=now+1; ErrorNoHalt('[BZR WOU] physics stage '..tostring(err)..'\n') end
         end
@@ -571,6 +578,7 @@ function W.Give(p)
     local s={p=p,w=w,pairs={},attempts=0,successes=0,omen=0,omenCD=0,fate=0,fateCD=0}
     W.owners[p]=s
     state(s)
+    if not p.BZWOUIntro and W.Cue(p,'grant') then p.BZWOUIntro=true end
     return true
 end
 include('bizarre/wou/sv_debug.lua')

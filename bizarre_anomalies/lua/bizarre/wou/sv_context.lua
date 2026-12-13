@@ -14,6 +14,7 @@ function W.ClearContext(p)
     if W.assists[p] then W.Cancel(W.assists[p].a,'participant left') end
     W.held[p]=nil; W.draws[p]=nil; W.meds[p]=nil
     W.conflicts[p]=nil
+    for _,v in pairs(W.victims) do if v.friendSight then v.friendSight[p]=nil end end
     for _,row in pairs(W.conflicts) do row[p]=nil end
 end
 
@@ -23,6 +24,7 @@ local function medicine(w)
         (w.Base=='weapon_bandage_sh' or w.Base=='weapon_hg_medicine_base'
         or type(w.modeValues)=='table' or type(w.modeValuesdef)=='table')
 end
+W.Medicine=medicine
 local function injured(o)
     return (o.wounds and next(o.wounds)~=nil) or (o.blood or 5000)<4500 or (o.pain or 0)>5
 end
@@ -52,6 +54,7 @@ local function eligible(a,p,now,r)
     if not testing and conflict(p,a.q,now) then return false,'recent conflict' end
     if p:GetPos():DistToSqr(a.q:GetPos())>C.FriendRadius^2 then return false,'out of range' end
     local v=W.victims[p] or {}
+    if not testing and (v.recovery and W.Window(v.recovery,now) or (v.safe or 0)>now or (v.hardUntil or 0)>now) then return false,'actor recovering' end
     if v.running or (not testing and (v.friendUntil or 0)>now) or (W.assists[p] and W.assists[p]~=r) then return false,'actor busy' end
     local w=p:GetActiveWeapon()
     if not W.Gun(w) or w:GetOwner()~=p or not w.Primary then return false,'need equipped HG gun' end
@@ -166,27 +169,50 @@ W.Register{id='friendly_fire',category='context',short=true,cooldown=C.FriendGap
         return true
     end}
 
+-- One roll for a continuous sight line, shared by all owners. A failed
+-- roll stays latched through brief jitter, attack input and cooldowns.
 local function draw(p,now)
-    local best
+    local candidates={}
     for _,s in pairs(W.owners) do
-        for _,a in pairs(s.pairs) do
-            if a.score>=75 and a.active and a.defense<=now and (not best or a.score>best.score)
-                and p~=a.q and p~=a.owner then
-                local ok,why=eligible(a,p,now)
-                if ok then ok,why=W.Allowed(a,W.Victim(a.q),now,false,'friendly') end
-                if ok and aimed(p,p:GetActiveWeapon(),a.q,now) then best=a
-                elseif W.Debugging() then a.friendReason=p:UserID()..' / '..(why or 'no muzzle alignment') end
+        for q,a in pairs(s.pairs) do
+            if a.score>=45 and a.active and a.defense<=now and p~=q and p~=a.owner
+                and (not candidates[q] or a.score>candidates[q].score or W.LastCalamity(a,now)) then
+                candidates[q]=a
             end
         end
     end
-    if best and (best.score>=95 or math.random()<C.FriendChance) then
-        local v=W.Victim(best.q)
-        if (v.cool.friendly_fire or 0)<=now and not v.pending then
-            local ok,why=W.Attempt(best,v,now,'friendly_fire',false,nil,p)
-            if ok then ok,why=W.Trigger(best.q,'friendly') end
-            best.friendReason=ok and 'triggered' or why or 'trigger refused'
+    local best
+    for q,a in pairs(candidates) do
+        local v=W.Victim(q)
+        local sight=v.friendSight and v.friendSight[p]
+        local ok,why=eligible(a,p,now)
+        if ok then ok,why=W.Allowed(a,v,now,false,'friendly') end
+        if sight and not ok and (why=='out of range' or why=='need equipped HG gun') then
+            sight.lost=sight.lost or now
+            if now-sight.lost>=0.35 then v.friendSight[p]=nil end
         end
+        if ok and not v.pending and (v.cool.friendly_fire or 0)<=now and (v.friendUntil or 0)<=now
+            and (v.hardUntil or 0)<=now and v.safe<=now and W.friendChecks<C.FriendSightBudget then
+            W.friendChecks=W.friendChecks+1
+            if aimed(p,p:GetActiveWeapon(),q,now) then
+                if not sight then
+                    if not best or a.score>best.score or W.LastCalamity(a,now) then best=a end
+                else sight.lost=nil end
+            elseif sight then
+                sight.lost=sight.lost or now
+                if now-sight.lost>=0.35 then v.friendSight[p]=nil end
+            end
+        elseif why and W.Debugging() then a.friendReason=p:UserID()..' / '..why end
     end
+    if not best then return end
+    local v=W.Victim(best.q)
+    v.friendSight=v.friendSight or setmetatable({},{__mode='k'})
+    v.friendSight[p]={owner=best.owner}
+    local chance=W.LastCalamity(best,now) and 1 or W.Band(best.score).friend
+    if chance<1 and math.random()>=chance then best.friendReason='natural aim / roll missed'; return end
+    local ok,why=W.Attempt(best,v,now,'friendly_fire',false,'aim',p)
+    if ok then ok,why=W.Trigger(best.q,'friendly') end
+    best.friendReason=ok and 'natural aim / triggered' or why or 'trigger refused'
 end
 
 local function medicalInput(p,w,cmd,now,equipped)
@@ -240,9 +266,9 @@ function W.ContextCommand(p,cmd,now)
             for _,s in pairs(W.owners) do
                 local a=s.pairs[p]
                 if a and a.active and a.score>=75 and (not best or best.score<a.score)
-                    and W.Allowed(a,W.Victim(p),now) then best=a end
+                    and W.Allowed(a,W.Victim(p),now,false,'draw') then best=a end
             end
-            if best and math.random()<C.DrawChance then W.Attempt(best,W.Victim(p),now,'accidental_discharge') end
+            if best and math.random()<C.DrawChance then W.Attempt(best,W.Victim(p),now,'accidental_discharge',false,'draw') end
         end
 
         W.draws[p]=nil

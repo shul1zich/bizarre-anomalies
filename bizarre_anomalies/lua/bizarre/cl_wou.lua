@@ -12,7 +12,7 @@ end
 local function clearOwner()
     owner=nil; compass=nil
     hook.Remove('HUDPaint',ID)
-    for _,k in ipairs({'mark','sense','awaken','death'}) do stop(k) end
+    for _,k in ipairs({'grant','mark','sense','awaken','death'}) do stop(k) end
 end
 -- Leave the command intact. Gated local HG effects and the resulting
 -- clip arrive in one ordered message, independent of observer replication.
@@ -55,7 +55,18 @@ local function releaseJam()
     timer.Remove(ID..'.jam')
 end
 
+-- HG's drawing method can survive Lua auto-refresh. Keep its references
+-- stable while clearing the actual acknowledgements on reload and cleanup.
+W.emptyAmmo=W.emptyAmmo or setmetatable({},{__mode='k'})
+local empty=W.emptyAmmo
+local function clearSymptom()
+    hook.Remove('CreateMove',ID..'.sway')
+    hook.Remove('HUDPaint',ID..'.shade')
+    timer.Remove(ID..'.symptom')
+end
 function W.ClearClient()
+    clearSymptom()
+    for w in pairs(empty) do empty[w]=nil end
     gate(false)
     releaseJam()
     clearOwner()
@@ -113,6 +124,46 @@ end)
 
 net.Receive('bz_wou_effect',function()
     local kind,ends,value=net.ReadString(),net.ReadFloat(),net.ReadFloat()
+    if kind=='dizziness' or kind=='hand_spasm' or kind=='blackout' then
+        clearSymptom()
+        if ends<=CurTime() or value<=0 then return end
+        local start=ends-value
+        local function envelope(t) return math.sin(math.pi*math.Clamp(t/value,0,1)) end
+        if kind=='blackout' then
+            hook.Add('HUDPaint',ID..'.shade',function()
+                if not active(LocalPlayer()) then clearSymptom(); return end
+                surface.SetDrawColor(5,3,7,210*envelope(CurTime()-start))
+                surface.DrawRect(0,0,ScrW(),ScrH())
+            end)
+        else
+            -- Apply deltas once to the real command. The server sees the
+            -- same angles. Never steer toward a target or touch CalcView.
+            local oldP,oldY,seq=0,0,0
+            hook.Add('CreateMove',ID..'.sway',function(cmd)
+                if not active(LocalPlayer()) then clearSymptom(); return end
+                local n=cmd:CommandNumber()
+                if n<=0 or n==seq then return end
+                seq=n
+                local t=CurTime()-start
+                local k=envelope(t)
+                local pitch,yaw
+                if kind=='hand_spasm' then
+                    pitch=k*(math.sin(t*31)+0.43*math.sin(t*58))
+                    yaw=k*(1.55*math.sin(t*25)+0.55*math.sin(t*46))
+                else
+                    pitch=k*1.25*math.sin(t*3.2)
+                    yaw=k*2.35*math.sin(t*4.6)
+                end
+                local ang=cmd:GetViewAngles()
+                ang.p=math.Clamp(ang.p+pitch-oldP,-89,89)
+                ang.y=ang.y+yaw-oldY
+                oldP,oldY=pitch,yaw
+                cmd:SetViewAngles(ang)
+            end)
+        end
+        timer.Create(ID..'.symptom',ends-CurTime(),1,clearSymptom)
+        return
+    end
     if kind~='slow' then return end
     local function clear()
         slow=nil
@@ -150,6 +201,16 @@ net.Receive('bz_wou_weapon',function()
         if not IsValid(w) then return end
     end
     w:SetClip1(clip)
+    -- HG Think copies a possibly older NWInt back to Clip1. Bridge the
+    -- replication gap only for empty magazines, never during a fresh reload.
+    empty[w]=nil
+    if clip==0 and not abort then
+        empty[w]={untilTime=CurTime()+0.75,stamp=stamp}
+        if type(w.Drum)=='table' then
+            for i,round in ipairs(w.Drum) do if round==1 then w.Drum[i]=0 end end
+            w.DrumLastPredicted=CurTime()+0.5
+        end
+    end
     if chamber==0 then w.drawBullet=nil else w.drawBullet=chamber==1 end
     if abort or jam and jam.w~=w and ends<=CurTime() then return end
     releaseJam()
@@ -349,6 +410,14 @@ local function guardAmmo(def)
             if not IsValid(w) then return end
             local owner=w:GetOwner()
             if not IsValid(owner) or type(owner.GetAmmoCount)~="function" then return end
+            local ack=empty[w]
+            if ack and owner==LocalPlayer() then
+                if CurTime()>=ack.untilTime or w.reload or (w.LastReload or 0)>ack.stamp+0.02 then
+                    empty[w]=nil
+                else
+                    w:SetClip1(0); w.drawBullet=false
+                end
+            end
             return original(w,...)
         end
         methods.Default=wrapper; guardedAmmo[methods]=wrapper; wrapped[wrapper]=true

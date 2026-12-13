@@ -1,3 +1,5 @@
+> Архив v0.12.9. [Перейти к актуальным правилам CRUEL FATE](CRUEL_FATE.md).
+
 # Bizarre Anomalies v0.12.9 — LAW OF PURSUIT
 
 Сборка на основе `main` от `88572906938c9d969039d60fbc5a351e17ee29f1` (v0.12.8). Для игры нужны Garry’s Mod и Z-City. Замените старую папку `garrysmod/addons/bizarre_anomalies` одноимённой папкой из ZIP и перезапустите сервер. Одновременно загружать обе версии нельзя. Список изменений и тесты ниже относятся к WONDER OF U.
