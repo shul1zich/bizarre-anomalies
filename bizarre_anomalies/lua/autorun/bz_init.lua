@@ -1,4 +1,6 @@
 if SERVER then
+    AddCSLuaFile('bizarre/sh_schultz.lua')
+    AddCSLuaFile('bizarre/cl_schultz.lua')
     AddCSLuaFile('bizarre/sh_config.lua')
     AddCSLuaFile('bizarre/sh_wou.lua')
     AddCSLuaFile('bizarre/cl_wou.lua')
@@ -32,6 +34,7 @@ if SERVER then
 end
 include('bizarre/sh_config.lua')
 include('bizarre/sh_wou.lua')
+include('bizarre/sh_schultz.lua')
 include('bizarre/sh_evade.lua')
 include('bizarre/sh_erasure.lua')
 include('bizarre/sh_neural_games.lua')
@@ -60,6 +63,7 @@ if SERVER then
     include('bizarre/sv_mandom.lua')
     include('bizarre/sv_puppet.lua')
     include('bizarre/sv_wou.lua')
+    include('bizarre/sv_schultz.lua')
     include('bizarre/sv_admin.lua')
 else
     include('bizarre/cl_feedback.lua')
@@ -70,6 +74,7 @@ else
     include('bizarre/cl_audio_beats.lua')
     include('bizarre/cl_audio.lua')
     include('bizarre/cl_wou.lua')
+    include('bizarre/cl_schultz.lua')
     include('bizarre/cl_voice.lua')
     include('bizarre/cl_doors.lua')
     include('bizarre/cl_hip.lua')

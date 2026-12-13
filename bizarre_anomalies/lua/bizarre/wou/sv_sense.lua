@@ -23,7 +23,7 @@ end
 
 function W.Gun(w)
     return IsValid(w) and (w.ishgweapon or w.Base=='homigrad_base' or (weapons.IsBasedOn and weapons.IsBasedOn(w:GetClass(),'homigrad_base')))
-        and w:GetClass():sub(1,10)~='weapon_bz_' and not w.ismelee2 and isfunction(w.Shoot) and isfunction(w.FireBullet)
+        and (w:GetClass():sub(1,10)~='weapon_bz_' or w:GetClass()=='weapon_bz_schultz') and not w.ismelee2 and isfunction(w.Shoot) and isfunction(w.FireBullet)
 end
 
 local function direct(from,target,start,point)
@@ -219,12 +219,14 @@ local function ray(p,w,src,dir,distance,filter)
     return best,tr.Hit and 'blocked ray' or 'no visible target on ray'
 end
 
-function W.BeforeShot(p,w,now,armed,commandDir)
+function W.BeforeShot(p,w,now,armed,commandDir,confirmedTarget)
     if BZ.Damage.IsReplaying() or W.artificial[p] or W.InputArtificial(p,now) or W.Forced(p,now) then return end
     local dir=commandDir or p:GetAimVector()
     local ok,_,pos,ang=pcall(w.GetTrace,w,true)
     if not ok then pos=nil; ang=nil end
-    local target=pos and ang and ray(p,w,pos,ang:Forward(),8000)
+    -- QUICK DRAW has already checked its own fixed server trajectory before
+    -- deployment. The holstered world model can still point elsewhere.
+    local target=confirmedTarget or (pos and ang and ray(p,w,pos,ang:Forward(),8000))
     if not target and (not ang or dir:Dot(ang:Forward())>0.94) then
         local eyeTarget=ray(p,w,p:GetShootPos(),dir,8000)
         if eyeTarget and (not pos or direct(p,eyeTarget,pos,BZ.Body(eyeTarget):WorldSpaceCenter())) then target=eyeTarget end

@@ -63,11 +63,18 @@ local finish,expire,stopCapture,beginCapture,pulse,finalPose,installKickGuard,re
 local fakeOriginal,fakeWrapper
 local function releaseFakeGuard()
     if next(captures) then return end
+    if BZ.Schultz and BZ.Schultz.Detach then BZ.Schultz.Detach() end
     if hg and hg.Fake==fakeWrapper then hg.Fake=fakeOriginal end
+    if BZ.Schultz and BZ.Schultz.Attach then BZ.Schultz.Attach() end
     fakeOriginal,fakeWrapper=nil,nil
 end
 local function guardFake()
     if not hg or not isfunction(hg.Fake) or hg.Fake==fakeWrapper then return end
+    if BZ.Schultz and BZ.Schultz.Detach then BZ.Schultz.Detach() end
+    if hg.Fake==fakeWrapper then
+        if BZ.Schultz and BZ.Schultz.Attach then BZ.Schultz.Attach() end
+        return
+    end
     local original=hg.Fake
     local mine
     mine=function(q,rag,noFree,force,...)
@@ -87,6 +94,7 @@ local function guardFake()
         return original(q,rag,noFree,force,...)
     end
     fakeOriginal,fakeWrapper=original,mine; hg.Fake=mine
+    if BZ.Schultz and BZ.Schultz.Attach then BZ.Schultz.Attach() end
 end
 local sandboxLocks={'PlayerSpawnObject','PlayerSpawnProp','PlayerSpawnRagdoll','PlayerSpawnEffect','PlayerSpawnSENT','PlayerSpawnSWEP','PlayerGiveSWEP','PlayerSpawnNPC','PlayerSpawnVehicle','CanTool','PhysgunPickup','GravGunPickupAllowed','GravGunPunt','CanProperty','CanDrive'}
 local function releaseIfIdle()
