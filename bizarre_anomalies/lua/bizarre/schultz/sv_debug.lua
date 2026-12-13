@@ -1,5 +1,4 @@
 local S=BZ.Schultz
-local C=S.C
 local function out(p,msg)
     if IsValid(p) then p:PrintMessage(HUD_PRINTCONSOLE,'[SCHULTZ] '..msg..'\n')
     else print('[SCHULTZ] '..msg) end
@@ -17,47 +16,40 @@ local function command(name,fn)
         end
         if not S.debug then out(admin,'bz_schultz_debug_set 1'); return end
         if name=='list' then
-            out(admin,table.concat(C.order,' • '))
-            for p,s in pairs(S.owners) do out(admin,p:UserID()..' '..p:Nick()..' stage '..s.stage) end
+            out(admin,'quick • instinct • pipe • ricochet • disarm')
+            for p,s in pairs(S.owners) do out(admin,p:UserID()..' '..p:Nick()..' '..S.Forms[s.form].name) end
             return
         end
         local s=S.owners[find(args[1])]
         if not s then out(admin,'Укажите UserID владельца SCHULTZ'); return end
-        if name~='status' and (s.pending or s.final or s.volley) and name~='reset' then
-            out(admin,'Переход уже начат'); return
-        end
         local result=fn(s,args)
-        out(admin,type(result)=='string' and result or result and 'OK' or 'Условия не выполнены')
+        out(admin,type(result)=='string' and result or result and 'OK' or 'Отказ • '..(s.refusal or 'условия не выполнены'))
     end)
 end
 command('debug_set')
 command('list')
+local function user(a) return IsValid(a) and tostring(a:UserID()) or '-' end
 command('status',function(s)
-    local marks,cd={},{}
-    for a in pairs(s.marks) do if IsValid(a) then marks[#marks+1]=a:UserID() end end
-    for _,id in ipairs(C.order) do cd[#cd+1]=id..'='..math.ceil(math.max(0,(s.cd[id] or 0)-CurTime())) end
-    return ('stage=%d lives=%d gun=%s rounds=%d marks=[%s] loss=%s bomb=%s triggers=%d final=%.2f pending=%s %s'):format(
-        s.stage,7-s.stage,tostring(s.gun),S.Rounds(s.gun),table.concat(marks,','),s.reason or '-',
-        tostring(IsValid(s.bomb)),s.triggers,math.max(0,(s.final or 0)-CurTime()),tostring(s.pending==true),table.concat(cd,' '))
+    local f=S.Forms[s.form]
+    local cd,reasons={},{}
+    local n=0
+    for _ in pairs(s.bullets) do n=n+1 end
+    for why,num in pairs(s.reasons) do reasons[#reasons+1]=why..'='..num end
+    for _,id in ipairs(f.order) do cd[#cd+1]=id..'='..math.ceil(math.max(0,(s.cd[id] or 0)-CurTime())) end
+    return ('%s • %s • rounds=%d drum=[%s] threat=%s reaction=%s refusal=%s\npipe=%s bounces=%d target=%s occluded=%d\nspecial=%d waiting=%s bullets=%d ricochets=%d removed=[%s] cooldowns=[%s]'):format(
+        f.name,f.names[f.order[s.choice]],S.Rounds(s.gun),s.drum or '',user(s.threat),s.reaction or '-',s.refusal or '-',
+        tostring(IsValid(s.bomb)),s.bounces,user(s.bombTarget),s.blind,s.special,tostring(s.waiting==true),n,
+        s.ricochets,table.concat(reasons,' '),table.concat(cd,' '))
 end)
-command('setstage',function(s,args)
-    local stage=tonumber(args[2])
-    if not stage or stage<1 or stage>6 or stage%1~=0 then return false end
-    S.Cancel(s); s.stage=stage; S.Sync(s,'unlock'); return true
-end)
-command('rebirth',function(s) return S.Loss(s,'admin') end)
-command('force_last',function(s) s.stage=6; return S.Loss(s,'admin final') end)
 command('reset',function(s) return S.Remove(s.p) end)
 command('force',function(s,args)
     local id=args[2]
-    if not C.unlock[id] then return 'quick swap instinct pipe disarm curtain' end
     local a=find(args[3])
-    if id=='quick' or id=='swap' or id=='instinct' then
-        if not S.Live(a) or id=='swap' and S.Muzzle(a,a:GetActiveWeapon())~=s.p then return false end
+    if args[3] and not S.Live(a) then return 'Цель недоступна' end
+    if id=='quick' or id=='instinct' then
+        if not S.Live(a) then return 'Укажите UserID цели' end
         return S.React(s,id,a,CurTime())
     end
-    if not S.Use(s,id,CurTime()) then return false end
-    if id=='disarm' and s.disarm then return 'Следующий выстрел по вооружённому противнику' end
-    if id=='curtain' then return 'ЛКМ назначает точку, ПКМ выпускает залп' end
-    return true
+    if not S.active[id] then return 'quick instinct pipe ricochet disarm' end
+    return S.Use(s,id,CurTime(),a)
 end)

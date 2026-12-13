@@ -66,9 +66,7 @@ function P.Authorized(p,w) return IsValid(p) and IsValid(w) and (p:IsAdmin() or 
 local function restorePulse()
     if pulsePatch then
         local t=pulsePatch.table
-        if BZ.Schultz and BZ.Schultz.Detach then BZ.Schultz.Detach() end
         if t[2]==pulsePatch.wrapper then t[2]=pulsePatch.original end
-        if BZ.Schultz and BZ.Schultz.Attach then BZ.Schultz.Attach() end
         pulsePatch=nil
     end
 end
@@ -78,7 +76,6 @@ local function updatePulse()
     local t=hg and hg.organism and hg.organism.module and hg.organism.module.pulse
     if not t or not isfunction(t[2]) then return end
     if pulsePatch then return end -- never wrap an unknown hot-reload chain recursively
-    if BZ.Schultz and BZ.Schultz.Detach then BZ.Schultz.Detach() end
     local original=t[2]
     local wrapper=function(owner,org,...)
         local result=original(owner,org,...)
@@ -87,7 +84,6 @@ local function updatePulse()
         return result
     end
     pulsePatch={table=t,original=original,wrapper=wrapper}; t[2]=wrapper
-    if BZ.Schultz and BZ.Schultz.Attach then BZ.Schultz.Attach() end
 end
 -- MANDOM restores real wounds, not this anomaly's synthetic 30s stun.
 function P.NormalizeOrganismSnapshot(p,out)

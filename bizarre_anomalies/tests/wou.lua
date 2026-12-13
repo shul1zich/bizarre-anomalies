@@ -356,6 +356,16 @@ end
 s=reset(); force('empty_hope'); input(q,true); gun:PrimaryAttack()
 check(box and box.AmmoCount==62 and gun.clip==0 and q.reserve==0,'native ammo spill exact 8+54')
 box:Use(q); check(q.reserve==62 and not IsValid(box),'native pickup restores exactly 62 rounds')
+-- SCHULTZ's private reload cannot be exported through a forced unload.
+s=reset(); box=nil; gun.BZVirtualReserve=true; gun.Drum={1,1,1,1,1,1}; gun.clip=6
+a=mark(s); input(q,true)
+check(not box and gun.clip==0 and gun.Drum[6]==0 and not q.keys[IN_ATTACK],'marked SCHULTZ disarmed without loot')
+s=reset(); box=nil; gun.BZVirtualReserve=true
+force('magazine_failure'); input(q,true)
+check(not box and gun.clip==0 and q.reserve==54,'SCHULTZ magazine cannot be looted')
+s=reset(); box=nil; gun.BZVirtualReserve=true
+force('empty_hope'); input(q,true)
+check(box and box.AmmoCount==54 and gun.clip==0 and q.reserve==0,'only real inventory ammo can drop')
 -- Native melee Attack trace interception before caller applies damage.
 s=reset(); a=mark(s)
 local melee=q:Give('melee'); melee.ismelee2=true; melee.inattack=true

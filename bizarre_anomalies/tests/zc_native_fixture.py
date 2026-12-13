@@ -36,4 +36,29 @@ physiology=(z/'homigrad/organism/tier_1/sv_input.lua').read_text(encoding='utf-8
 wound=glua(extract(physiology,'hg.organism.AddWound')).replace('function hg.organism.AddWound(', 'function BZNativeAddWound(')
 # continue on the last iteration is equivalent to break in plain Lua.
 chunks.append(wound.replace('if i == 2 and not outputHole[1] then continue end','if i == 2 and not outputHole[1] then break end'))
+# SCHULTZ contracts. The native plugin supplies translation, Think and Die.
+# Only external plugin hooks/network transport are injected by the harness.
+import textwrap
+phys=textwrap.dedent((z/'homigrad/phys_bullets/sh_plugin.lua').read_text(encoding='utf-8-sig'))
+def plugin_function(name):
+    m=re.search(r'^\t(?:local )?function '+re.escape(name)+r'\([^\n]*\)\n.*?^\tend\s*$',phys,re.M|re.S)
+    if not m: raise SystemExit('Missing PhysBullet method '+name)
+    return glua(m.group(0))
+plugin=['function BZNativePhysics(PLUGIN)']
+for method in ('define_if_not_defined','translate_default_bullet_to_phys','copy_bullet',
+               'PLUGIN.Class_Bullet:Think','PLUGIN.Class_Bullet:SetVelocity',
+               'PLUGIN.Class_Bullet:Die','PLUGIN.Class_Bullet:Remove','PLUGIN.CreateBullet'):
+    plugin.append(plugin_function(method))
+chunks.append('\n'.join(plugin+['end']))
+reload=(z/'weapons/homigrad_base/sh_reload.lua').read_text(encoding='utf-8-sig')
+svreload=(z/'weapons/homigrad_base/sv_reload.lua').read_text(encoding='utf-8-sig')
+grenade=(z/'entities/ent_hg_grenade/init.lua').read_text(encoding='utf-8-sig')
+for src,name in ((reload,'SWEP:CanReload'),(reload,'SWEP:ReloadEnd'),(svreload,'SWEP:Reload'),(grenade,'ENT:Arm')):
+    method=name.split(':')[1]
+    chunks.append(glua(extract(src,name)).replace('function '+name+'(', 'function BZNative'+method+'(self,').replace('(self,)', '(self)'))
+revolver357=(z/'weapons/weapon_revolver357.lua').read_text(encoding='utf-8-sig')
+ammos=(z/'homigrad/sh_ammostuff.lua').read_text(encoding='utf-8-sig')
+assert 'SWEP.Primary.Ammo = ".357 Magnum"' in revolver357
+assert re.search(r'\["\.357magnum"\]\s*=\s*\{\s*name = "\.357 Magnum"',ammos)
+assert 'scripted_ents.Register(ammoent, "ent_ammo_" .. name)' in ammos
 Path(sys.argv[2]).write_text('\n\n'.join(chunks)+'\n',encoding='utf-8')

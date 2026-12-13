@@ -1,207 +1,202 @@
 local S=BZ.Schultz
 local C=S.C
-local state,menu
-local brass,ghosts={},{}
-local key=CreateClientConVar('bz_schultz_key',tostring(KEY_G),true,false,'SCHULTZ menu (ButtonCode)',0,159)
-local sand,bronze,ash,ink=Color(250,220,165),Color(186,128,73),Color(159,133,109),Color(28,18,14,231)
-local ivory=Color(255,244,211)
-local roman={'I','II','III','IV','V','VI'}
-surface.CreateFont('BZ.S.West',{font='Georgia',size=22,weight=900})
-surface.CreateFont('BZ.S.Small',{font='Roboto',size=14,weight=650})
-local function close()
-    if IsValid(menu) then menu:Remove() end
-    menu=nil
-end
-local function reset()
-    for _,g in pairs(ghosts) do if IsValid(g.model) then g.model:Remove() end end
-    state=nil; brass={}; ghosts={}; close()
-end
+local state,layout
+local function reset() state=nil end
 hook.Add('PreCleanupMap','BZ.Schultz',reset)
 hook.Add('OnReloaded','BZ.Schultz',reset)
 net.Receive('bz_schultz_state',function()
-    local stage,cue=net.ReadUInt(3),net.ReadString()
-    if C.sounds[cue] then
-        local path='schultz/'..cue..'.wav'
-        surface.PlaySound(file.Exists('sound/'..path,'GAME') and path or C.sounds[cue])
-    end
-    if stage==0 then state=nil; close(); return end
-    local s={stage=stage,cd={},pulse=state and state.pulse}
-    for _,id in ipairs(C.order) do s.cd[id]=net.ReadFloat() end
-    s.final=net.ReadFloat(); s.disarm=net.ReadBool(); s.bomb=net.ReadBool()
-    s.sectors=net.ReadUInt(8); s.deadline=net.ReadFloat(); s.goals=net.ReadUInt(3); s.count=net.ReadUInt(3)
-    if cue=='last' or cue=='swap' or cue=='unlock' then s.pulse=CurTime()+.34 end
-    if not state or stage~=state.stage or s.final>0 or s.count>0 then close() end
+    local form=net.ReadUInt(3)
+    if form==0 then reset(); return end
+    local f=S.Forms[form]
+    if not f then return end
+    local s={form=form,choice=net.ReadUInt(3),cd={},drum={}}
+    for _,id in ipairs(f.order) do s.cd[id]=net.ReadFloat() end
+    s.special=net.ReadUInt(3)
+    s.waiting=net.ReadBool()
+    s.bomb=net.ReadBool()
+    for i=1,6 do s.drum[i]=net.ReadInt(3) end
+    if state and s.choice~=state.choice then
+        surface.PlaySound(C.click)
+        s.change=CurTime()
+    elseif state then s.change=state.change end
     state=s
 end)
 net.Receive('bz_schultz_turn',function()
     local a=net.ReadAngle()
     if state and IsValid(LocalPlayer()) then LocalPlayer():SetEyeAngles(a) end
 end)
-net.Receive('bz_schultz_brass',function()
-    local id,n=net.ReadUInt(16),net.ReadUInt(3)
-    if n==0 then brass[id]=nil; return end
-    local v={deadline=net.ReadFloat()}
-    for i=1,n do v[i]=net.ReadVector() end
-    brass[id]=v
-end)
-net.Receive('bz_schultz_ghost',function()
-    local rag,goal,at=net.ReadEntity(),net.ReadVector(),net.ReadFloat()
-    if not IsValid(rag) or ghosts[rag] or at+.22<=CurTime() then return end
-    local def=weapons.GetStored('weapon_revolver2')
-    local model=def and ClientsideModel(def.WorldModel,RENDERGROUP_OPAQUE)
-    if not IsValid(model) then return end
-    model:SetNoDraw(true)
-    ghosts[rag]={goal=goal,at=at,model=model,bone=rag:LookupBone('ValveBiped.Bip01_R_Hand')}
-end)
-hook.Add('Think','BZ.Schultz.Ghosts',function()
-    for rag,g in pairs(ghosts) do
-        if not IsValid(rag) or CurTime()>g.at+.22 or not IsValid(g.model) then
-            if IsValid(g.model) then g.model:Remove() end
-            ghosts[rag]=nil
-        end
-    end
-end)
-local glow=Material('sprites/light_glow02_add')
-hook.Add('PostDrawTranslucentRenderables','BZ.Schultz',function(depth,sky)
-    if depth or sky then return end
-    for rag,g in pairs(ghosts) do
-        local m=IsValid(rag) and g.bone and rag:GetBoneMatrix(g.bone)
-        if m and IsValid(g.model) then
-            local pt=m:GetTranslation()
-            local ang=(g.goal-pt):Angle()
-            ang.p=ang.p+math.Clamp((g.at-CurTime())/.24,0,1)*37
-            g.model:SetPos(pt); g.model:SetAngles(ang)
-            g.model:SetupBones(); g.model:DrawModel()
-        end
-    end
-    if not next(brass) then return end
-    for id,v in pairs(brass) do
-        if v.deadline<CurTime() then brass[id]=nil
-        else
-            render.SetMaterial(glow)
-            for _,pt in ipairs(v) do
-                render.DrawSprite(pt,7,7,bronze)
-                render.DrawSphere(pt,.58,8,6,ivory)
-            end
-        end
-    end
-end)
-local function text(str,x,y,col,align,font)
-    draw.SimpleText(str,font or 'BZ.S.Small',x,y,col or sand,align or TEXT_ALIGN_LEFT,TEXT_ALIGN_CENTER)
+local function send(id)
+    if not state or not LocalPlayer():Alive() or gui.IsGameUIVisible() or vgui.CursorVisible() then return end
+    net.Start('bz_schultz_'..id)
+    net.SendToServer()
 end
-local function line(x,y,w)
-    surface.SetDrawColor(bronze)
-    surface.DrawRect(x,y,w,1)
-end
-local function status(id)
-    if id=='disarm' and state.disarm then return 'ВЗВЕДЁН' end
-    if id=='pipe' and state.bomb then return 'В ПОЛЁТЕ' end
-    local left=state.cd[id]-CurTime()
-    return left>0 and math.ceil(left)..' с' or 'ГОТОВ'
-end
-local function toggle()
-    if IsValid(menu) then close(); return end
-    if not state or state.stage<3 or state.final>0 or state.count>0 or not LocalPlayer():Alive() then return end
-    menu=vgui.Create('DPanel')
-    menu:SetSize(304,46+math.min(3,state.stage-2)*40)
-    menu:Center(); menu:MakePopup(); menu:SetKeyboardInputEnabled(false)
-    menu.Paint=function(_,w,h)
-        draw.RoundedBox(5,0,0,w,h,ink)
-        line(12,33,w-24)
-        text('SCHULTZ    /    ПРИЁМЫ',16,18)
-        text('×',w-19,17,bronze,TEXT_ALIGN_CENTER,'BZ.S.West')
-    end
-    menu.OnMousePressed=close
-    for i=4,6 do
-        local id=C.order[i]
-        if C.unlock[id]<=state.stage then
-            local b=vgui.Create('DButton',menu)
-            b:SetText(''); b:SetSize(280,36); b:SetPos(12,39+(i-4)*40)
-            b.Paint=function(self,w,h)
-                if self:IsHovered() then draw.RoundedBox(3,0,0,w,h,Color(106,62,32,220)) end
-                text(C.names[id],6,18,ivory); text(status(id),w-6,18,bronze,TEXT_ALIGN_RIGHT)
-            end
-            b.DoClick=function()
-                net.Start('bz_schultz_use'); net.WriteUInt(i,3); net.SendToServer()
-                close()
-            end
-        end
-    end
-end
-concommand.Add('bz_schultz_menu',toggle)
 hook.Add('PlayerButtonDown','BZ.Schultz',function(p,b)
-    if state and p==LocalPlayer() and b==key:GetInt() and IsFirstTimePredicted() then toggle() end
+    if p==LocalPlayer() and b==MOUSE_MIDDLE and not game.SinglePlayer() and IsFirstTimePredicted() then send('cycle') end
 end)
-hook.Add('CreateMove','BZ.Schultz',function(cmd)
-    if not state then return end
-    if state.final>0 then
-        cmd:RemoveKey(IN_RELOAD)
-        local w=LocalPlayer():GetWeapon(C.class)
-        if IsValid(w) and w.reload then w.reload=nil; w.countevent=nil end
-    end
-    -- Do not strip curtain mouse buttons here. The server needs their edges.
-end)
-local function disk(x,y,r,col)
-    local verts={}
-    for i=0,23 do
-        local a=i*math.pi/12
-        verts[#verts+1]={x=x+r*math.cos(a),y=y+r*math.sin(a)}
-    end
+-- PlayerButtonDown is not predicted on the client in single player.
+if game.SinglePlayer() then
+    local down=false
+    hook.Add('Think','BZ.Schultz.Middle',function()
+        if not state then down=false; return end
+        local held=input.IsMouseDown(MOUSE_MIDDLE)
+        if held and not down then send('cycle') end
+        down=held
+    end)
+end
+concommand.Add('bz_schultz_cycle',function() send('cycle') end)
+concommand.Add('bz_schultz_activate',function() send('activate') end)
+
+local coal=Color(22,18,16,243)
+local deep=Color(14,12,11,245)
+local bronze=Color(168,115,66)
+local rim=Color(98,69,42)
+local sand=Color(249,218,162)
+local muted=Color(208,178,139)
+local ivory=Color(255,235,195)
+local brass=Color(218,161,76)
+local green=Color(178,199,144)
+local function poly(points,c)
     draw.NoTexture()
-    surface.SetDrawColor(col)
-    surface.DrawPoly(verts)
+    surface.SetDrawColor(c)
+    surface.DrawPoly(points)
+end
+local function plate(x,y,w,h,r,c)
+    poly({{x=x+r,y=y},{x=x+w-r,y=y},{x=x+w,y=y+r},{x=x+w,y=y+h-r},
+        {x=x+w-r,y=y+h},{x=x+r,y=y+h},{x=x,y=y+h-r},{x=x,y=y+r}},c)
+end
+local circle={}
+for i=1,36 do
+    local a=math.rad(i*10)
+    circle[i]={math.cos(a),math.sin(a)}
+end
+local function disk(x,y,r,c)
+    -- Same centers and radii at this resolution. Reuse the polygons when
+    -- changing chamber colors instead of allocating vertices every frame.
+    local cache=layout.disks
+    cache[x]=cache[x] or {}
+    cache[x][y]=cache[x][y] or {}
+    local pts=cache[x][y][r]
+    if not pts then
+        pts={}
+        for i,v in ipairs(circle) do pts[i]={x=x+r*v[1],y=y+r*v[2]} end
+        cache[x][y][r]=pts
+    end
+    poly(pts,c)
+end
+local function rect(x,y,w,h,c)
+    surface.SetDrawColor(c)
+    surface.DrawRect(x,y,w,h)
+end
+local function size()
+    local width,height=ScrW(),ScrH()
+    if layout and layout.width==width and layout.height==height then return layout end
+    local scale=math.Clamp(math.min(width/1510,height/880),.72,1.48)
+    scale=math.min(scale,width/410,height/260)
+    local l={width=width,height=height,k=scale,disks={}}
+    for _,item in ipairs({{'name',24,'Georgia',900},{'number',33,'Georgia',850},
+        {'ability',19,'Roboto',900},{'label',15,'Roboto',700},{'small',13,'Roboto',600},
+        {'symbol',23,'DejaVu Sans',700}}) do
+        local id='BZ.S131.'..item[1]
+        surface.CreateFont(id,{font=item[3],size=math.floor(item[2]*scale+.5),weight=item[4],antialias=true})
+        l[item[1]]=id
+    end
+    layout=l
+    return l
+end
+-- Every caption has a measured cell. Keep a gap even with a substituted
+-- system font or a wide Cyrillic fallback.
+local function field(str,x,y,w,h,font,col,right)
+    local l=layout
+    str=tostring(str)
+    local id=l[font]
+    surface.SetFont(id)
+    local tw,th=surface.GetTextSize(str)
+    if tw>w or th>h then
+        id=l.small; surface.SetFont(id); tw,th=surface.GetTextSize(str)
+    end
+    if tw>w then
+        local i=utf8.len(str)
+        repeat
+            i=i-1
+            if i<1 then return end
+            local sub=str:sub(1,utf8.offset(str,i+1)-1)..'…'
+            tw,th=surface.GetTextSize(sub)
+            if tw<=w then str=sub end
+        until tw<=w
+    end
+    draw.SimpleText(str,id,math.floor(x+(right and w or 0)),math.floor(y+(h-th)*.5),col,
+        right and TEXT_ALIGN_RIGHT or TEXT_ALIGN_LEFT,TEXT_ALIGN_TOP)
+end
+local function wheel(cx,cy,k,drum)
+    disk(cx,cy,50*k,deep)
+    disk(cx,cy,48*k,bronze)
+    disk(cx,cy,46*k,coal)
+    disk(cx,cy,43*k,rim)
+    disk(cx,cy,42*k,deep)
+    for i=1,6 do
+        local a=math.rad(i*60-150)
+        local x,y=cx+math.cos(a)*29*k,cy+math.sin(a)*29*k
+        disk(x,y,13*k,rim)
+        disk(x,y,11.6*k,deep)
+        if drum[i]~=0 then
+            local live=drum[i]==1
+            disk(x,y,10*k,live and brass or rim)
+            disk(x,y,8.5*k,live and bronze or coal)
+            disk(x,y,7.6*k,live and sand or rim)
+            disk(x,y,4.4*k,rim)
+            disk(x,y,3.2*k,live and brass or deep)
+        end
+    end
+    disk(cx,cy,12*k,rim); disk(cx,cy,10*k,coal); disk(cx,cy,5*k,bronze)
+    rect(cx-3*k,cy-k,6*k,2*k,deep)
+end
+local function status(s,id,t)
+    local left=s.cd[id]-t
+    if left>0 then return ('%.1f с'):format(left),muted end
+    if id=='pipe' and s.bomb then return 'В ПОЛЁТЕ',sand end
+    if id=='ricochet' and (s.waiting or s.special>0) then return 'АКТИВНО',sand end
+    return 'ГОТОВО',green
 end
 hook.Add('HUDPaint','BZ.Schultz',function()
     local s=state
-    if not s then return end
-    local p=LocalPlayer()
-    if not p:Alive() then close(); return end
+    if not s or not LocalPlayer():Alive() then return end
+    local l=size()
+    local k=l.k
+    local w,h=344*k,186*k
+    local x,y=math.floor(l.width-w-24*k),math.floor(l.height*.46-h*.5)
+    local f=S.Forms[s.form]
+    local id=f.order[s.choice]
     local t=CurTime()
-    local x,y=ScrW()-352,math.floor(ScrH()*.51)
-    local rows=math.min(s.stage+((s.stage>=3) and 1 or 0),6)
-    draw.RoundedBox(5,x,y,330,107+rows*16,ink)
-    line(x+8,y+5,314)
-    disk(x+49,y+49,38,bronze); disk(x+49,y+49,36,ink)
-    for i=1,6 do
-        local a=math.rad(i*60-150)
-        local cx,cy=x+49+math.cos(a)*25,y+49+math.sin(a)*25
-        disk(cx,cy,9,bronze)
-        disk(cx,cy,7,i<s.stage and ink or sand)
-        disk(cx,cy,3,i<s.stage and ash or bronze)
-        if i<s.stage then disk(cx,cy,2,ink) end
+    local fade=math.Clamp((t-(s.change or -1))/.16,0,1)
+    local slide=6*(1-fade)^2
+    local function label(str,ax,ay,aw,ah,font,col,right)
+        field(str,x+ax*k,y+ay*k,aw*k,ah*k,font,col,right)
     end
-    text(7-s.stage,x+49,y+49,ivory,TEXT_ALIGN_CENTER,'BZ.S.West')
-    text('ЖИЗНИ',x+49,y+99,ash,TEXT_ALIGN_CENTER)
-    text('SCHULTZ   '..roman[s.stage],x+102,y+23,sand,nil,'BZ.S.West')
-    local w=p:GetWeapon(C.class)
-    text('ПАТРОНЫ   '..(IsValid(w) and math.max(0,w:Clip1()) or '–')..' / 6',x+103,y+45,ivory)
-    local marks={}
-    for i=0,7 do
-        if bit.band(s.sectors,bit.lshift(1,i))~=0 then
-            local index=math.floor((i*45-p:EyeAngles().y)/45+.5)%8+1
-            marks[#marks+1]=({'↑','↖','←','↙','↓','↘','→','↗'})[index]
-        end
+    plate(x+2*k,y+4*k,w,h,13*k,Color(0,0,0,112))
+    plate(x,y,w,h,13*k,bronze)
+    plate(x+k,y+k,w-2*k,h-2*k,12*k,coal)
+    plate(x+5*k,y+5*k,w-10*k,h-10*k,10*k,rim)
+    plate(x+6*k,y+6*k,w-12*k,h-12*k,9*k,coal)
+    for i=1,18 do
+        rect(x+(12+i*73%275)*k,y+(9+i*19%98)*k,(5+i%13)*k,1,Color(220,190,144,9))
     end
-    text('VENDETTA   '..(#marks>0 and table.concat(marks,' ') or '—'),x+103,y+64,bronze)
-    if s.stage>=3 then text('['..string.upper(input.GetKeyName(key:GetInt()) or '?')..']   ПРИЁМЫ',x+103,y+83,ash) end
-    line(x+102,y+95,216)
-    for i,id in ipairs(C.order) do
-        if C.unlock[id]<=s.stage then
-            text(C.names[id],x+14,y+91+i*16,sand)
-            text(status(id),x+314,y+91+i*16,ash,TEXT_ALIGN_RIGHT)
-        end
-    end
-    local msg
-    if s.final>0 then msg=('DEATH CAN WAIT    %.1f'):format(math.max(0,s.final-t))
-    elseif s.count>0 then
-        msg=('ЛКМ   %d / %d      ПКМ   ЗАЛП      %.1f'):format(s.goals,s.count,math.max(0,s.deadline-t))
-    end
-    if msg then
-        draw.RoundedBox(3,ScrW()/2-180,ScrH()*.68-20,360,40,ink)
-        text(msg,ScrW()/2,ScrH()*.68,ivory,TEXT_ALIGN_CENTER,'BZ.S.West')
-    end
-    if (s.pulse or 0)>t then
-        surface.SetDrawColor(224,149,76,(s.pulse-t)*85)
-        surface.DrawRect(0,0,ScrW(),ScrH())
-    end
+    wheel(x+64*k,y+61*k,k,s.drum)
+    label('SCHULTZ',123,11,135,28,'name',ivory)
+    label(f.name,262,13,64,23,'label',bronze,true)
+    rect(x+123*k,y+40*k,203*k,1,rim)
+    label(S.Count(s.drum),123,42,27,36,'number',sand)
+    label('/ 6',152,48,30,26,'label',muted)
+    label('∞',185,44,33,31,'symbol',brass)
+    disk(x+222*k,y+60*k,2.7*k,green)
+    label(f.passive,229,48,96,24,'small',muted,true)
+    local info=s.waiting and 'RICOCHET  ·  НАЖМИ R' or s.special>0 and ('RICOCHET   /   '..s.special..' ИЗ 6') or f.title
+    label(info,123,80,203,22,'small',(s.waiting or s.special>0) and sand or bronze)
+    plate(x+12*k,y+115*k,320*k,35*k,5*k,Color(72,46,26,252))
+    rect(x+14*k,y+121*k,3*k,23*k,brass)
+    label(f.names[id],26+slide,117,185,30,'ability',Color(255,230,182,155+100*fade))
+    local value,col=status(s,id,t)
+    label(value,219,118,99,28,'label',col,true)
+    for i=1,#f.order do rect(x+(19+(i-1)*23)*k,y+164*k,18*k,3*k,i==s.choice and brass or rim) end
+    label('СКМ   ВЫБОР',98,154,104,22,'small',muted)
+    label('E   ПРИМЕНИТЬ',209,154,114,22,'small',muted,true)
 end)

@@ -231,7 +231,7 @@ end
 function W.EmptyFallback(p,w,a,now,marked)
     if not IsValid(w) or w:GetOwner()~=p or not w.Clip1 or not w.SetClip1 or w:Clip1()<=0 then return false end
     local n=removeRounds(w,w:Clip1())
-    if spill then pcall(spill,{p=p},w,n) end
+    if spill and not w.BZVirtualReserve then pcall(spill,{p=p},w,n) end
     local v=W.Victim(p)
     if v.jam then clearJam(v) end
     click({p=p,w=w,a=a,v=v,now=now},marked and C.Jam or 0.55,'misfire')
@@ -304,7 +304,9 @@ local function ammoFailure(id,cd,reserve)
                 x.p:SetAmmo(0,ammo)
                 removed=math.Clamp(before-x.p:GetAmmoCount(ammo),0,before)
             end
-            local ok,pickup=pcall(spill,x,w,loss+removed)
+            -- Empty the actual chambers, but only real inventory ammo can
+            -- become loot when SCHULTZ refills from a virtual reserve.
+            local ok,pickup=pcall(spill,x,w,removed+(w.BZVirtualReserve and 0 or loss))
             x.a.ammo=id..' / lost clip='..loss..' reserve='..removed..' pickup='..tostring(ok and pickup)
             x.a.reaction=x.a.ammo
             return click(x,0.45,'misfire')
@@ -320,7 +322,7 @@ W.Register{id='reload_failure',category='weapon',cooldown=21,
         -- Only a plain, still ongoing HG reload prior to InsertAmmo.
         if not base or w.Reload~=base.Reload or w.ReloadEnd~=base.ReloadEnd or w.CustomAmmoInsertEvent
             or not isnumber(w.reload) or not w.LastReload or w.reload<=x.now+0.2
-            or w.LastReload>x.now or x.p:GetAmmoCount(w:GetPrimaryAmmoType())<=0 then return false,'not reloading' end
+            or w.LastReload>x.now or (not w.BZVirtualReserve and x.p:GetAmmoCount(w:GetPrimaryAmmoType())<=0) then return false,'not reloading' end
         return true,w,5
     end,
     run=function(x,w)

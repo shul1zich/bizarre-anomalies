@@ -1,91 +1,128 @@
 local S=BZ.Schultz
 local C=S.C
-function S.Point(e,part)
+local function bonePoint(e,part)
     local i=e:LookupBone('ValveBiped.Bip01_'..part)
     local m=i and e:GetBoneMatrix(i)
-    return m and m:GetTranslation() or e:WorldSpaceCenter()
+    if m then return m:GetTranslation(),i end
+    if i and e.GetBonePosition then
+        local pos=e:GetBonePosition(i)
+        if pos and pos:DistToSqr(e:GetPos())>1 then return pos,i end
+    end
 end
-function S.Flash(e,pos,dir)
-    local w=weapons.GetStored('weapon_revolver2')
+-- Require the first real hit to be the requested anatomical region. A torso
+-- hiding the right wrist, or a wall between the players, invalidates the shot.
+function S.Anatomy(s,a,part)
+    local p=s.p
+    local body=BZ.Body(a)
+    local pos,bone=bonePoint(body,part)
+    if not pos then return nil,'missing '..part end
+    local src=p:EyePos()
+    local dir=(pos-src):GetNormalized()
+    local tr=util.TraceLine({start=src,endpos=pos+dir*2,mask=MASK_SHOT,filter={p,s.gun}})
+    if tr.StartSolid or tr.AllSolid or tr.Entity~=body then return nil,'line of sight blocked' end
+    local hit
+    if body:IsRagdoll() and tr.PhysicsBone then hit=body:TranslatePhysBoneToBone(tr.PhysicsBone)
+    elseif tr.HitBox and tr.HitBox>=0 then hit=body:GetHitBoxBone(tr.HitBox,0) end
+    local group=part=='Head1' and HITGROUP_HEAD or HITGROUP_RIGHTARM
+    if hit~=bone and (tr.HitGroup~=group or tr.HitPos:DistToSqr(pos)>7^2) then
+        return nil,'requested region covered'
+    end
+    return {body=body,tr=tr,pos=pos,src=src,dir=dir}
+end
+function S.Turn(s,shot)
+    local a=shot.dir:Angle()
+    s.p:SetEyeAngles(a)
+    net.Start('bz_schultz_turn'); net.WriteAngle(a); net.Send(s.p)
+end
+local function flash(s,shot)
     local fx=EffectData()
-    fx:SetOrigin(pos); fx:SetAngles(dir:Angle()); fx:SetScale(1); fx:SetEntity(e)
+    fx:SetOrigin(shot.src); fx:SetAngles(shot.dir:Angle()); fx:SetScale(1); fx:SetEntity(s.p)
     util.Effect('MuzzleFlash',fx,true,true)
-    sound.Play(w.Primary.Sound[1],pos,90,100,1)
-    if e:IsPlayer() then
-        e:MuzzleFlash()
-        e:ViewPunch(Angle(-2,.35,0))
-        e:SetAnimation(PLAYER_ATTACK1)
-    end
+    sound.Play(s.gun.Primary.Sound[1],shot.src,90,100,1)
+    s.p:MuzzleFlash(); s.p:SetAnimation(PLAYER_ATTACK1)
+    s.p:ViewPunch(Angle(-2,.35,0))
 end
--- Scripted shots only. Ordinary trigger pulls go through the inherited Z-City SWEP.
-function S.Projectile(e,p,pos,dir,spread)
-    local primary=weapons.GetStored('weapon_revolver2').Primary
-    local typ=hg.ammotypeshuy[primary.Ammo]
-    local ammo=typ and typ.BulletSettings or primary
-    local b={Src=pos,Dir=dir,Spread=Vector(spread,spread,0),Num=1,Tracer=1,DieOnHit=true,BZSchultz=true,
-        Attacker=p,Shooter=e,Inflictor=e,IgnoreEntity=e,AmmoType=primary.Ammo,
-        Damage=ammo.Damage or primary.Damage,Force=ammo.Force and ammo.Force/1.5 or primary.Force}
-    -- Physical flight uses the old rag as shooter. Its replacement never inherits a shot.
-    if hg.PhysBullet and hg.PhysBullet.CreateBullet then
-        hg.PhysBullet.CreateBullet(b)
+local function drop(s,a,held,t)
+    if not IsValid(held) or held:GetOwner()~=a then return end
+    if held.ReadyToThrow and held.Throw and held.ENT then
+        local fuse=held.SpoonTime or t
+        held.ReadyToThrow=false
+        held:Throw(0,fuse,nil,Vector(),Angle())
+        held:Remove()
     else
-        e:FireBullets(b,true)
+        hg.drop(a,held,nil,40)
+        s.kick={p=a,w=held,at=t+.10,dir=a:GetRight()*165+Vector(0,0,48)}
     end
 end
-function S.Schedule(s,rag,a,t)
-    if not IsValid(rag) or not S.Live(a) or a==s.p or s.chain or S.corpses[rag] then return end
-    local b=rag:LookupBone('ValveBiped.Bip01_R_Hand')
-    local bone=b and rag:TranslateBoneToPhysBone(b)
-    local hand=bone and bone>=0 and rag:GetPhysicsObjectNum(bone)
-    if IsValid(hand) then
-        local dir=(BZ.Body(a):WorldSpaceCenter()-hand:GetPos()):GetNormalized()
-        hand:Wake()
-        hand:AddVelocity(dir*64+Vector(0,0,85))
-        hand:AddAngleVelocity(Vector(0,40,0))
+function S.ShotTick(s,t)
+    local k=s.kick
+    if not k or t<k.at then return end
+    s.kick=nil
+    if not IsValid(k.w) then return end
+    if S.Live(k.p) and k.w:GetOwner()==k.p and not k.w.NoDrop then k.p:DropWeapon(k.w) end
+    if not IsValid(k.w:GetOwner()) and not IsValid(k.w:GetParent()) then
+        local phys=k.w:GetPhysicsObject()
+        if IsValid(phys) then phys:AddVelocity(k.dir) end
     end
-    net.Start('bz_schultz_ghost')
-    net.WriteEntity(rag)
-    net.WriteVector(BZ.Body(a):WorldSpaceCenter())
-    net.WriteFloat(t+.24)
-    net.Broadcast()
-    rag.BZSchultzTrigger=s.p
-    S.corpses[rag]={s=s,p=s.p,hand=hand,target=a,at=t+.24}
-    s.rounds=math.max(0,s.rounds-1)
 end
-function S.TriggerTick(t)
-    for rag,j in pairs(S.corpses) do
-        if not IsValid(rag) or not IsValid(j.p) or not S.Live(j.target) then S.corpses[rag]=nil
-        elseif t>=j.at then
-            S.corpses[rag]=nil
-            local pos=IsValid(j.hand) and j.hand:GetPos() or S.Point(rag,'R_Hand')
-            local dir=(BZ.Body(j.target):WorldSpaceCenter()-pos):GetNormalized()
-            S.Sound(rag,'trigger')
-            S.Flash(rag,pos,dir)
-            if IsValid(j.hand) then j.hand:AddVelocity(-dir*85) end
-            j.s.triggers=j.s.triggers+1
-            S.firing=rag
-            local ok,err=pcall(S.Projectile,rag,j.p,pos,dir,.048)
-            S.firing=nil
-            if not ok then ErrorNoHalt(tostring(err)) end
+function S.Precise(s,a,shot,t,held)
+    local p,w=s.p,s.gun
+    if not S.Draw(s,t) or w.reload then return S.Reject(s,'drawing or reloading') end
+    if S.Rounds(w)==0 then return S.Reject(s,'empty drum') end
+    local W=BZ.WOU
+    local v=W.victims[p]
+    if v and v.jam and v.jam.weapon==w and v.jam.ends>t then return S.Reject(s,'jam') end
+    if W.owners[a] and W.BeforeShot(p,w,t,true,shot.dir,a) then return S.Reject(s,'WOU refusal') end
+    if not S.Personal(p,w) or not S.Free(p,t) or not S.Spend(w) then return false end
+    if s.special>0 then S.SetSpecial(s,s.special-1) else S.Sync(s) end
+    w.Primary.Next=t+w.Primary.Wait
+    w:SetNextPrimaryFire(w.Primary.Next)
+    flash(s,shot)
+    -- Same localized DispatchTraceAttack path as Z-City PhysBullet. The trace
+    -- already ends on an organism. No second projectile or generic body hit.
+    local ammo=hg.ammotypeshuy[C.ammo].BulletSettings
+    local d=DamageInfo()
+    d:SetDamage(ammo.Damage); d:SetDamageType(DMG_BULLET)
+    d:SetAmmoType(w:GetPrimaryAmmoType()); d:SetDamagePosition(shot.tr.HitPos)
+    d:SetDamageForce(shot.dir*(game.GetAmmoForce(w:GetPrimaryAmmoType())*ammo.Force/1.5))
+    d:SetAttacker(p); d:SetInflictor(w)
+    if held and held.ReadyToThrow then drop(s,a,held,t); held=nil end
+    shot.body:DispatchTraceAttack(d,shot.tr,shot.dir)
+    if held and S.Live(a) then drop(s,a,held,t) end
+    return true
+end
+local function armed(q)
+    if not S.Live(q) then return end
+    local w=q:GetActiveWeapon()
+    if S.Kind(w) and not w.NoDrop and w:GetOwner()==q then return w end
+end
+local function nearest(s)
+    local p=s.p
+    local src,aim=p:EyePos(),p:GetAimVector()
+    local best,dot,distance=nil,math.cos(math.rad(C.disarmCone)),math.huge
+    local direct=BZ.PlayerOfBody(p:GetEyeTrace().Entity)
+    if direct~=p and armed(direct) then return direct end
+    for _,a in ipairs(player.GetAll()) do
+        if a~=p and armed(a) then
+            local delta=BZ.Body(a):WorldSpaceCenter()-src
+            local score=aim:Dot(delta:GetNormalized())
+            if score>dot or score==dot and delta:LengthSqr()<distance then
+                best,dot,distance=a,score,delta:LengthSqr()
+            end
         end
     end
+    return best
 end
-function S.Compass(s,t)
-    if (s.nextCompass or 0)>t then return end
-    s.nextCompass=t+.4
-    local mask,near=0,false
-    for a in pairs(s.marks) do
-        if S.Live(a) then
-            local delta=BZ.Body(a):WorldSpaceCenter()-s.p:GetPos()
-            mask=bit.bor(mask,bit.lshift(1,math.floor(delta:Angle().y/45+.5)%8))
-            near=near or delta:LengthSqr()<320^2
-        end
-    end
-    local cue=near and not s.near and (s.spurs or 0)<t
-    if cue then s.spurs=t+8 end
-    s.near=near
-    if s.sectors~=mask or cue then
-        s.sectors=mask
-        S.Sync(s,cue and 'spurs' or nil)
-    end
+S.active.disarm=function(s,t,forced)
+    local a=forced or nearest(s)
+    local w=armed(a)
+    if not w or a==s.p then return S.Reject(s,'no eligible weapon') end
+    local shot,reason=S.Anatomy(s,a,'R_Hand')
+    if not shot then return S.Reject(s,reason) end
+    if not S.Precise(s,a,shot,t,w) then return false end
+    local fx=EffectData()
+    fx:SetOrigin(shot.tr.HitPos); fx:SetNormal(-shot.dir); fx:SetMagnitude(1); fx:SetScale(.6); fx:SetRadius(2)
+    util.Effect('Sparks',fx,true,true)
+    sound.Play(C.metal,shot.tr.HitPos,68,110)
+    return true
 end

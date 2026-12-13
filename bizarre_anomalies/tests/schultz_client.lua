@@ -1,70 +1,82 @@
--- Run production packet readers and UI callbacks against a drawing/transport spy.
+-- Replay the actual packet readers and HUD. These are conservative text
+-- metrics, not a claim about a particular GMod renderer or installed font.
 SERVER=false; CLIENT=true; BZ={}
 local function no() return false end
+local function yes() return true end
 local function noop() end
-local function stub(t) return setmetatable(t or {},{__index=function() return noop end}) end
-local events,receive,actions,labels={}, {},{},{}
+local events,receive,actions,labels={},{},{},{}
 local now=100
 function CurTime() return now end
-function IsValid(x) return type(x)=='table' and not rawget(x,'dead') end
-function Color(...) return {...} end
-function Material() return {} end
-function CreateClientConVar() return {GetInt=function() return 34 end} end
-function ScrW() return 1280 end
-function ScrH() return 720 end
-input={GetKeyName=function() return 'G' end}
+function IsValid(x) return type(x)=='table' end
+function Color(r,g,b,a) return {r,g,b,a or 255} end
+local width,height=1280,720
+function ScrW() return width end
+function ScrH() return height end
 function IsFirstTimePredicted() return true end
-bit={band=function(a,b) return a&b end,lshift=function(a,b) return a<<b end}
-local p=stub({Alive=function() return true end,EyeAngles=function() return {y=0} end})
+function math.Clamp(x,l,h) return math.min(h,math.max(l,x)) end
+MOUSE_MIDDLE=109; TEXT_ALIGN_LEFT=0; TEXT_ALIGN_RIGHT=2
+local p={Alive=yes}
 function LocalPlayer() return p end
-function p:GetWeapon() return {Clip1=function() return 3 end} end
 function p:SetEyeAngles(v) self.angle=v end
 hook={Add=function(k,_,f) events[k]=f end}
 concommand={Add=function(k,f) actions[k]=f end}
 local data={}
 local function read() assert(#data>0,'packet overread'); return table.remove(data,1) end
-local choice
-net=stub({Receive=function(k,f) receive[k]=f end,ReadBool=read,ReadAngle=read,ReadUInt=read,
-    ReadString=read,ReadFloat=read,ReadVector=read,WriteUInt=function(id,n) assert(n==3); choice=id end})
+local sent
+net={Receive=function(k,f) receive[k]=f end,ReadBool=read,ReadAngle=read,ReadUInt=read,
+    ReadInt=read,ReadFloat=read,Start=function(id) sent=id end,SendToServer=noop}
 local function packet(k,...)
     data={...}
     receive['bz_schultz_'..k]()
     assert(#data==0,'unread owner state')
 end
-local dots,sounds=0,0
-surface=stub({PlaySound=function() sounds=sounds+1 end})
-render=stub({DrawSphere=function() dots=dots+1 end})
-draw=stub({SimpleText=function(s) labels[s]=true end})
-file={Exists=no}
-local buttons={}
-vgui={Create=function(kind)
-    local obj=stub({Remove=function(self) self.dead=true end})
-    if kind=='DButton' then buttons[#buttons+1]=obj end
-    return obj
+local fonts,selected={},nil
+local boxes={}
+local function measure(s,id)
+    local f=fonts[id]
+    local n=utf8.len(s)
+    return math.ceil(f.size*.61*n),f.size
+end
+surface={PlaySound=noop,CreateFont=function(id,f) fonts[id]=f end,SetFont=function(id) selected=id end,
+    GetTextSize=function(str) return measure(str,selected) end,SetDrawColor=noop,DrawPoly=noop,DrawRect=noop}
+draw={NoTexture=noop,SimpleText=function(s,id,x,y,_,align)
+    local w,h=measure(s,id)
+    if align==TEXT_ALIGN_RIGHT then x=x-w end
+    assert(x>=0 and x+w<=width and y>=0 and y+h<=height,'offscreen '..s)
+    for _,q in ipairs(boxes) do
+        assert(x+w<=q.x or x>=q.x+q.w or y+h<=q.y or y>=q.y+q.h,'overlap '..q.s..' and '..s)
+    end
+    boxes[#boxes+1]={s=s,x=x,y=y,w=w,h=h}
+    labels[s]=true
 end}
+game={SinglePlayer=no}; gui={IsGameUIVisible=no}; vgui={CursorVisible=no}
 dofile('lua/bizarre/sh_schultz.lua')
 dofile('lua/bizarre/cl_schultz.lua')
-local function hud(stage,final)
-    labels={}
-    packet('state',stage,'grant',0,0,0,0,0,0,final or 0,false,false,1,0,0,0)
+local function hud()
+    labels={}; boxes={}
     events.HUDPaint()
 end
-for stage=1,6 do
-    hud(stage)
-    assert(labels[7-stage] and labels['ПАТРОНЫ   3 / 6'] and labels['VENDETTA   ↑'])
-    for id,n in pairs(BZ.Schultz.C.unlock) do
-        assert((labels[BZ.Schultz.C.names[id]]==true)==(stage>=n))
+local sizes={{640,480},{800,600},{1024,768},{1280,720},{1366,768},{1920,1080},{2560,1440},{3440,1440},{3840,2160}}
+local f=BZ.Schultz.Forms[1]
+for _,res in ipairs(sizes) do
+    width,height=res[1],res[2]
+    for i,id in ipairs(f.order) do
+        packet('state',1,i,0,0,0,0,false,false,1,-1,1,-1,1,0)
+        hud()
+        assert(labels[f.names[id]] and labels['ГОТОВО'] and labels['3'] and labels['∞'] and labels[f.name])
+        assert(labels['SCHULTZ'] and labels[f.passive] and labels['СКМ   ВЫБОР'] and labels['E   ПРИМЕНИТЬ'])
+        now=now+.2
+        packet('state',1,i,now+1,now+2,now+3,3,false,false,1,1,1,-1,-1,-1)
+        hud()
+        assert(labels['RICOCHET   /   3 ИЗ 6'] and labels[i..'.0 с'])
+        packet('state',1,i,0,0,0,0,true,true,0,0,0,0,0,0)
+        hud()
+        assert(labels['0'] and labels['RICOCHET  ·  НАЖМИ R'])
     end
 end
-assert(sounds==6)
 packet('turn',42); assert(p.angle==42)
-events.PlayerButtonDown(p,34)
-assert(#buttons==3)
-buttons[2].DoClick(); assert(choice==5)
-packet('brass',4,2,102,{},{}); events.PostDrawTranslucentRenderables(false,false)
-assert(dots==2)
-now=103; events.PostDrawTranslucentRenderables(false,false); assert(dots==2)
-hud(6,109); assert(labels['DEATH CAN WAIT    6.0'])
-packet('state',0,'death'); labels={}; events.HUDPaint(); assert(not next(labels))
-events.PreCleanupMap()
-print('SCHULTZ client mock: six stages, separate lives/ammo, private compass, menu, turn, brass expiry, final countdown and removal')
+events.PlayerButtonDown(p,MOUSE_MIDDLE); assert(sent=='bz_schultz_cycle')
+actions.bz_schultz_activate(); assert(sent=='bz_schultz_activate')
+packet('state',0); hud(); assert(not next(labels))
+assert(not actions.bz_schultz_menu)
+print('SCHULTZ HUD bounds, labels and non-overlap at '..#sizes..' sizes / 81 mocked layouts, controls, cleanup')

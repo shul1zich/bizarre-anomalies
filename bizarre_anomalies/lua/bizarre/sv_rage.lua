@@ -651,9 +651,7 @@ local function stop()
     if next(owners) then return end
     running=false; timer.Remove(ID)
     for _,h in ipairs({'ScalePlayerDamage','PlayerDeath','PlayerDisconnected','PlayerSpawn','Player Spawn','PreCleanupMap','PostCleanupMap','PlayerCanPickupWeapon'}) do hook.Remove(h,ID) end
-    if BZ.Schultz and BZ.Schultz.Detach then BZ.Schultz.Detach() end
     BZ.Damage.Release('rage'); uninstallActions(); uninstallInputs(); R.RemoveMovement(); unbindMain(); unbindFakeUp(); uninstallModules(); uninstallKick()
-    if BZ.Schultz and BZ.Schultz.Attach then BZ.Schultz.Attach() end
 end
 function R.Remove(p,dead)
     local s=owners[p]; if not s then return false end
@@ -672,11 +670,8 @@ function R.Reset()
 end
 local function start()
     if running then return true end
-    -- Keep SCHULTZ outermost so either module can restore the native adapters first.
-    if BZ.Schultz and BZ.Schultz.Detach then BZ.Schultz.Detach() end
     if not installModules() or not bindMain() or not bindFakeUp() or not R.InstallMovement() or not BZ.Damage.Acquire('rage',intercept) or not installKick() then stop(); return false end
     installActions(); installInputs(); running=true
-    if BZ.Schultz and BZ.Schultz.Attach then BZ.Schultz.Attach() end
     hook.Add('ScalePlayerDamage',ID,function(p,g,dmg)
         if owners[p] and g~=HITGROUP_GENERIC then hints[p]={group=g,pos=dmg:GetDamagePosition(),tick=engine.TickCount()} end
     end)
