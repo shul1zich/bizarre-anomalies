@@ -9,6 +9,8 @@ S.C={
     bombRadius=850,bombCandidates=10,bombContacts=14,
     lifetime=5,contacts=96,perTick=4,globalHits=96,
     metal='physics/metal/metal_grenade_impact_hard1.wav',
+    grantSound='sound/schultz/ejah_music-western-sting-electric-guitar-474221.mp3',
+    cycleSound='sound/schultz/394500__mobeyee__metal-click.wav',
     click='weapons/357/357_spin1.wav'
 }
 S.Forms={

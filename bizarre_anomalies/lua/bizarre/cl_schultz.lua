@@ -2,7 +2,31 @@ local S=BZ.Schultz
 local C=S.C
 include('bizarre/cl_schultz_hawk.lua')
 local state,layout,deadline
+-- Only play on transitions in the reliable owner state, never predicted input.
+local session=0
+local channels={}
+local function cue(path,volume)
+    local current=session
+    local function loaded(ch)
+        if current~=session then
+            if IsValid(ch) then ch:Stop() end
+            return
+        end
+        if not IsValid(ch) then
+            if path==C.cycleSound then surface.PlaySound(C.click) end
+            return
+        end
+        channels[path]=ch
+        ch:SetVolume(volume)
+        ch:Play()
+    end
+    if sound and sound.PlayFile then sound.PlayFile(path,'noplay',loaded)
+    else loaded(nil) end
+end
 local function reset()
+    session=session+1
+    for _,ch in pairs(channels) do if IsValid(ch) then ch:Stop() end end
+    channels={}
     state=nil
     deadline=nil
     hook.Remove('Think','BZ.Schultz.Draw')
@@ -48,14 +72,14 @@ net.Receive('bz_schultz_state',function()
     s.bomb=net.ReadBool()
     for i=1,6 do s.drum[i]=net.ReadInt(3) end
     if state and s.choice~=state.choice then
-        surface.PlaySound(C.click)
+        cue(C.cycleSound,.50)
         s.change=CurTime()
     elseif state then s.change=state.change end
     local first=not state
     local _,n=S.Align(s.mask,s.drum,0)
     s.special=n
     state=s
-    if first then aspect() end
+    if first then aspect(); cue(C.grantSound,.35) end
     S.Hawk(true)
     if s.quick then deadline=nil end
     if instant then

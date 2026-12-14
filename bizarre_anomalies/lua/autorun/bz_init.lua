@@ -36,6 +36,10 @@ end
 include('bizarre/sh_config.lua')
 include('bizarre/sh_wou.lua')
 include('bizarre/sh_schultz.lua')
+if SERVER then
+    resource.AddFile(BZ.Schultz.C.grantSound)
+    resource.AddFile(BZ.Schultz.C.cycleSound)
+end
 include('bizarre/sh_evade.lua')
 include('bizarre/sh_erasure.lua')
 include('bizarre/sh_neural_games.lua')
