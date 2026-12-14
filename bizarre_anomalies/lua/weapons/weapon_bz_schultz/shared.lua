@@ -1,4 +1,7 @@
 SWEP.Base='weapon_revolver357'
+SWEP.CooldownDeploy=0.4
+SWEP.RecoilMul=0.4
+SWEP.addSprayMul=0.5
 SWEP.PrintName='SCHULTZ • .357 Magnum'
 SWEP.Category='Bizarre Anomalies'
 SWEP.Spawnable=false

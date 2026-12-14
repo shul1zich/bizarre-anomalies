@@ -124,8 +124,8 @@ local function weapon(p,class,kind)
         GetClass=function() return class end,SetClip1=function(self,n) self.n=n end,Clip1=function(self) return self.n end,
         SendDrum=noop,SetNWString=noop,SetNWInt=function(self,k,n) self.nw[k]=n end,GetNWInt=function(self,k) return self.nw[k] or 0 end,
         GetDeploy=function(self) return self.deadline or 0 end,SetDeploy=function(self,n) self.deadline=n end,
-        SetHolster=noop,CooldownDeploy=1,Ergonomics=.9,IsSprinting=no,
-        Deploy=BZNativeDeploy or function(self) self.deploy=now+1; self:SetDeploy(self.deploy) end,
+        SetHolster=noop,CooldownDeploy=class~=C.class and 1 or nil,Ergonomics=.9,IsSprinting=no,
+        Deploy=BZNativeDeploy or function(self) self.deploy=now+self.CooldownDeploy/self.Ergonomics; self:SetDeploy(self.deploy) end,
         Deploy_End=BZNativeDeploy_End or function(self) self.deploy=nil; self:SetDeploy(0) end,
         Step_HolsterDeploy=BZNativeStep_HolsterDeploy or function(self,t) if self:GetDeploy()<t then self:Deploy_End() end end,
         SetNWBool=function(self,k,v) self.nw[k]=v end,GetNWBool=function(self,k) return self.nw[k] end,
@@ -184,12 +184,30 @@ a.held=gun
 target=a
 check(S.Apply(p) and S.Apply(b),'two owners')
 local s=S.owners[p]
+b.organism.analgesia=.8
+hooks.Tick()
+check(p.organism.analgesia==.3 and b.organism.analgesia==.8 and not a.organism.analgesia,'owner-only floor preserves medication')
+p.organism.analgesia=.1
+b.organism.alive=false; b.organism.analgesia=.05
+hooks.Tick()
+check(p.organism.analgesia==.3 and b.organism.analgesia==.05,'floor maintained only on living organisms')
+b.organism.alive=true
+if fixture then
+    local org={adrenaline=0,shock=60,shock_turn=10,analgesia=0}
+    check(BZNativePainCheck(org),'native shock without analgesia')
+    org.analgesia=p.organism.analgesia
+    check(not BZNativePainCheck(org),'native analgesia raises threshold')
+    org.shock=100
+    check(BZNativePainCheck(org),'no shock immunity')
+end
 check(extra.owner==nil and extra.valid,'preexisting melee dropped, not destroyed')
 local w=s.gun
+check(w.CooldownDeploy==.4 and w.RecoilMul==.4 and w.addSprayMul==.5 and gun.CooldownDeploy==1,'personal multipliers only')
 check(s.form==1 and S.Rounds(w)==6 and w.Base=='weapon_revolver357' and w.BZVirtualReserve,'native base, virtual reserve')
 check(not s.quick and not hooks.PlayerSwitchWeapon(p,p.held,w) and w.DontEquipInstantly,'inactive by default, no late auto-switch')
 p:SelectWeapon(C.class)
 check(p.held==w and w:GetDeploy()>now and not w:CanUse(),'manual draw retains native delay')
+check(math.abs((w:GetDeploy()-now)*2.5-gun.CooldownDeploy/gun.Ergonomics)<1e-6,'server draw duration')
 now=now+2; w:Step_HolsterDeploy(now)
 check(w:CanUse(),'manual draw ready at deadline')
 hooks.KeyPress(p,IN_USE); now=now+.03; S.InputTick(s,now)
@@ -481,8 +499,12 @@ check(S.owners[p]==s and S.owners[b]==old and not next(s.observed or {}),'no cro
 p.live=false; hooks.PlayerDeath(p)
 check(live.Removed and not next(s.bullets),'in-flight cleanup')
 check(not S.owners[p] and S.owners[b] and not w.valid and not bomb.valid,'ordinary death, separate owner')
+p.organism.analgesia=.13; hooks.Tick()
+check(p.organism.analgesia==.13,'dead owner no longer maintained')
 hooks.PlayerDisconnected(b)
 check(not next(S.owners) and S.Apply(a),'disconnect and fresh grant')
+a.organism.analgesia=.7
 hooks.ZB_EndRound()
+check(a.organism.analgesia==.7,'removal preserves existing medication')
 check(not next(S.owners) and not hooks.Tick and cmds.hg_insertbullet==nativeInsert,'cleanup')
 print('SCHULTZ FORM I checks',count,fixture and '(Z-City Deploy, revolver, reload, drop, Throw, Arm and PhysBullet source / mocked engine)' or '(mock)')

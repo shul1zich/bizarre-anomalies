@@ -5,7 +5,7 @@ S.C={
     class='weapon_bz_schultz',base='weapon_revolver357',ammo='.357 Magnum',
     hands='weapon_hands_sh',scan=.065,budget=24,range=56756,drawRange=1050,
     closeRange=172,approachSpeed=24,
-    eyeInterval=.05,eyeBudget=10,eyeRange=6000,eyeLength=8000,
+    eyeInterval=.05,eyeBudget=10,eyeRange=6000,eyeLength=8000,eyeBatch=6,eyeSync=.1,
     bombRadius=850,bombCandidates=10,bombContacts=14,
     lifetime=5,contacts=96,perTick=4,globalHits=96,
     metal='physics/metal/metal_grenade_impact_hard1.wav',
@@ -40,6 +40,24 @@ end
 function S.Hidden(p)
     return p:GetNoDraw() or p:GetMaterial()=='NULL' or p.Abnormalties_Invisible==true
         or (p.GetNetVar and p:GetNetVar('disappearance',false)) or BZ.Erasure.IsActive(p)
+end
+-- Same muzzle, collision mask and first obstruction on both realms.
+function S.HawkRay(q,w)
+    local body=BZ.Body(q)
+    local filter={q,w,body}
+    -- The NoTrace branch returns TWO values. It includes the client world
+    -- model transform, fake-model correction and the native muzzle offsets.
+    -- Z-City writes cache_trace[2..3] even for NoTrace. Leave its shot cache intact.
+    local cache=w.cache_trace
+    w.cache_trace=nil
+    local ok,src,ang=pcall(w.GetTrace,w,true,nil,nil,true)
+    if IsValid(w) then w.cache_trace=cache end
+    if not ok or not IsValid(w) or not isvector(src) or not isangle(ang) or src:DistToSqr(body:WorldSpaceCenter())>160^2 then return nil end
+    local gun=w.GetWeaponEntity and w:GetWeaponEntity()
+    if IsValid(gun) then filter[#filter+1]=gun end
+    local tr=util.TraceLine({start=src,endpos=src+ang:Forward()*S.C.eyeLength,filter=filter,mask=MASK_SHOT})
+    if tr.StartSolid or tr.AllSolid or tr.HitPos:DistToSqr(src)<1 then return false end
+    return src,tr
 end
 function S.Count(drum)
     local n=0

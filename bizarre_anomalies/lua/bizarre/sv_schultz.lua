@@ -2,7 +2,7 @@ local S=BZ.Schultz
 local C=S.C
 S.owners={}
 S.active={}
-for _,id in ipairs({'state','turn','cycle','activate','aspect'}) do util.AddNetworkString('bz_schultz_'..id) end
+for _,id in ipairs({'state','turn','cycle','activate','aspect','hawk'}) do util.AddNetworkString('bz_schultz_'..id) end
 function S.Free(p,t)
     if not S.Live(p) or p:InVehicle() or BZ.Body(p)~=p then return false end
     local W=BZ.WOU
@@ -59,7 +59,7 @@ function S.Use(s,id,t,target)
     S.Sync(s)
     return true
 end
-for _,id in ipairs({'inventory','appearance','ricochet','shots','quickdraw','pipebomb','controls','debug'}) do
+for _,id in ipairs({'inventory','appearance','hawk','ricochet','shots','quickdraw','pipebomb','controls','debug'}) do
     include('bizarre/schultz/sv_'..id..'.lua')
 end
 local nextScan=0
@@ -70,6 +70,8 @@ local function tick()
     for p,s in pairs(S.owners) do
         if not S.Live(p) then S.Remove(p)
         else
+            local org=p.organism
+            if org.alive then org.analgesia=math.max(org.analgesia or 0,0.3) end
             S.InputTick(s,t)
             S.BombTick(s,t)
             S.ShotTick(s,t)

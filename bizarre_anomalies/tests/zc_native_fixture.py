@@ -33,6 +33,8 @@ drop=(z/'weapons/homigrad_base/sv_drop.lua').read_text(encoding='utf-8-sig')
 source=drop.replace('local function drop(', 'function drop(')
 chunks.append(drop[drop.index('local vpang'):drop.index('local function drop')]+glua(extract(source,'drop')).replace('function drop(', 'function BZNativeDrop('))
 physiology=(z/'homigrad/organism/tier_1/sv_input.lua').read_text(encoding='utf-8-sig')
+pain=(z/'homigrad/organism/tier_1/modules/sv_pain.lua').read_text(encoding='utf-8-sig')
+chunks.append('local min,max=math.min,math.max\n'+glua(extract(pain,'hg.organism.paincheck')).replace('function hg.organism.paincheck(', 'function BZNativePainCheck('))
 wound=glua(extract(physiology,'hg.organism.AddWound')).replace('function hg.organism.AddWound(', 'function BZNativeAddWound(')
 # continue on the last iteration is equivalent to break in plain Lua.
 chunks.append(wound.replace('if i == 2 and not outputHole[1] then continue end','if i == 2 and not outputHole[1] then break end'))
@@ -62,6 +64,14 @@ for src,name in ((svdeploy,'SWEP:Deploy'),(svdeploy,'SWEP:Deploy_End'),
     method=name.split(':')[1]
     chunks.append(glua(extract(src,name)).replace('function '+name+'(', 'function BZNative'+method+'(self,').replace('(self,)', '(self)'))
 revolver357=(z/'weapons/weapon_revolver357.lua').read_text(encoding='utf-8-sig')
+revolver2=(z/'weapons/weapon_revolver2.lua').read_text(encoding='utf-8-sig')
+spray=(z/'weapons/homigrad_base/sh_spray.lua').read_text(encoding='utf-8-sig')
+worldmodel=(z/'weapons/homigrad_base/sh_worldmodel.lua').read_text(encoding='utf-8-sig')
+assert 'SWEP.Base = "weapon_revolver2"' in revolver357 and 'SWEP.Base = "homigrad_base"' in revolver2
+assert 'SWEP.Ergonomics = 0.9' in revolver357 and 'SWEP.CooldownDeploy' not in revolver357+revolver2
+assert re.search(r'^SWEP\.CooldownDeploy\s*=\s*1\s*$',shdeploy,re.M)
+assert 'self.deploy and (self.CooldownDeploy / self.Ergonomics)' in worldmodel
+assert 'self.RecoilMul' in spray and 'self.addSprayMul' in spray
 ammos=(z/'homigrad/sh_ammostuff.lua').read_text(encoding='utf-8-sig')
 assert 'SWEP.Primary.Ammo = ".357 Magnum"' in revolver357
 assert re.search(r'\["\.357magnum"\]\s*=\s*\{\s*name = "\.357 Magnum"',ammos)
