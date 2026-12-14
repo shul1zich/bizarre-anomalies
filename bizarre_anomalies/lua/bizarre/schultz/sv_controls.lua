@@ -6,7 +6,26 @@ net.Receive('bz_schultz_aspect',function(_,p)
     local s=S.owners[p]
     if s then s.aspect=math.Clamp(net.ReadUInt(10)/100,.75,2.50) end
 end)
+local function posture(s,t)
+    local body=BZ.Body(s.p)
+    local changed=s.body~=body
+    local control=S.Control(s.p,t)
+    if changed or not control then
+        s.tap=nil
+        s.useTick=nil
+        s.body=body
+    end
+    if body~=s.p and s.quick then
+        s.quick=false
+        s.observed=nil
+        S.Sync(s)
+    end
+    if s.tap and t-s.tap>C.doubleTap then s.tap=nil end
+    return control,body~=s.p
+end
 local function cycle(s)
+    s.tap=nil
+    s.useTick=nil
     local f=S.Forms[s.form]
     s.choice=s.choice%#f.order+1
     S.Sync(s)
@@ -21,13 +40,13 @@ end
 net.Receive('bz_schultz_cycle',function(_,p)
     local s=S.owners[p]
     local t=CurTime()
-    if not s or t<(s.nextCycle or 0) or not S.Free(p,t) then return end
+    if not s or t<(s.nextCycle or 0) or not posture(s,t) then return end
     s.nextCycle=t+.08
     cycle(s)
 end)
 net.Receive('bz_schultz_activate',function(_,p)
     local s=S.owners[p]
-    if s and not p:KeyDown(IN_USE) then activate(s,CurTime()) end
+    if s and BZ.Body(p)==p and not p:KeyDown(IN_USE) then activate(s,CurTime()) end
 end)
 local function interacting(p)
     local e=p:GetUseEntity()
@@ -46,8 +65,19 @@ hook.Add('PlayerUse','BZ.Schultz',function(p,e)
 end)
 hook.Add('KeyPress','BZ.Schultz',function(p,key)
     local s=S.owners[p]
-    if not s or not S.Free(p,CurTime()) then return end
-    if key==IN_USE and not interacting(p) then s.useTick=engine.TickCount() end
+    if not s or (key~=IN_USE and key~=IN_RELOAD) then return end
+    local t=CurTime()
+    local control,rag=posture(s,t)
+    if not control then return end
+    if key==IN_USE then
+        -- KeyPress reports rising edges only. Leave IN_USE to Z-City.
+        if rag then
+            if not s.tap then s.tap=t
+            elseif t>s.tap then s.tap=nil; activate(s,t) end
+        elseif not interacting(p) then s.useTick=engine.TickCount() end
+        return
+    end
+    if rag then return end
     if key==IN_RELOAD and not s.quick and S.Rounds(s.gun)<6 then
         local w=p:GetActiveWeapon()
         if not IsValid(w) or w:GetClass()==C.hands then
@@ -57,6 +87,7 @@ hook.Add('KeyPress','BZ.Schultz',function(p,key)
     end
 end)
 function S.InputTick(s,t)
+    if s.tap or s.useTick or s.body~=BZ.Body(s.p) then posture(s,t) end
     if s.useTick and engine.TickCount()>s.useTick then
         local at=s.useTick
         s.useTick=nil

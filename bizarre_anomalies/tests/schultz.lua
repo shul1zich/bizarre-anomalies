@@ -78,7 +78,7 @@ end,TraceHull=function(q) return {Hit=blocked,HitPos=q.endpos} end})
 local base={Primary={Ammo='.357 Magnum',Sound={'shot.wav'},Damage=45,Force=30,Wait=.2,Next=0},CanUse=yes}
 weapons={GetStored=function() return base end,Get=function() return base end}
 BZ.Body=function(p) return rawget(p,'FakeRagdoll') or p end
-BZ.PlayerOfBody=function(e) if IsValid(e) and e:IsPlayer() then return e end end
+BZ.PlayerOfBody=function(e) if IsValid(e) and e:IsPlayer() then return e elseif IsValid(e) and e:IsRagdoll() then return e.organism.owner end end
 BZ.WOU={Forced=no,FateLocked=no,Immobile=function(p) return p.organism.otrub end,victims={},owners={}}
 BZ.SetAnomalyActive=noop
 BZ.Erasure={IsActive=no}
@@ -507,4 +507,317 @@ a.organism.analgesia=.7
 hooks.ZB_EndRound()
 check(a.organism.analgesia==.7,'removal preserves existing medication')
 check(not next(S.owners) and not hooks.Tick and cmds.hg_insertbullet==nativeInsert,'cleanup')
-print('SCHULTZ FORM I checks',count,fixture and '(Z-City Deploy, revolver, reload, drop, Throw, Arm and PhysBullet source / mocked engine)' or '(mock)')
+-- FINAL FORM I. Test against the same addon instance after round cleanup.
+do
+local user,enemy=person(0),person(120)
+local function fake(actor,x)
+    local rag=stubs({valid=true,pos=Vector(x,0,0),IsRagdoll=yes,IsPlayer=no,GetVelocity=actor.GetVelocity,
+        vel=Vector(),GetPos=actor.GetPos,GetBoneMatrix=actor.GetBoneMatrix,LookupBone=actor.LookupBone,
+        WorldSpaceCenter=actor.WorldSpaceCenter,TranslatePhysBoneToBone=function(_,i) return i end,
+        organism=actor.organism,hits=0,DispatchTraceAttack=actor.DispatchTraceAttack})
+    actor.FakeRagdoll=rag
+    return rag
+end
+local body=fake(enemy,120)
+enemy.pos=Vector(-5000,0,0)
+user.HandsStun=0; enemy.HandsStun=0
+check(S.Apply(user),'new round owner')
+local u=S.owners[user]
+local rev=u.gun
+target=nil
+physical=function(tr)
+    local i=tr.endpos.z>59 and 1 or 5
+    return {Entity=body,PhysicsBone=i,Hit=true,HitPos=tr.endpos,HitGroup=0}
+end
+for _,kind in ipairs({'gun','melee','grenade','bomb'}) do
+    enemy.held=weapon(enemy,C.hands)
+    check(S.Use(u,'quick',now),'arm for rag '..kind)
+    local prior=S.Rounds(rev)
+    local item=weapon(enemy,'weapon_'..kind,kind)
+    if kind=='bomb' then enemy.held=nil; enemy.ActiveWeapon=item else enemy.held=item end
+    now=now+.2
+    S.Draws(now); S.Draws(now)
+    check(not u.quick and S.Rounds(rev)==prior-1 and body.hits==7-prior and rev:GetDeploy()==0,'rag head and cost '..kind)
+end
+check(S.Use(u,'quick',now),'arm before fall')
+local prone=fake(user,260)
+S.InputTick(u,now)
+check(not u.quick and not u.observed and not S.Use(u,'quick',now),'instant stance cancellation and lock')
+user.FakeRagdoll=nil; S.InputTick(u,now)
+check(not u.quick,'standing does not rearm')
+user.FakeRagdoll=prone
+physical=nil
+local function press(dt)
+    now=now+dt; S.InputTick(u,now); hooks.KeyPress(user,IN_USE)
+end
+local function cycle()
+    now=now+.15; packets.bz_schultz_cycle(0,user)
+end
+cycle(); check(u.choice==2,'rag cycle')
+press(.2); now=now+.1; S.InputTick(u,now)
+check(not u.bomb,'one E or held E')
+press(.31); check(not u.bomb,'late E starts a new pair')
+cycle(); press(.05); check(u.choice==3 and u.special==0,'choice cancels pending double tap')
+user.organism.otrub=true; S.InputTick(u,now)
+check(not S.Use(u,'ricochet',now),'unconscious')
+user.organism.otrub=false; press(.05)
+check(u.special==0,'loss of consciousness clears input')
+user.FakeRagdoll=nil; S.InputTick(u,now); user.FakeRagdoll=prone
+press(.05); check(u.special==0,'body transition clears input')
+press(.16); check(u.special==2 and not u.tap,'two E activate once')
+check(not S.Use(u,'six',now) and u.refusal=='conflict' and u.special==2,'six blocks with ricochet')
+user.FakeRagdoll=nil; S.InputTick(u,now); user.FakeRagdoll=prone; S.InputTick(u,now)
+check(u.special==2,'charges survive fall')
+local hand=prone:GetBoneMatrix(5):GetTranslation()
+rev.GetTrace=function(_,_,_,_,skip)
+    if skip then return hand,Angle() end
+    return {},hand,Angle()
+end
+local start
+local hull=util.TraceHull
+util.TraceHull=function(q) start=q.start; return hull(q) end
+u.choice=2; press(.3); press(.15)
+check(u.bomb and u.cd.pipe==now+40 and start:DistToSqr(hand)==0,'pipe from hand with unchanged cooldown')
+util.TraceHull=hull
+local item=weapon(enemy,'gun','gun')
+item.n=4; item.fakeGun={valid=true,Remove=function(self) self.valid=false end}
+item.SetFakeGun=function(self,ent) self.fakeGun=ent end
+item.RemoveFake=BZNativeRemoveFake or function(self) self.fakeGun=nil end
+body.fakeGun=item.fakeGun
+body.weldHuy={valid=true,Remove=function(self) self.valid=false end}
+enemy.held=item; enemy.ActiveWeapon=item
+physical=function(tr)
+    if tr.endpos:DistToSqr(tr.start)<1 then return {Hit=false} end
+    assert(tr.start.x==260,'no shot from standing body')
+    return {Entity=body,PhysicsBone=5,Hit=true,HitPos=tr.endpos,HitGroup=0}
+end
+check(S.Use(u,'disarm',now,enemy) and dropped==item and not item.fakeGun and not IsValid(body.weldHuy) and not IsValid(body.fakeGun)
+    and enemy.ActiveWeapon~=item and body.hits==5 and u.special==1,'one disarm from rag into rag')
+release()
+check(item.valid and item.n==4 and not item.owner,'item state and identity retained')
+hooks.PlayerDroppedWeapon(enemy,item)
+item.owner=enemy
+S.ShotTick(u,now+.11)
+check(item.owner==enemy and not u.kick,'repickup is not dropped again')
+item.owner=nil
+local armedGrenade=weapon(enemy,'weapon_grenade','grenade')
+armedGrenade.ENT='grenade'; armedGrenade.ReadyToThrow=true; armedGrenade.SpoonTime=now+18
+enemy.held=armedGrenade
+local thrownOnce=0
+function armedGrenade:Throw(v,t)
+    assert(v==0 and t==self.SpoonTime and not self.ReadyToThrow)
+    thrownOnce=thrownOnce+1
+end
+local observer=person(0)
+check(S.Apply(observer),'extra standing owner for grenade test')
+local watcher=S.owners[observer]
+physical=function(tr) return {Hit=true,HitPos=tr.endpos,Entity=body,PhysicsBone=5,HitGroup=0} end
+check(S.Use(watcher,'disarm',now,enemy) and thrownOnce==1 and not armedGrenade.valid,'one live grenade and original fuse from rag')
+S.Remove(observer)
+physical=nil; target=nil
+user:SelectWeapon(C.class); now=now+2; rev:Step_HolsterDeploy(now)
+local emitted=0
+rev.EmitShoot=function() emitted=emitted+1 end
+base.Shoot=BZNativeDrumShot or function(self)
+    if self.Drum[1]~=1 then return false end
+    self.Drum[1]=-1; self:ShiftDrum(1); self:EmitShoot()
+    self:FireBullet(); self:TakePrimaryAmmo(1)
+end
+rev.PrimaryShoot=native.PrimaryShoot
+user.KeyDown=function(_,key) return key==IN_ATTACK end
+rev:Shoot()
+check(u.special==0 and rev:Clip1()==0 and shots[#shots].Src.x==260,'ordinary rag ricochet')
+now=now+41
+for n=0,5 do
+    for i=1,6 do rev.Drum[i]=i<=n and 1 or 0 end
+    rev:SetClip1(n)
+    check(not S.Use(u,'six',now) and u.refusal=='full drum' and not u.cd.six and rev:Clip1()==n,'short drum '..n)
+end
+rev:InsertAmmo()
+user.organism.rarmamputated=true
+check(not S.Use(u,'six',now) and not S.Use(u,'ricochet',now),'missing limb')
+user.organism.rarmamputated=nil
+u.choice=5; press(.1); press(.2)
+check(u.six and not u.cd.six and rev:GetNWBool('BZ.S.Six'),'charged without cooldown')
+cycle(); check(u.choice==1 and u.six and not u.tap,'wrap five slots')
+check(not S.Use(u,'ricochet',now) and u.refusal=='conflict' and u.six and u.special==0,'exclusive ammo')
+user.FakeRagdoll=nil; S.InputTick(u,now)
+check(not S.Use(u,'disarm',now) and not S.Use(u,'quick',now) and not S.Use(u,'six',now),'precise shots blocked')
+rev:ShiftDrum(3)
+user:SelectWeapon(C.hands); user.FakeRagdoll=prone; S.InputTick(u,now)
+check(u.six and rev:Clip1()==6,'survives holster, spin, fall')
+user:SelectWeapon(C.class); now=now+3; rev:Step_HolsterDeploy(now)
+blocked=true; rev:Shoot(); blocked=false
+check(u.six and not u.cd.six and rev:Clip1()==6,'obstructed before commitment')
+local previous,oldSounds=#shots,emitted
+rev:Shoot()
+local six=shots[#shots]
+check(#shots==previous+1 and emitted==oldSounds+1 and six.Num==1 and six.Src.x==260 and not rev.normal,'one bullet and one report')
+check(S.Rounds(rev)==0 and rev:Clip1()==0 and u.cd.six==now+30 and not u.six and not rev:GetNWBool('BZ.S.Six'),'exact cost and cooldown')
+for _,v in ipairs(rev.Drum) do check(v==-1,'all six chambers spent') end
+check(u.drum=='-1,-1,-1,-1,-1,-1','HUD spent')
+local dir=Vector(1,0,0)
+six.StartLen=six.StartLen or 440*52.5
+physical=function(tr) return {Hit=true,StartSolid=true,FractionLeftSolid=12/C.sixDepth} end
+for i=1,3 do
+    local f=face(dir)
+    f.HitPos=Vector(20*i,0,0)
+    local out,_,speed0=six:Hit(f,six.StartLen,six.StartLen)
+    check(out.x==1 and speed0==six.StartLen and six.Pos.x>20*i+12 and six.bzHits==i,'straight exit '..i)
+end
+six:Hit(face(dir),six.StartLen,six.StartLen)
+check(six.Removed and u.reasons['fourth wall']==1 and not u.bullets[six],'fourth wall stops')
+physical=nil
+rev:InsertAmmo()
+check(not S.Use(u,'six',now) and S.Rounds(rev)==6,'reload cannot reset cooldown')
+now=now+31
+check(S.Use(u,'six',now),'charge again')
+rev:Shoot()
+six=shots[#shots]
+if fixture then
+    -- Exercise the real plugin Think loop with scripted BSP and character traces.
+    local walls,damage,contacts=0,0,0
+    body.DispatchTraceAttack=function(_,d) damage=d.amount; contacts=contacts+1 end
+    physical=function(tr)
+        if tr.mask==MASK_SHOT and math.abs(tr.endpos.x-tr.start.x-C.sixDepth)<.001 then
+            return {Hit=true,StartSolid=true,FractionLeftSolid=8/C.sixDepth}
+        end
+        if walls<3 then
+            walls=walls+1
+            local f=face(dir,.12)
+            f.HitPos=tr.start+dir*6
+            return f
+        end
+        return {Hit=true,HitPos=tr.start+dir*10,Entity=body,HitGroup=5}
+    end
+    now=now+.02; six:Think()
+    check(six.Removed and walls==3 and contacts==1 and damage==hg.ammotypeshuy[C.ammo].BulletSettings.Damage,'native damage after three walls, one organism')
+else
+    six:Hit({Entity=body},100,100)
+    check(six.Removed and u.reasons.organism==1,'organism stops')
+end
+physical=nil
+now=now+31
+rev:InsertAmmo()
+check(S.Use(u,'six',now),'third charge')
+rev:Shoot(); six=shots[#shots]
+local probes=0
+physical=function(tr) probes=probes+1; return {StartSolid=true,AllSolid=true} end
+six:Hit(face(dir),440,440)
+check(six.Removed and u.reasons['no exit']==1 and probes==1,'bounded exit failure')
+physical=nil
+now=now+31
+rev:InsertAmmo(); check(S.Use(u,'six',now),'fourth charge')
+rev:Shoot(); six=shots[#shots]
+local prop={valid=true,IsNPC=no,IsPlayer=no,IsRagdoll=no}
+physical=function(tr)
+    if tr.ignoreworld then
+        assert(tr.filter(prop) and not tr.filter(enemy))
+        return {Hit=true,Entity=prop,HitPos=Vector(27,0,0)}
+    end
+    return {Hit=false}
+end
+local entry=face(dir); entry.HitWorld=false; entry.Entity=prop
+six:Hit(entry,440,440)
+check(six.bzHits==1 and six.Pos.x>27,'same prop reverse query')
+physical=nil
+S.Remove(user)
+check(six.Removed and not next(u.bullets),'in-flight six cleanup')
+end
+do
+local hunter,second,q=person(3001),person(3002),person(3003)
+check(S.Apply(hunter) and S.Apply(second),'blood owners')
+local one,two=S.owners[hunter],S.owners[second]
+local previousStart,previousSend=net.Start,net.Send
+local recipient,channel={},nil
+net.Start=function(id) channel=id end
+net.Send=function(who)
+    if channel=='bz_schultz_blood' then recipient[who]=(recipient[who] or 0)+1 end
+end
+BZ.Damage={IsReplaying=no}
+BZ.Mirror={IsRedirecting=no}
+local function wound(p,amount)
+    local d={GetAttacker=function() return p end,GetDamage=function() return amount end}
+    hooks.HomigradDamage(q,d,5,q,amount/100)
+end
+q.EntIndex=function() return 7 end
+q.organism.analgesiaAdd=0; q.organism.skull=0; q.organism.wounds={}
+q.injectedinto={}; q.bandaged_limbs={}
+timer.Create=noop
+local function medicine(class,method)
+    local med=weapon(q,class)
+    med.GetTable=function(self) return self end
+    med.Category='ZCity Medicine'
+    med.modeValues={1,1,1,1,1}
+    med.Heal=method or function(self,patient)
+        if patient.organism.treat then self.modeValues[1]=self.modeValues[1]-.1; return true end
+    end
+    med.SpawnGarbage=noop
+    hooks.PlayerSwitchWeapon(q,q.held,med)
+    q.held=med
+    return med
+end
+local bandage=medicine('weapon_bandage_sh',BZNativeWrap)
+bandage.Bandage=BZNativeBandage
+local original=bandage.Heal
+wound(hunter,0); wound(q,40)
+check(S.BloodCount(one)==0 and bandage.Heal==original,'zero/self damage ignored')
+wound(hunter,30); wound(hunter,14)
+check(S.BloodCount(one)==1 and S.BloodCount(two)==0,'individual nonstacking mark')
+bandage:Heal(q)
+check(S.BloodCount(one)==1 and not next(recipient),'no effect keeps mark')
+q.organism.wounds={{1,0,0,'Head'}}; q.organism.bleed=1; q.organism.treat=true
+bandage:Heal(q)
+check(recipient[hunter]==1 and not recipient[second] and not recipient[q] and bandage.Heal==original,'first real treatment only, wrapper restored')
+local pvs=0
+hunter.TestPVS=no; AddOriginToPVS=function() pvs=pvs+1 end
+hooks.SetupPlayerVisibility(second); hooks.SetupPlayerVisibility(hunter)
+check(pvs==1,'temporary PVS restricted to owner')
+now=now+.5; hooks.SetupPlayerVisibility(hunter)
+check(not hooks.SetupPlayerVisibility and pvs==1,'PVS cleanup at 0.5s')
+q.organism.wounds={{1,0,0,'Arm'}}; bandage.modeValues[1]=1; bandage:Heal(q)
+check(recipient[hunter]==1 and not next(q.organism.wounds) or recipient[hunter]==1 and not fixture,'no reveal without new wound')
+wound(hunter,10); wound(second,20)
+local medkit=medicine('weapon_medkit_sh',BZNativeMedkit)
+medkit.mode=2
+medkit:Heal(q)
+check(recipient[hunter]==2 and recipient[second]==1 and S.BloodCount(two)==0,'two independent recipients')
+wound(hunter,10)
+local pills=medicine('weapon_painkillers',BZNativePills)
+pills:Heal(q)
+check(recipient[hunter]==3 and recipient[second]==1,'new wound no cooldown')
+local inj=medicine('weapon_morphine',BZNativeInjection)
+wound(hunter,10); inj:Heal(q)
+check(recipient[hunter]==4,'partial dose')
+local turn=medicine('weapon_tourniquet',BZNativeTourniquet)
+wound(hunter,10); turn.Tourniquet=no; q.organism.treat=false
+turn:Heal(q); check(S.BloodCount(one)==1,'unsuccessful tourniquet')
+turn.Tourniquet=yes; q.organism.treat=true
+turn:Heal(q); check(recipient[hunter]==5,'successful tourniquet')
+q.KeyDown=function(_,key) return key==IN_ATTACK end
+hg.organism={bloodtypes={['o-']={['o-']=true}}}
+q.organism.pulse=70
+local bag=medicine('weapon_bloodbag')
+bag.GetNetVar=function() return 1 end
+bag.Think=BZNativeTransfusion or function(self)
+    if q.organism.blood<5200 then
+        q.organism.blood=q.organism.blood+1
+        self.modeValues[1]=self.modeValues[1]-.01
+    end
+end
+bag.SetHold=noop; bag.SetHasBlood=noop; bag.SetBodygroup=noop; bag.sndcd=0
+wound(hunter,12); q.organism.blood=5200; bag:Think()
+check(recipient[hunter]==5 and S.BloodCount(one)==1,'no transfer, no reveal')
+q.organism.blood=4000; bag:Think(); bag:Think()
+check(recipient[hunter]==6 and S.BloodCount(one)==0 and q.organism.blood>4000,'first successful transfusion tick only')
+wound(hunter,7); wound(second,9)
+hooks.PlayerDeath(hunter)
+check(S.BloodCount(one)==0 and S.BloodCount(two)==1,'death clears only own marks')
+hooks.PlayerDisconnected(q)
+check(S.BloodCount(two)==0 and not hooks.SetupPlayerVisibility,'disconnect clears target')
+wound(second,11); check(S.BloodCount(two)==1,'mark before round cleanup')
+hooks.ZB_EndRound()
+check(S.BloodCount(two)==0 and not next(S.owners) and not hooks.Tick,'round cleanup')
+net.Start,net.Send=previousStart,previousSend
+end
+print('SCHULTZ FORM I checks',count,fixture and '(Z-City Deploy, revolver, reload, drop, Throw, Arm, PhysBullet and medical methods / mocked engine)' or '(mock)')

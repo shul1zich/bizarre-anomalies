@@ -76,4 +76,19 @@ ammos=(z/'homigrad/sh_ammostuff.lua').read_text(encoding='utf-8-sig')
 assert 'SWEP.Primary.Ammo = ".357 Magnum"' in revolver357
 assert re.search(r'\["\.357magnum"\]\s*=\s*\{\s*name = "\.357 Magnum"',ammos)
 assert 'scripted_ents.Register(ammoent, "ent_ammo_" .. name)' in ammos
+
+# Only the server implementations. Native Heal often returns nil even
+# after spending a dose. Blood bags implement transfer in Think instead.
+chunks.append('local hg_healanims={GetBool=function() return false end}')
+for item,method,key in (('bandage_sh','Bandage','Bandage'),('bandage_sh','Heal','Wrap'),
+                        ('tourniquet','Heal','Tourniquet'),('medkit_sh','Heal','Medkit'),
+                        ('painkillers','Heal','Pills'),('morphine','Heal','Injection'),
+                        ('bloodbag','Think','Transfusion')):
+    source=(z/('weapons/weapon_'+item+'.lua')).read_text(encoding='utf-8-sig')
+    m=re.search(r'^(\t?)function SWEP:'+method+r'\([^\n]*?\).*?^\1end[ \t]*$',source,re.M|re.S)
+    if not m: raise SystemExit('Missing treatment method '+item)
+    code=glua(re.sub(r'/\*.*?\*/','',m.group(0),flags=re.S)).replace('function SWEP:'+method+'(', 'function BZNative'+key+'(self,')
+    chunks.append(code.replace('(self,)', '(self)'))
+fake=(z/'weapons/homigrad_base/sv_fake.lua').read_text(encoding='utf-8-sig')
+chunks.append(glua(extract(fake,'SWEP:RemoveFake')).replace('function SWEP:RemoveFake()', 'function BZNativeRemoveFake(self)'))
 Path(sys.argv[2]).write_text('\n\n'.join(chunks)+'\n',encoding='utf-8')

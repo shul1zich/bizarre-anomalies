@@ -62,8 +62,13 @@ end
 S.active.pipe=function(s,t)
     if IsValid(s.bomb) then return S.Reject(s,'bomb active') end
     local p=s.p
+    local body=BZ.Body(p)
     local src,dir=p:EyePos(),p:GetAimVector()
-    local tr=util.TraceHull({start=src,endpos=src+dir*26,filter=p,
+    if body~=p then
+        src=S.BonePoint(body,p.organism.rarmamputated and 'L_Hand' or 'R_Hand')
+        if not src then return S.Reject(s,'throw blocked') end
+    end
+    local tr=util.TraceHull({start=src,endpos=src+dir*26,filter=body==p and p or {p,body,s.gun},
         mins=Vector(-4,-4,-4),maxs=Vector(4,4,4),mask=MASK_SOLID})
     if tr.Hit or tr.StartSolid then return S.Reject(s,'throw blocked') end
     local e=ents.Create('ent_hg_grenade_pipebomb')
@@ -75,7 +80,7 @@ S.active.pipe=function(s,t)
     if not IsValid(phys) or not e.Arm then e:Remove(); return false end
     e.CreateTime=t
     e:Arm(t)
-    phys:SetVelocity(dir*720+p:GetVelocity())
+    phys:SetVelocity(dir*720+body:GetVelocity())
     p:AnimRestartGesture(GESTURE_SLOT_GRENADE,ACT_HL2MP_GESTURE_RANGE_ATTACK_GRENADE,true)
     s.bomb=e; s.bounces=0; s.blind=0; s.bombTarget=nil
     -- The base collision method only plays a metal sound. Rate-limit it on

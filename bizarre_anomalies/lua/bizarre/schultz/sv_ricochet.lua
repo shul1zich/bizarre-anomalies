@@ -5,6 +5,10 @@ local C=S.C
 -- the charge of a lost one. Cooldown belongs to the last charge leaving.
 function S.Reconcile(s,step)
     local w=s.gun
+    if s.six and S.Rounds(w)~=6 then s.six=false end
+    if IsValid(w) and w:GetNWBool('BZ.S.Six',false)~=(s.six==true) then
+        w:SetNWBool('BZ.S.Six',s.six==true)
+    end
     local old=s.special
     s.mask,s.special=S.Align(s.mask,IsValid(w) and w.Drum or {},step or 0)
     if old>0 and s.special==0 then
@@ -96,23 +100,34 @@ local function reflect(b,tr,remaining,speed)
     -- the following frame. Only spend the fraction left after the contact.
     return out,math.max(.01,math.min(remaining,after)*(1-tr.Fraction)),after
 end
-function S.FireSpecial(s)
+function S.FireSpecial(s,pose)
     -- PrimaryShoot already rotated the real drum and will decrement Clip1.
     local w,p=s.gun,s.p
-    local _,src,ang=w:GetTrace(true)
-    if not src or not ang or not hg.PhysBullet then return S.Reject(s,'muzzle unavailable') end
-    local wall=util.TraceLine({start=p:EyePos(),endpos=src,filter={p,w,BZ.Body(p)},mask=MASK_SHOT})
-    if wall.Hit or wall.StartSolid then return S.Reject(s,'muzzle obstructed') end
+    local src,dir
+    if pose then
+        src,dir=pose.src,pose.dir
+    else
+        local _,pos,ang=w:GetTrace(true)
+        if not pos or not ang or not hg.PhysBullet then return S.Reject(s,'muzzle unavailable') end
+        local wall=util.TraceLine({start=p:EyePos(),endpos=pos,filter={p,w,BZ.Body(p)},mask=MASK_SHOT})
+        if wall.Hit or wall.StartSolid then return S.Reject(s,'muzzle obstructed') end
+        src,dir=pos,ang:Forward()
+    end
     local settings=hg.ammotypeshuy[C.ammo].BulletSettings
-    local b={Src=src,Dir=ang:Forward(),AmmoType=C.ammo,Attacker=p,Inflictor=w,
+    local b={Src=src,Dir=dir,AmmoType=C.ammo,Attacker=p,Inflictor=w,
         TraceFilter={p,w,BZ.Body(p)},Num=1,Speed=settings.Speed,Damage=settings.Damage,
         Force=settings.Force/1.5,Distance=settings.Speed*52.5*C.lifetime*1.2,LifeTime=C.lifetime,
         -- Client uses the stock Hit implementation, which must stop its
         -- predicted tracer at the first contact. The server sends impact FX
         -- along the actual reflected path and never predicts penetration.
         DieOnHit=true,NoNetworkUpdate=true,
-        AirResistMul=.000009,Hit=reflect,PostRemove=removed,OnStopped=stopped,
+        AirResistMul=.000009,Hit=reflect,
         BZSchultz=true,bzOwner=s,bzHits=0}
+    S.Launch(s,b)
+end
+function S.Launch(s,b)
+    b.PostRemove=removed
+    b.OnStopped=stopped
     -- CreateBullet runs its first Think synchronously, including removal.
     s.bullets[b]=CurTime()+C.lifetime
     hg.PhysBullet.CreateBullet(b)

@@ -16,7 +16,7 @@ local function command(name,fn)
         end
         if not S.debug then out(admin,'bz_schultz_debug_set 1'); return end
         if name=='list' then
-            out(admin,'stance • quick • instinct • approach • pipe • ricochet • disarm')
+            out(admin,'stance • quick • instinct • approach • pipe • ricochet • disarm • six')
             for p,s in pairs(S.owners) do out(admin,p:UserID()..' '..p:Nick()..' '..S.Forms[s.form].name) end
             return
         end
@@ -38,7 +38,9 @@ command('status',function(s)
     for _ in pairs(s.bullets) do n=n+1 end
     for why,num in pairs(s.reasons) do reasons[#reasons+1]=why..'='..num end
     for _,id in ipairs(f.order) do cd[#cd+1]=id..'='..math.ceil(math.max(0,(s.cd[id] or 0)-CurTime())) end
-    return ('%s • %s • rounds=%d drum=[%s] threat=%s reaction=%s refusal=%s\npipe=%s bounces=%d target=%s occluded=%d\nspecial=%d mask=%d quick=%s bullets=%d ricochets=%d removed=[%s] cooldowns=[%s]'):format(
+    local info=('ragdoll=%s six=%s crossings=%d blood_marks=%d\n'):format(
+        tostring(BZ.Body(s.p)~=s.p),tostring(s.six==true),s.crossings or 0,S.BloodCount(s))
+    return info..('%s • %s • rounds=%d drum=[%s] threat=%s reaction=%s refusal=%s\npipe=%s bounces=%d target=%s occluded=%d\nspecial=%d mask=%d quick=%s bullets=%d ricochets=%d removed=[%s] cooldowns=[%s]'):format(
         f.name,f.names[f.order[s.choice]],S.Rounds(s.gun),table.concat(drum,','),user(s.threat),s.reaction or '-',s.refusal or '-',
         tostring(IsValid(s.bomb)),s.bounces,user(s.bombTarget),s.blind,s.special,s.mask,s.quick and 'ACTIVE' or 'INACTIVE',n,
         s.ricochets,table.concat(reasons,' '),table.concat(cd,' '))
@@ -53,6 +55,6 @@ command('force',function(s,args)
         if not S.Live(a) then return 'Укажите UserID цели' end
         return S.React(s,id,a,CurTime())
     end
-    if not S.active[id] then return 'stance quick instinct approach pipe ricochet disarm' end
+    if not S.active[id] then return 'stance quick instinct approach pipe ricochet disarm six' end
     return S.Use(s,id,CurTime(),a)
 end)

@@ -6,6 +6,9 @@ S.C={
     hands='weapon_hands_sh',scan=.065,budget=24,range=56756,drawRange=1050,
     closeRange=172,approachSpeed=24,
     eyeInterval=.05,eyeBudget=10,eyeRange=6000,eyeLength=8000,eyeBatch=6,eyeSync=.1,
+    doubleTap=.3,bloodTime=.5,sixDepth=256,
+    -- Optional paths relative to sound/. Empty slots keep the native audio.
+    cues={blood='',sixCharge='',sixFire='',sixExit=''},
     bombRadius=850,bombCandidates=10,bombContacts=14,
     lifetime=5,contacts=96,perTick=4,globalHits=96,
     metal='physics/metal/metal_grenade_impact_hard1.wav',
@@ -15,9 +18,9 @@ S.C={
 }
 S.Forms={
     [1]={name='FORM I',title='THE GUNSLINGER',passive='HAWK EYE',
-        order={'quick','pipe','ricochet','disarm'},
-        names={quick='QUICK DRAW',pipe='PIPE BOMB',ricochet='RICOCHET',disarm='NOT SO FAST'},
-        cooldown={quick=0,pipe=40,ricochet=40,disarm=20}}
+        order={'quick','pipe','ricochet','disarm','six'},
+        names={quick='QUICK DRAW',pipe='PIPE BOMB',ricochet='RICOCHET',disarm='NOT SO FAST',six='SIX IN ONE'},
+        cooldown={quick=0,pipe=40,ricochet=40,disarm=20,six=30}}
 }
 function S.Live(p)
     return IsValid(p) and p:IsPlayer() and p:Alive() and p.organism and p.organism.owner==p

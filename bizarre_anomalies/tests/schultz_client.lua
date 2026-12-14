@@ -18,9 +18,11 @@ function IsFirstTimePredicted() return true end
 function math.Clamp(x,l,h) return math.min(h,math.max(l,x)) end
 MOUSE_MIDDLE=109; TEXT_ALIGN_LEFT=0; TEXT_ALIGN_RIGHT=2
 local p={Alive=yes}
+local rag
+BZ.Body=function(q) return rag or q end
 function LocalPlayer() return p end
 function p:SetEyeAngles(v) self.angle=v end
-local function key(k,id) return k=='Think' and id or k end
+local function key(k,id) return (k=='Think' or id=='BZ.Schultz.Blood') and id or k end
 hook={Add=function(k,id,f) events[key(k,id)]=f end,Remove=function(k,id) events[key(k,id)]=nil end}
 concommand={Add=function(k,f) actions[k]=f end}
 local data={}
@@ -66,26 +68,40 @@ local layouts=0
 for _,res in ipairs(sizes) do
     width,height=res[1],res[2]
     for i,id in ipairs(f.order) do
-        packet('state',1,i,0,0,0,0,0,false,false,'',false,1,-1,1,-1,1,0)
+        packet('state',1,i,0,0,0,0,0,0,false,false,false,'',false,1,-1,1,-1,1,0)
         hud(); layouts=layouts+1
         assert(labels[f.names[id]] and labels['INACTIVE'] and labels.READY and labels['3'] and labels['∞'] and labels[f.name])
-        assert(labels['SCHULTZ'] and labels[f.passive] and labels['СКМ   ВЫБОР'] and labels['E   ПРИМЕНИТЬ'])
+        assert(labels['SCHULTZ'] and labels[f.passive] and labels['СКМ   ВЫБОР'] and labels['E — ПРИМЕНИТЬ'])
         for n=1,6 do
             now=now+.2
-            packet('state',1,i,0,now+34,0,now+20,2^n-1,true,false,'',true,1,1,1,1,1,1)
+            packet('state',1,i,0,now+34,0,now+20,0,2^n-1,true,false,false,'',true,1,1,1,1,1,1)
             hud(); layouts=layouts+1
             assert(labels['ACTIVE'] and labels['ACTIVE · '..n..(n==1 and ' SHOT' or ' SHOTS')])
             assert(labels[f.names[id]] and labels['QUICK DRAW'] and labels.RICOCHET)
             if id=='pipe' then assert(labels['COOLDOWN  34.0s']) end
         end
-        packet('state',1,i,0,0,0,0,0,false,false,'RELOAD REQUIRED',false,0,0,0,0,0,0)
+        packet('state',1,i,0,0,0,0,0,0,false,false,false,'RELOAD REQUIRED',false,0,0,0,0,0,0)
         hud(); layouts=layouts+1
         assert(labels['0'] and labels['RELOAD REQUIRED'])
-        packet('state',1,i,0,0,now+40,0,0,false,false,'NO VISIBLE TARGET',false,1,1,1,1,1,1)
+        packet('state',1,i,0,0,now+40,0,0,0,false,false,false,'NO VISIBLE TARGET',false,1,1,1,1,1,1)
         hud(); layouts=layouts+1
         assert(labels['COOLDOWN  40.0s'] and labels['NO VISIBLE TARGET'])
         now=now+1.5; hud(); layouts=layouts+1
         assert(not labels['NO VISIBLE TARGET'])
+        rag={}
+        packet('state',1,i,0,0,0,0,0,0,false,true,false,'',false,1,1,1,1,1,1)
+        hud(); layouts=layouts+1
+        assert(labels['E ×2 — ПРИМЕНИТЬ'] and labels.RAGDOLL and labels['RAGDOLL LOCKED'])
+        assert(labels.CHARGED and labels['SIX IN ONE'])
+        if id=='ricochet' then assert(labels['AMMO MODE CONFLICT']) end
+        rag=nil
+        if id=='six' then
+            packet('state',1,i,0,0,0,0,0,0,false,false,false,'',false,1,1,0,1,1,1)
+            hud(); layouts=layouts+1
+            assert(labels['FULL DRUM REQUIRED'])
+            packet('state',1,i,0,0,0,0,now+30,0,false,false,false,'',false,-1,-1,-1,-1,-1,-1)
+            hud(); layouts=layouts+1; assert(labels['COOLDOWN  30.0s'])
+        end
     end
 end
 packet('turn',42); assert(p.angle==42)
@@ -93,7 +109,7 @@ events.PlayerButtonDown(p,MOUSE_MIDDLE); assert(sent=='bz_schultz_cycle')
 actions.bz_schultz_activate(); assert(sent=='bz_schultz_activate')
 local held
 function p:GetActiveWeapon() return held end
-packet('state',1,1,0,0,0,0,0,false,true,'',false,1,1,1,1,1,1)
+packet('state',1,1,0,0,0,0,0,0,false,false,true,'',false,1,1,1,1,1,1)
 assert(events['BZ.Schultz.Draw'])
 held={GetClass=function() return BZ.Schultz.C.class end,deadline=12,deploy=12,
     GetDeploy=function(w) return w.deadline end,SetDeploy=function(w,n) w.deadline=n end,
@@ -101,7 +117,49 @@ held={GetClass=function() return BZ.Schultz.C.class end,deadline=12,deploy=12,
 events['BZ.Schultz.Draw']()
 assert(not held.deploy and held.deadline==0 and not events['BZ.Schultz.Draw'])
 assert(events['BZ.Schultz.Hawk'] and events.PostDrawTranslucentRenderables)
+-- Simulate the short PVS delay, a transition to a ragdoll and render cleanup.
+local lit,drawn,blend,ignore,depth,lighting,override={},0,1,false,false,false
+local victim={Alive=yes,IsPlayer=yes,IsDormant=yes,UserID=function() return 55 end}
+local body={IsDormant=no}
+local current=victim
+function Entity(id) assert(id==7); return victim end
+function GetViewEntity() return p end
+BZ.Body=function(q) if q==victim then return current end return q end
+function Material() return {} end
+cam={IgnoreZ=function(v) ignore=v end}
+render={GetColorModulation=function() return 1,1,1 end,GetBlend=function() return blend end,
+    SetColorModulation=noop,SetBlend=function(v) blend=v end,OverrideDepthEnable=function(v) depth=v end,
+    SuppressEngineLighting=function(v) lighting=v end,MaterialOverride=function(v) override=v end}
+local function drawing(e)
+    assert(e==current and ignore and depth and lighting and override)
+    drawn=drawn+1; lit[drawn]=blend
+end
+body.DrawModel=drawing; victim.DrawModel=drawing
+local blood='BZ.Schultz.Blood'
+packet('blood',7,55,now+.5)
+events[blood](false,false,false)
+assert(drawn==0)
+victim.IsDormant=no
+now=now+.04; events[blood](false,false,false)
+current=body
+now=now+.38; events[blood](false,false,false)
+assert(drawn==2 and lit[1]>lit[2] and blend==1 and not ignore and not depth and not lighting and not override)
+now=now+.081; events[blood](false,false,false)
+assert(not events[blood] and drawn==2 and events.PostDrawTranslucentRenderables)
+packet('blood',7,55,now+.5)
+packet('state',0)
+assert(not events[blood],'owner reset clears reveal')
+-- Client prediction spends five additional chambers, delegates exactly
+-- one to native PrimaryShoot, and never invokes the ordinary bullet path.
+SWEP={}
+dofile('lua/weapons/weapon_bz_schultz/shared.lua')
+local shot={Drum={-1,1,1,1,1,1},n=6,GetNWBool=yes,GetNWInt=function() return 0 end,
+    SetClip1=function(self,n) self.n=n end,SetDrum=function(self,d) self.netDrum=d end}
+setmetatable(shot,{__index=SWEP})
+weapons={GetStored=function() return {ShiftDrum=noop,FireBullet=function() error('extra predicted bullet') end} end}
+shot:ShiftDrum(1); shot:FireBullet()
+assert(shot.n==1 and BZ.Schultz.Count(shot.netDrum)==0 and not shot.BZShotSix)
 packet('state',0); hud(); assert(not next(labels))
 assert(not events['BZ.Schultz.Hawk'] and not events.PostDrawTranslucentRenderables)
 assert(not actions.bz_schultz_menu)
-print('SCHULTZ HUD bounds, labels and non-overlap at 9 sizes / '..layouts..' mocked layouts, controls, delayed deploy, cleanup')
+print('SCHULTZ HUD bounds, labels and non-overlap at 9 sizes / '..layouts..' mocked layouts, controls, delayed deploy, prediction, BLOOD HUNTER cleanup')

@@ -1,6 +1,7 @@
 local S=BZ.Schultz
 local C=S.C
 include('bizarre/cl_schultz_hawk.lua')
+include('bizarre/schultz/cl_blood.lua')
 local state,layout,deadline
 -- Only play on transitions in the reliable owner state, never predicted input.
 local session=0
@@ -30,6 +31,7 @@ local function reset()
     state=nil
     deadline=nil
     hook.Remove('Think','BZ.Schultz.Draw')
+    S.ClearSight()
     S.Hawk(false)
 end
 local function aspect()
@@ -62,6 +64,7 @@ net.Receive('bz_schultz_state',function()
     for _,id in ipairs(f.order) do s.cd[id]=net.ReadFloat() end
     s.mask=net.ReadUInt(6)
     s.quick=net.ReadBool()
+    s.six=net.ReadBool()
     local instant=net.ReadBool()
     local notice=net.ReadString()
     if notice~='' then
@@ -75,6 +78,7 @@ net.Receive('bz_schultz_state',function()
         cue(C.cycleSound,.50)
         s.change=CurTime()
     elseif state then s.change=state.change end
+    if s.six and state and not state.six and C.cues.sixCharge~='' then cue('sound/'..C.cues.sixCharge,.45) end
     local first=not state
     local _,n=S.Align(s.mask,s.drum,0)
     s.special=n
@@ -87,6 +91,13 @@ net.Receive('bz_schultz_state',function()
         hook.Add('Think','BZ.Schultz.Draw',finishDraw)
         finishDraw()
     end
+end)
+net.Receive('bz_schultz_blood',function()
+    if not state then return end
+    local id,uid,ends=net.ReadUInt(8),net.ReadUInt(32),net.ReadFloat()
+    if ends<=CurTime() then return end
+    S.Reveal(id,uid,ends)
+    if C.cues.blood~='' then cue('sound/'..C.cues.blood,.4) end
 end)
 net.Receive('bz_schultz_turn',function()
     local a=net.ReadAngle()
@@ -194,7 +205,8 @@ local function field(str,x,y,w,h,font,col,right)
     draw.SimpleText(str,id,math.floor(x+(right and w or 0)),math.floor(y+(h-th)*.5),col,
         right and TEXT_ALIGN_RIGHT or TEXT_ALIGN_LEFT,TEXT_ALIGN_TOP)
 end
-local function wheel(cx,cy,k,drum,mask)
+local ember=Color(227,124,70)
+local function wheel(cx,cy,k,drum,mask,six)
     disk(cx,cy,50*k,deep)
     disk(cx,cy,48*k,bronze)
     disk(cx,cy,46*k,coal)
@@ -203,7 +215,7 @@ local function wheel(cx,cy,k,drum,mask)
     for i=1,6 do
         local a=math.rad(i*60-150)
         local x,y=cx+math.cos(a)*29*k,cy+math.sin(a)*29*k
-        disk(x,y,13*k,S.Charged(mask,i) and ivory or rim)
+        disk(x,y,13*k,six and ember or S.Charged(mask,i) and ivory or rim)
         disk(x,y,11.6*k,deep)
         if drum[i]~=0 then
             local live=drum[i]==1
@@ -219,11 +231,16 @@ local function wheel(cx,cy,k,drum,mask)
 end
 local function status(s,id,t)
     if id=='quick' then
+        if s.rag then return 'RAGDOLL LOCKED',muted end
         if s.quick then return 'ACTIVE',green end
         return 'INACTIVE',muted
     end
+    if id=='six' and s.special>0 or id=='ricochet' and s.six then return 'AMMO MODE CONFLICT',brass end
+    if id=='six' and s.six then return 'CHARGED',ember end
+    if s.six and id=='disarm' then return 'SIX IN ONE CHARGED',ember end
     local left=s.cd[id]-t
     if left>0 then return ('COOLDOWN  %.1fs'):format(left),muted end
+    if id=='six' and S.Count(s.drum)~=6 then return 'FULL DRUM REQUIRED',brass end
     if id=='pipe' and s.bomb then return 'IN FLIGHT',sand end
     if id=='ricochet' and s.special>0 then
         return ('ACTIVE · %d SHOT%s'):format(s.special,s.special==1 and '' or 'S'),sand
@@ -234,6 +251,7 @@ end
 hook.Add('HUDPaint','BZ.Schultz',function()
     local s=state
     if not s or not LocalPlayer():Alive() then return end
+    s.rag=BZ.Body(LocalPlayer())~=LocalPlayer()
     local l=size()
     local k=l.k
     local w,h=344*k,204*k
@@ -254,9 +272,9 @@ hook.Add('HUDPaint','BZ.Schultz',function()
     for i=1,18 do
         rect(x+(12+i*73%275)*k,y+(9+i*19%98)*k,(5+i%13)*k,1,Color(220,190,144,9))
     end
-    wheel(x+64*k,y+69*k,k,s.drum,s.mask)
+    wheel(x+64*k,y+69*k,k,s.drum,s.mask,s.six)
     label('SCHULTZ',123,11,135,28,'name',ivory)
-    label(f.name,262,13,64,23,'label',bronze,true)
+    label(s.rag and 'RAGDOLL' or f.name,262,13,64,23,'label',bronze,true)
     rect(x+123*k,y+40*k,203*k,1,rim)
     label(S.Count(s.drum),123,42,27,36,'number',sand)
     label('/ 6',152,48,30,26,'label',muted)
@@ -265,22 +283,22 @@ hook.Add('HUDPaint','BZ.Schultz',function()
     label(f.passive,229,48,96,24,'small',muted,true)
     local pulse=math.Clamp(1-(t-(s.pulse or -1))/.35,0,1)
     if pulse>0 then rect(x+120*k,y+78*k,209*k,22*k,Color(232,175,84,66*pulse)) end
-    for i,slot in ipairs({'quick','ricochet'}) do
+    for i,slot in ipairs({'quick',s.six and 'six' or 'ricochet'}) do
         local value,col=status(s,slot,t)
         local y0=78+(i-1)*23
-        label(f.names[slot],123,y0,85,21,'small',muted)
+        label(f.names[slot],123,y0,85,21,'small',s.rag and slot=='quick' and bronze or muted)
         label(value,209,y0,117,21,'small',col,true)
     end
     plate(x+12*k,y+133*k,320*k,35*k,5*k,Color(72,46,26,252))
     rect(x+14*k,y+139*k,3*k,23*k,brass)
-    label(f.names[id],26+slide,135,156,30,'ability',Color(255,230,182,155+100*fade))
+    label(f.names[id],26+slide,135,145,30,'ability',s.rag and id=='quick' and bronze or Color(255,230,182,155+100*fade))
     local value,col=status(s,id,t)
-    label(value,192,136,126,28,'label',col,true)
-    for i=1,#f.order do rect(x+(17+(i-1)*20)*k,y+182*k,15*k,3*k,i==s.choice and brass or rim) end
+    label(value,178,136,143,28,'label',col,true)
+    for i=1,#f.order do rect(x+(17+(i-1)*16)*k,y+182*k,12*k,3*k,i==s.choice and brass or rim) end
     if s.notice and t<s.untilTime then
         label(s.notice,103,172,220,22,'label',sand,true)
     else
-        label('СКМ   ВЫБОР',101,172,101,22,'small',muted)
-        label('E   ПРИМЕНИТЬ',209,172,114,22,'small',muted,true)
+        label('СКМ   ВЫБОР',101,172,92,22,'small',muted)
+        label(s.rag and 'E ×2 — ПРИМЕНИТЬ' or 'E — ПРИМЕНИТЬ',196,172,127,22,'small',muted,true)
     end
 end)

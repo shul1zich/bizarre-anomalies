@@ -16,6 +16,8 @@ local function commit(w)
 end
 -- Scripted shots bypass PrimaryShoot and therefore pay here, exactly once.
 function S.Spend(w)
+    local owner=S.owners[w:GetOwner()]
+    if owner and owner.six then return false end
     if S.Rounds(w)==0 or w:Clip1()<=0 then return false end
     for i=1,6 do
         if w.Drum[1]==1 then
@@ -113,10 +115,12 @@ hook.Add('PlayerCanPickupWeapon','BZ.Schultz',function(p,w)
     elseif s and forbidden(w) then return false end
 end)
 hook.Add('PlayerSwitchWeapon','BZ.Schultz',function(p,_,w)
+    S.ObserveMedicine(p,w)
     local s=S.owners[p]
     if s and not s.giving and IsValid(w) and (forbidden(w) or w==s.gun and s.quick and not s.drawing) then return true end
 end)
 hook.Add('WeaponEquip','BZ.Schultz',function(w,p)
+    S.ObserveMedicine(p,w)
     local s=S.owners[p]
     if w:GetClass()==C.class and (not s or not s.giving and w~=s.gun) then w:Remove()
     elseif s and forbidden(w) and not w.NoDrop then hg.drop(p,w,nil,0) end

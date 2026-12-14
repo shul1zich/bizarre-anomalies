@@ -2,11 +2,28 @@ local S=BZ.Schultz
 local C=S.C
 S.owners={}
 S.active={}
-for _,id in ipairs({'state','turn','cycle','activate','aspect','hawk'}) do util.AddNetworkString('bz_schultz_'..id) end
+for _,id in ipairs({'state','turn','cycle','activate','aspect','hawk','blood'}) do util.AddNetworkString('bz_schultz_'..id) end
 function S.Free(p,t)
     if not S.Live(p) or p:InVehicle() or BZ.Body(p)~=p then return false end
     local W=BZ.WOU
     return not W.Forced(p,t) and not W.Immobile(p,t) and not W.FateLocked(p)
+end
+-- Keep Free for standing-only operations. WOU.Immobile includes every fake
+-- body, even one whose owner still controls both hands.
+function S.Control(p,t)
+    if not S.Live(p) or p:InVehicle() then return false end
+    if BZ.Body(p)==p then return S.Free(p,t) end
+    local o=p.organism
+    return o.alive and o.canmove~=false and not o.otrub and not o.incapacitated
+        and (o.stun or 0)<=t and (o.lightstun or 0)<=t and (p.HandsStun or 0)<=t
+        and not p:GetNetVar('handcuffed',false) and not BZ.WOU.Forced(p,t) and not BZ.WOU.FateLocked(p)
+end
+function S.Held(p)
+    local w=p:GetActiveWeapon()
+    if not IsValid(w) and BZ.Body(p)~=p and IsValid(p.ActiveWeapon) and p.ActiveWeapon:GetOwner()==p then
+        return p.ActiveWeapon
+    end
+    return w
 end
 function S.Reject(s,reason)
     s.refusal=reason
@@ -24,6 +41,7 @@ function S.Sync(s,instant,step)
         for _,id in ipairs(f.order) do net.WriteFloat(s.cd[id] or 0) end
         net.WriteUInt(s.mask,6)
         net.WriteBool(s.quick==true)
+        net.WriteBool(s.six==true)
         net.WriteBool(instant==true)
         net.WriteString(s.notice or '')
         s.notice=nil
@@ -39,6 +57,8 @@ local hints={
     ['already charged']='ALREADY ACTIVE',['drawing or reloading']='RELOADING',
     ['no eligible weapon']='NO VISIBLE TARGET',['throw blocked']='THROW BLOCKED',
     ['WOU refusal']='MISFIRE',jam='JAMMED',['bomb active']='BOMB ACTIVE',
+    ['full drum']='FULL DRUM REQUIRED',conflict='AMMO MODE CONFLICT',
+    ['six charged']='SIX IN ONE CHARGED',ragdoll='RAGDOLL LOCKED',
     ['cooldown']='COOLDOWN',['hands unavailable']='HANDS BUSY'
 }
 local function denied(s,reason)
@@ -50,16 +70,23 @@ end
 function S.Use(s,id,t,target)
     local f=S.Forms[s.form]
     if not f.cooldown[id] or not S.active[id] then return false end
-    if not S.Free(s.p,t) or not S.Personal(s.p,s.gun) then return denied(s,'control unavailable') end
+    if id=='quick' and BZ.Body(s.p)~=s.p then return denied(s,'ragdoll') end
+    if not S.Control(s.p,t) or not S.Personal(s.p,s.gun) then return denied(s,'control unavailable') end
     S.Reconcile(s)
     s.refusal=nil
+    local org=s.p.organism
+    if org.rarmamputated and (id~='pipe' or org.larmamputated) and not (id=='quick' and s.quick) then
+        return denied(s,'control unavailable')
+    end
+    if (id=='six' and s.special>0) or (id=='ricochet' and s.six) then return denied(s,'conflict') end
+    if s.six and (id=='six' or id=='disarm' or id=='quick' and not s.quick) then return denied(s,'six charged') end
     if (s.cd[id] or 0)>t then return denied(s,'cooldown') end
     if not S.active[id](s,t,target) then return denied(s) end
-    if id~='ricochet' and f.cooldown[id]>0 then s.cd[id]=t+f.cooldown[id] end
+    if id~='ricochet' and id~='six' and f.cooldown[id]>0 then s.cd[id]=t+f.cooldown[id] end
     S.Sync(s)
     return true
 end
-for _,id in ipairs({'inventory','appearance','hawk','ricochet','shots','quickdraw','pipebomb','controls','debug'}) do
+for _,id in ipairs({'inventory','appearance','hawk','ricochet','six','blood','shots','quickdraw','pipebomb','controls','debug'}) do
     include('bizarre/schultz/sv_'..id..'.lua')
 end
 local nextScan=0
@@ -91,6 +118,7 @@ function S.Remove(p)
     if not s then return false end
     S.owners[p]=nil
     s.removed=true
+    S.ClearBlood(s)
     S.ClearBullets(s)
     if IsValid(s.bomb) then
         if s.bomb.snd then s.bomb:StopLoopingSound(s.bomb.snd) end
@@ -124,6 +152,7 @@ function S.Apply(p)
     return true
 end
 local function gone(p)
+    S.ForgetBlood(p)
     S.Remove(p)
     for _,s in pairs(S.owners) do
         if s.observed then s.observed[p]=nil end

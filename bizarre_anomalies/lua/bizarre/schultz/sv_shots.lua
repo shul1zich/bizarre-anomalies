@@ -9,10 +9,19 @@ local function bonePoint(e,part)
         if pos and pos:DistToSqr(e:GetPos())>1 then return pos,i end
     end
 end
-local function trace(s,body,pos)
-    local src=s.p:EyePos()
+S.BonePoint=bonePoint
+function S.Eyes(p)
+    local body=BZ.Body(p)
+    if body==p then return p:EyePos() end
+    return bonePoint(body,'Head1') or body:WorldSpaceCenter()
+end
+local function trace(s,body,pos,origin)
+    local src=origin or S.Eyes(s.p)
     local dir=(pos-src):GetNormalized()
-    local tr=util.TraceLine({start=src,endpos=pos+dir*2,mask=MASK_SHOT,filter={s.p,s.gun}})
+    local filter={s.p,s.gun,BZ.Body(s.p)}
+    if IsValid(s.gun.fakeGun) then filter[#filter+1]=s.gun.fakeGun end
+    if IsValid(s.gun.worldModel) then filter[#filter+1]=s.gun.worldModel end
+    local tr=util.TraceLine({start=src,endpos=pos+dir*2,mask=MASK_SHOT,filter=filter})
     if tr.StartSolid or tr.AllSolid or tr.Entity~=body then return end
     return {body=body,tr=tr,pos=pos,src=src,dir=dir}
 end
@@ -43,7 +52,8 @@ local function flash(s,shot)
     local w,p=s.gun,s.p
     -- GetTrace(true,...,true) returns just pos and angle in Z-City.
     local ok,src=pcall(w.GetTrace,w,true,nil,nil,true)
-    if not ok or not isvector(src) or src:DistToSqr(shot.src)>96^2 then
+    if BZ.Body(p)~=p then src=shot.src
+    elseif not ok or not isvector(src) or src:DistToSqr(shot.src)>96^2 then
         src=bonePoint(p,'R_Hand') or p:WorldSpaceCenter()
     end
     local fx=EffectData()
@@ -54,38 +64,80 @@ local function flash(s,shot)
     s.p:MuzzleFlash(); s.p:SetAnimation(PLAYER_ATTACK1)
     s.p:ViewPunch(Angle(-2,.35,0))
 end
+-- hg.drop defers DropWeapon. Detach the fake representation first and
+-- clear the saved selection so Fake Up cannot return the same item.
+local function detach(a,w)
+    local body=BZ.Body(a)
+    if body==a then return end
+    if a.ActiveWeapon==w then a.ActiveWeapon=a:GetWeapon(C.hands) end
+    local fake=w.fakeGun
+    if IsValid(fake) and w.RemoveFake then w:RemoveFake() end
+    if body.fakeGun==fake then body.fakeGun=nil end
+    if IsValid(body.weldHuy) then body.weldHuy:Remove(); body.weldHuy=nil end
+    return bonePoint(body,'R_Hand') or body:WorldSpaceCenter()
+end
 local function drop(s,a,held,t)
     if not IsValid(held) or held:GetOwner()~=a then return end
+    local hand=detach(a,held)
     if held.ReadyToThrow and held.Throw and held.ENT then
         local fuse=held.SpoonTime or t
         held.ReadyToThrow=false
         held:Throw(0,fuse,nil,Vector(),Angle())
         held:Remove()
     else
+        local k={p=a,w=held,hand=hand,at=t+.10,dir=a:GetRight()*165+Vector(0,0,48)}
+        s.kick=k
         hg.drop(a,held,nil,40)
-        s.kick={p=a,w=held,at=t+.10,dir=a:GetRight()*165+Vector(0,0,48)}
     end
 end
+-- A pickup in the deferred release window must not be dropped a second time.
+hook.Add('PlayerDroppedWeapon','BZ.Schultz.Release',function(p,w)
+    S.UnwatchMedicine(p,w)
+    for _,s in pairs(S.owners) do
+        if s.kick and s.kick.w==w and s.kick.p==p then s.kick.released=true end
+    end
+end)
 function S.ShotTick(s,t)
     local k=s.kick
     if not k or t<k.at then return end
     s.kick=nil
     if not IsValid(k.w) then return end
-    if S.Live(k.p) and k.w:GetOwner()==k.p and not k.w.NoDrop then k.p:DropWeapon(k.w) end
+    if not k.released and S.Live(k.p) and k.w:GetOwner()==k.p and not k.w.NoDrop then
+        detach(k.p,k.w)
+        k.p:DropWeapon(k.w)
+    end
     if not IsValid(k.w:GetOwner()) and not IsValid(k.w:GetParent()) then
+        if k.hand and k.w:GetPos():DistToSqr(k.hand)>48^2 then k.w:SetPos(k.hand) end
         local phys=k.w:GetPhysicsObject()
         if IsValid(phys) then phys:AddVelocity(k.dir) end
     end
 end
 function S.Precise(s,a,shot,t,held)
     local p,w=s.p,s.gun
+    if s.six then return S.Reject(s,'six charged') end
+    if not S.Control(p,t) or p.organism.rarmamputated then return S.Reject(s,'control unavailable') end
     if S.Rounds(w)==0 then return S.Reject(s,'empty drum') end
     if not S.Draw(s,t) then return S.Reject(s,'drawing or reloading') end
+    if BZ.Body(p)~=p then
+        local hand=bonePoint(BZ.Body(p),'R_Hand')
+        if not hand then return S.Reject(s,'control unavailable') end
+        local ok,src=pcall(w.GetTrace,w,true,nil,nil,true)
+        if not ok or not isvector(src) or src:DistToSqr(hand)>48^2 then src=hand end
+        local wall=util.TraceLine({start=hand,endpos=src,filter={p,w,BZ.Body(p)},mask=MASK_SHOT})
+        if wall.Hit or wall.StartSolid then return S.Reject(s,'line of sight blocked') end
+        local actual=trace(s,shot.body,shot.pos,src)
+        if not actual then return S.Reject(s,'line of sight blocked') end
+        local tr=actual.tr
+        local region=tr.PhysicsBone and shot.body:IsRagdoll() and shot.body:TranslatePhysBoneToBone(tr.PhysicsBone)
+        actual.disarmOnly=shot.disarmOnly or (tr.HitGroup~=HITGROUP_RIGHTARM and
+            (not region or region~=shot.body:LookupBone('ValveBiped.Bip01_R_Hand') and region~=shot.body:LookupBone('ValveBiped.Bip01_R_Forearm')))
+        shot=actual
+    end
     local W=BZ.WOU
     local v=W.victims[p]
     if v and v.jam and v.jam.weapon==w and v.jam.ends>t then return S.Reject(s,'jam') end
     if W.owners[a] and W.BeforeShot(p,w,t,true,shot.dir,a) then return S.Reject(s,'WOU refusal') end
-    if not S.Personal(p,w) or not S.Free(p,t) or not S.Spend(w) then return false end
+    if not S.Personal(p,w) or not S.Control(p,t) or not S.Spend(w) then return false end
     w.BZShotSpecial=nil -- ShiftDrum consumed this scripted round.
     w.Primary.Next=t+w.Primary.Wait
     w:SetNextPrimaryFire(w.Primary.Next)
@@ -108,7 +160,7 @@ function S.Precise(s,a,shot,t,held)
 end
 local function armed(q)
     if not S.Live(q) or S.Hidden(q) then return end
-    local w=q:GetActiveWeapon()
+    local w=S.Held(q)
     if S.Kind(w) and not w.NoDrop and w:GetOwner()==q then return w end
 end
 local function visibleShot(s,a)
@@ -133,14 +185,16 @@ local function visibleShot(s,a)
 end
 local function nearest(s,forced)
     local p=s.p
-    local src,aim=p:EyePos(),p:GetAimVector()
+    local src,aim=S.Eyes(p),p:GetAimVector()
     local angles=p:EyeAngles()
     local right,up=angles:Right(),angles:Up()
     local fov=p:GetFOV()
     local height=math.tan(math.rad(math.Clamp(fov>0 and fov or 90,1,150)*.5))*.75
     local width=height*(s.aspect or 16/9)
     local candidates={}
-    local direct=BZ.PlayerOfBody(p:GetEyeTrace().Entity)
+    local sight=BZ.Body(p)==p and p:GetEyeTrace() or util.TraceLine({start=src,endpos=src+aim*S.C.range,
+        mask=MASK_SHOT,filter={p,BZ.Body(p),s.gun}})
+    local direct=BZ.PlayerOfBody(sight.Entity)
     for _,a in ipairs(forced and {forced} or player.GetAll()) do
         local w=a~=p and armed(a)
         if w then

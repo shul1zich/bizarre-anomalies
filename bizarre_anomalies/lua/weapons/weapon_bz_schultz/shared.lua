@@ -51,6 +51,24 @@ function SWEP:CanUse()
     end
     return weapons.GetStored('homigrad_base').CanUse(self)
 end
+-- Delegate the full native firing sequence, including prediction, dry
+-- fire, sound and recoil. Only a paid primary shot may consume SIX IN ONE.
+function SWEP:Shoot(override)
+    local S=BZ.Schultz
+    local p=self:GetOwner()
+    local s=SERVER and S.owners[p]
+    if s and s.gun==self then
+        if s.six and not p:KeyDown(IN_ATTACK) then return false end
+        if s.six or (S.Charged(s.mask,1) and BZ.Body(p)~=p) then
+            self.BZChargedPose=S.ChargedPose(s)
+            if not self.BZChargedPose then return false end
+        end
+    end
+    local fired=weapons.GetStored('weapon_revolver2').Shoot(self,override)
+    self.BZChargedPose=nil
+    return fired
+end
+
 -- Shoot marks chamber 1 spent and rotates BEFORE PrimaryShoot calls
 -- FireBullet. Preserve the identity of that round across the rotation.
 function SWEP:ShiftDrum(val)
@@ -58,7 +76,12 @@ function SWEP:ShiftDrum(val)
     local s=SERVER and S.owners[self:GetOwner()]
     local mask=s and s.gun==self and s.mask or self:GetNWInt('BZ.S.Charges',0)
     self.BZShotSpecial=self.Drum[1]==-1 and S.Charged(mask,1)
+    local six=self.Drum[1]==-1 and (s and s.six and self.BZChargedPose or CLIENT and self:GetNWBool('BZ.S.Six',false) and S.Count(self.Drum)==5)
     weapons.GetStored('weapon_revolver2').ShiftDrum(self,val)
+    if six then
+        self.BZShotSix=six
+        return
+    end
     local step=math.max(1,math.Round(val%6))
     if s and s.gun==self then
         S.Sync(s,false,step)
@@ -71,10 +94,24 @@ function SWEP:FireBullet()
     local S=BZ.Schultz
     local charged=self.BZShotSpecial
     self.BZShotSpecial=nil
+    local six=self.BZShotSix
+    self.BZShotSix=nil
+    if six then
+        -- PrimaryShoot always takes the last round after FireBullet returns.
+        for i=1,6 do self.Drum[i]=-1 end
+        self:SetClip1(1)
+        if SERVER then
+            local s=S.owners[self:GetOwner()]
+            if s and s.gun==self and s.six then S.FireSix(s,six) end
+        else
+            self:SetDrum(self.Drum)
+        end
+        return
+    end
     if SERVER then
         local p=self:GetOwner()
         if not S.Personal(p,self) then return end
-        if charged then return S.FireSpecial(S.owners[p]) end
+        if charged then return S.FireSpecial(S.owners[p],self.BZChargedPose) end
     elseif charged then return end
     return weapons.GetStored('homigrad_base').FireBullet(self)
 end
