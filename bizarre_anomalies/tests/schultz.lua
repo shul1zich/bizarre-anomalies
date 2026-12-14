@@ -29,6 +29,7 @@ function mt:Right() return Vector(0,1,0) end
 function mt:Up() return Vector(0,0,1) end
 function mt:RotateAroundAxis() end
 function mt:Dot(b) return self.x*b.x+self.y*b.y+self.z*b.z end
+mt.DotProduct=mt.Dot
 function mt:LengthSqr() return self:Dot(self) end
 function mt:Length() return math.sqrt(self:LengthSqr()) end
 function mt:Length2D() return math.sqrt(self.x^2+self.y^2) end
@@ -202,12 +203,12 @@ if fixture then
 end
 check(extra.owner==nil and extra.valid,'preexisting melee dropped, not destroyed')
 local w=s.gun
-check(w.CooldownDeploy==.4 and w.RecoilMul==.4 and w.addSprayMul==.5 and gun.CooldownDeploy==1,'personal multipliers only')
+check(w.CooldownDeploy==.27 and w.RecoilMul==.4 and w.addSprayMul==.5 and gun.CooldownDeploy==1,'personal multipliers only')
 check(s.form==1 and S.Rounds(w)==6 and w.Base=='weapon_revolver357' and w.BZVirtualReserve,'native base, virtual reserve')
 check(not s.quick and not hooks.PlayerSwitchWeapon(p,p.held,w) and w.DontEquipInstantly,'inactive by default, no late auto-switch')
 p:SelectWeapon(C.class)
 check(p.held==w and w:GetDeploy()>now and not w:CanUse(),'manual draw retains native delay')
-check(math.abs((w:GetDeploy()-now)*2.5-gun.CooldownDeploy/gun.Ergonomics)<1e-6,'server draw duration')
+check(math.abs((w:GetDeploy()-now)-.30)<1e-6,'server draw duration')
 now=now+2; w:Step_HolsterDeploy(now)
 check(w:CanUse(),'manual draw ready at deadline')
 hooks.KeyPress(p,IN_USE); now=now+.03; S.InputTick(s,now)
@@ -231,7 +232,9 @@ local function switch(held)
 end
 switch(med); switch(food)
 check(a.hits==0,'utility draw')
-switch(gun); check(a.hits==1 and a.region==1,'one draw, one head hit')
+switch(gun); S.Scan(now)
+check(s.quick and p.held~=w and a.hits==0 and not s.assist,'unpointed gun draw does nothing')
+switch(weapon(a,'blade','melee')); check(a.hits==1 and a.region==1,'one melee draw, one head hit')
 w:Step_HolsterDeploy(now)
 check(not s.quick and w:GetDeploy()==0 and w:CanUse() and p.held==w,'native sync quick')
 switch(weapon(a,'ignored','melee'))
@@ -243,13 +246,13 @@ for _,kind in ipairs({'knife','axe','grenade'}) do
 end
 check(a.hits==4 and w:Clip1()==2 and not s.cd.quick,'consecutive activations without cooldown')
 stance()
-blocked=true; switch(gun); blocked=false
+blocked=true; switch(weapon(a,'blocked_knife','melee')); blocked=false
 check(a.hits==4 and s.quick,'wall keeps stance')
 BZ.WOU.owners[a]={}; BZ.WOU.BeforeShot=yes
-switch(weapon(a,'blocked','gun'))
+switch(weapon(a,'blocked','melee'))
 check(a.hits==4 and w:Clip1()==2 and not s.quick,'WOU refusal after draw')
 BZ.WOU.owners={}
-stance(); switch(gun); stance(); switch(weapon(a,'last','gun')); switch(gun)
+stance(); switch(weapon(a,'knife','melee')); stance(); switch(weapon(a,'last','melee')); switch(gun)
 check(a.hits==6 and S.Rounds(w)==0 and p.held==w,'empty')
 check(not S.Use(s,'ricochet',now) and not s.cd.ricochet and s.refusal=='empty drum','reject empty no cooldown')
 check(w:Clip1()==0 and w:CanReload(),'no instant refill')
@@ -341,16 +344,52 @@ fire(); now=now+.2; reload()
 check(s.special==5 and S.Rounds(w)==6 and s.mask==31,'partial reload preserves old only')
 stance()
 a.held=gun; a.pos=Vector(-11500,0,0); target=p
+local savedTrace=gun.GetTrace
+local cache={}
+gun.cache_trace=cache
+gun.GetTrace=function(self,refresh,_,_,skip)
+    assert(refresh and skip)
+    self.cache_trace={}
+    return a:EyePos(),Angle()
+end
 blocked=true; S.Scan(now); check(p.turns==0 and s.quick,'rear wall')
+do
+local sent,starts,cancels,which=nil,0,0
+local oldStart,oldBool,oldSend,oldEntity=net.Start,net.WriteBool,net.Send,net.WriteEntity
+net.Start=function(id) sent=id end
+net.WriteBool=function(v)
+    if sent=='bz_schultz_assist' then
+        if v then starts=starts+1 else cancels=cancels+1 end
+    end
+end
+net.WriteEntity=function(q) if sent=='bz_schultz_assist' then which=q end end
+net.Send=function(q) if sent=='bz_schultz_assist' then assert(q==p) end end
 blocked=false; S.Scan(now); S.Scan(now)
-check(p.turns==1 and S.Rounds(w)==6 and not s.quick and w:CanUse(),'sniper one turn no shot')
+check(gun.cache_trace==cache,'preserve native shot cache')
+gun.GetTrace=savedTrace
+check(starts==1 and which==a and S.Rounds(w)==6 and not s.quick and w:CanUse() and p.held==w,'sniper one assist, instant draw, no shot')
+local deadline=s.assist.ends
 target=nil; S.Scan(now); target=p; S.Scan(now)
-check(p.turns==1,'no auto re-arm')
-stance(); S.Scan(now); check(p.turns==2 and not s.quick,'sniper re-arm')
+check(starts==1 and s.assist.ends==deadline and not S.Use(s,'quick',now),'no auto re-arm, no extension')
+now=now+.649; S.Track(s,now)
+check(s.assist.target==a and p.turns==0,'same target until expiry, no hard snap')
+now=now+.0011; S.Track(s,now)
+check(not s.assist,'assist ends after 0.65')
+for i,pos in ipairs({Vector(120,0,0),Vector(0,200,0),Vector(0,-200,0)}) do
+    a.pos=pos
+    stance(); S.Scan(now)
+    check(starts==1+i and not s.quick and s.assist and S.Rounds(w)==6,'all angles '..i)
+    blocked=i==1; p.organism.otrub=i==2; a.live=i~=3
+    S.Track(s,now)
+    check(not s.assist and cancels==i,'cancel on occlusion, unconsciousness, death '..i)
+    blocked=false; p.organism.otrub=false; a.live=true; now=now+.2
+end
+net.Start,net.WriteBool,net.Send,net.WriteEntity=oldStart,oldBool,oldSend,oldEntity
+end
 a.held=weapon(a,'axe','melee'); a.pos=Vector(92,0,0); target=a
-stance(); S.Scan(now); check(p.turns==2 and s.quick,'stationary melee')
+stance(); S.Scan(now); check(p.turns==0 and s.quick,'stationary melee')
 a.vel=Vector(-90,0,0); S.Scan(now); S.Scan(now)
-check(p.turns==3 and w:Clip1()==6 and not s.quick,'closing melee once')
+check(p.turns==1 and w:Clip1()==6 and not s.quick,'closing melee once')
 a.vel=Vector(); S.Scan(now)
 now=now+120; S.Inventory(s,now)
 check(p.held==w and s.special==5,'no idle holster')
@@ -529,7 +568,20 @@ physical=function(tr)
     local i=tr.endpos.z>59 and 1 or 5
     return {Entity=body,PhysicsBone=i,Hit=true,HitPos=tr.endpos,HitGroup=0}
 end
-for _,kind in ipairs({'gun','melee','grenade','bomb'}) do
+local headTrace=physical
+check(S.Use(u,'quick',now),'arm for prone firearm')
+enemy.held=weapon(enemy,'weapon_pistol','gun')
+enemy.held.GetTrace=function() return {},body:GetBoneMatrix(1):GetTranslation(),Angle() end
+S.Draws(now)
+check(u.quick and S.Rounds(rev)==6,'rag firearm draw alone')
+physical=function(tr)
+    if tr.start.x==120 then return {Hit=true,HitPos=tr.endpos,Entity=user} end
+    return headTrace(tr)
+end
+check(S.React(u,'instinct',enemy,now) and u.assist.target==enemy and not u.quick and S.Rounds(rev)==6 and body.hits==0,'actual rag muzzle, no auto shot')
+now=now+.66; S.Track(u,now)
+physical=headTrace
+for _,kind in ipairs({'knife','melee','grenade','bomb'}) do
     enemy.held=weapon(enemy,C.hands)
     check(S.Use(u,'quick',now),'arm for rag '..kind)
     local prior=S.Rounds(rev)
@@ -553,6 +605,10 @@ end
 local function cycle()
     now=now+.15; packets.bz_schultz_cycle(0,user)
 end
+net.ReadBool=yes
+packets.bz_schultz_cycle(1,user); check(u.choice==5,'rag wheel up wrap')
+net.ReadBool=no
+now=now+.2; packets.bz_schultz_cycle(1,user); check(u.choice==1,'rag wheel down wrap')
 cycle(); check(u.choice==2,'rag cycle')
 press(.2); now=now+.1; S.InputTick(u,now)
 check(not u.bomb,'one E or held E')
@@ -620,10 +676,11 @@ local emitted=0
 rev.EmitShoot=function() emitted=emitted+1 end
 base.Shoot=BZNativeDrumShot or function(self)
     if self.Drum[1]~=1 then return false end
-    self.Drum[1]=-1; self:ShiftDrum(1); self:EmitShoot()
-    self:FireBullet(); self:TakePrimaryAmmo(1)
+    self.Drum[1]=-1; self:ShiftDrum(1); self:PrimaryShoot(); self:PrimaryShootPost()
 end
-rev.PrimaryShoot=native.PrimaryShoot
+base.PrimaryShoot=native.PrimaryShoot or function(self)
+    self:EmitShoot(); self:FireBullet(); self:TakePrimaryAmmo(1)
+end
 user.KeyDown=function(_,key) return key==IN_ATTACK end
 rev:Shoot()
 check(u.special==0 and rev:Clip1()==0 and shots[#shots].Src.x==260,'ordinary rag ricochet')
@@ -637,6 +694,11 @@ rev:InsertAmmo()
 user.organism.rarmamputated=true
 check(not S.Use(u,'six',now) and not S.Use(u,'ricochet',now),'missing limb')
 user.organism.rarmamputated=nil
+check(not S.Use(u,'six',now) and not u.six and not u.cd.six,'missing B32 fails closed')
+local ammo=BZNativeB32 or {Damage=550,Force=100,Speed=1000,Penetration=270.2,Mass=64,Diameter=14.5}
+hg.ammotypeshuy[C.sixAmmo]={BulletSettings=ammo}
+game.GetAmmoID=function(name) return name==C.sixAmmo and 6 or 5 end
+game.GetAmmoName=function(id) return id==6 and C.sixAmmo or C.ammo end
 u.choice=5; press(.1); press(.2)
 check(u.six and not u.cd.six and rev:GetNWBool('BZ.S.Six'),'charged without cooldown')
 cycle(); check(u.choice==1 and u.six and not u.tap,'wrap five slots')
@@ -650,77 +712,84 @@ user:SelectWeapon(C.class); now=now+3; rev:Step_HolsterDeploy(now)
 blocked=true; rev:Shoot(); blocked=false
 check(u.six and not u.cd.six and rev:Clip1()==6,'obstructed before commitment')
 local previous,oldSounds=#shots,emitted
-rev:Shoot()
+local impulse,stun,velocity,reports,spread=0,0,0,0,0
+local root={valid=true,SetVelocity=function(_,v) assert(v.x==-2000); velocity=velocity+1 end}
+prone.GetPhysicsObjectNum=function(_,bone) assert(bone==0); return root end
+hg.AddForceRag=function(q,b,v,t) assert(q==user and (b==0 or b==2) and v.x==-10000 and t==.5); impulse=impulse+1 end
+hg.LightStunPlayer=function(q,t) assert(q==user and t==1); q.FakeRagdoll=prone; stun=stun+1 end
+local msg
+net.Start=function(id) msg=id end
+net.Broadcast=function() assert(msg=='bz_schultz_six'); reports=reports+1 end
+weapons.GetStored=function(id) if id~='weapon_ptrs' then return base end end
+local ordinary=rev.Primary
+base.PrimarySpread=function(g)
+    assert(g.Primary.Ammo==C.sixAmmo and g.Primary.Force==320 and g.RecoilMul==.8 and g.addSprayMul==1)
+    g.Primary.Force2=100; spread=spread+1
+end
+check(rev:Shoot()==false,'bypass native .357 replication')
 local six=shots[#shots]
-check(#shots==previous+1 and emitted==oldSounds+1 and six.Num==1 and six.Src.x==260 and not rev.normal,'one bullet and one report')
+check(#shots==previous+1 and emitted==oldSounds and reports==1 and six.Num==1 and six.Src.x==260 and not rev.normal,'one bullet and one report')
 check(S.Rounds(rev)==0 and rev:Clip1()==0 and u.cd.six==now+30 and not u.six and not rev:GetNWBool('BZ.S.Six'),'exact cost and cooldown')
 for _,v in ipairs(rev.Drum) do check(v==-1,'all six chambers spent') end
 check(u.drum=='-1,-1,-1,-1,-1,-1','HUD spent')
-local dir=Vector(1,0,0)
-six.StartLen=six.StartLen or 440*52.5
-physical=function(tr) return {Hit=true,StartSolid=true,FractionLeftSolid=12/C.sixDepth} end
-for i=1,3 do
-    local f=face(dir)
-    f.HitPos=Vector(20*i,0,0)
-    local out,_,speed0=six:Hit(f,six.StartLen,six.StartLen)
-    check(out.x==1 and speed0==six.StartLen and six.Pos.x>20*i+12 and six.bzHits==i,'straight exit '..i)
+check(velocity==1 and stun==0 and impulse==0 and spread==1,'prone backlash once, no extra stun')
+check(rev.Primary==ordinary and not ordinary.Force2 and ordinary.Ammo==C.ammo and rev.RecoilMul==.4 and rev.addSprayMul==.5,'no profile leak')
+check(six.AmmoType==C.sixAmmo and six.Damage==ammo.Damage and six.Force==ammo.Force/1.5
+    and six.Speed==ammo.Speed and six.Penetration==ammo.Penetration and six.Mass==ammo.Mass,'B32 settings')
+check(six.Hit==plugin.Class_Bullet.Hit and not six.NoGravity and not six.DieOnHit and not six.NoNetworkUpdate,'native collision, gravity, replication')
+local blasts,protected,managed=0,false,false
+local door={valid=true,GetClass=function() return 'prop_door_rotating' end,GetName=function() return '' end,
+    IsSolid=yes,GetNoDraw=no,GetInternalVariable=no,GetModel=function() return 'door.mdl' end,GetParent=no,GetOwner=no}
+function hgIsDoor(q) return q==door end
+function hgBlastThatDoor(q,v) assert(q==door and v.x>0); blasts=blasts+1 end
+BZ.Doors={Manages=function() return managed end}
+BZ.Mandom={IsProtected=no}
+hook.Run=function(id,q) assert(id=='hg_CanDestroyDoor' and q==door); return not protected end
+util.IsValidProp=yes
+plugin.SurfaceHardness={}; plugin.DefaultSurfaceHardness=.5; plugin.FirstPenetrationMul=.006
+util.SharedRandom=function() return 0 end
+local function contact()
+    local tr={Entity=door,Fraction=.1,MatType=1,HitPos=Vector(15),HitNormal=Vector(-1),Normal=Vector(1)}
+    if fixture then six:Hit(tr,100,50000)
+    else six:PostPenetration(tr.Normal,100,false,0,50000,tr) end
 end
-six:Hit(face(dir),six.StartLen,six.StartLen)
-check(six.Removed and u.reasons['fourth wall']==1 and not u.bullets[six],'fourth wall stops')
-physical=nil
+protected=true; contact()
+protected=false; managed=true; contact()
+managed=false; door.GetInternalVariable=yes; contact()
+door.GetInternalVariable=function(_,name) if name=='m_takedamage' then return 0 end end; contact()
+door.GetInternalVariable=no; door.GetName=function() return 'scripted' end; contact()
+check(blasts==0,'protected, paradox, locked and scripted doors excluded')
+door.GetName=function() return '' end; contact()
+check(blasts==1 and u.crossings==6 and not six.Removed,'native contact after fourth surface, real door only')
+six:Die()
+check(not u.bullets[six],'native removal cleanup')
 rev:InsertAmmo()
 check(not S.Use(u,'six',now) and S.Rounds(rev)==6,'reload cannot reset cooldown')
 now=now+31
-check(S.Use(u,'six',now),'charge again')
-rev:Shoot()
-six=shots[#shots]
+user.FakeRagdoll=nil; S.InputTick(u,now)
+check(S.Use(u,'six',now),'standing charge after cooldown')
+rev:Shoot(); six=shots[#shots]
+check(velocity==2 and stun==1 and impulse==2 and reports==2 and spread==2 and user.FakeRagdoll==prone,'standing backlash resolves new rag once')
+check(#shots==previous+2 and emitted==oldSounds and S.Rounds(rev)==0,'no duplicate or ordinary round')
 if fixture then
-    -- Exercise the real plugin Think loop with scripted BSP and character traces.
-    local walls,damage,contacts=0,0,0
-    body.DispatchTraceAttack=function(_,d) damage=d.amount; contacts=contacts+1 end
+    local damage,hits=0,0
+    local victim={valid=true,organism={},DispatchTraceAttack=function(_,d,tr)
+        assert(tr.HitGroup==5)
+        hits=hits+1; damage=d.amount
+    end}
     physical=function(tr)
-        if tr.mask==MASK_SHOT and math.abs(tr.endpos.x-tr.start.x-C.sixDepth)<.001 then
-            return {Hit=true,StartSolid=true,FractionLeftSolid=8/C.sixDepth}
-        end
-        if walls<3 then
-            walls=walls+1
-            local f=face(dir,.12)
-            f.HitPos=tr.start+dir*6
-            return f
-        end
-        return {Hit=true,HitPos=tr.start+dir*10,Entity=body,HitGroup=5}
+        return {Hit=true,HitPos=tr.endpos,StartPos=tr.start,Entity=victim,HitGroup=5}
     end
     now=now+.02; six:Think()
-    check(six.Removed and walls==3 and contacts==1 and damage==hg.ammotypeshuy[C.ammo].BulletSettings.Damage,'native damage after three walls, one organism')
-else
-    six:Hit({Entity=body},100,100)
-    check(six.Removed and u.reasons.organism==1,'organism stops')
+    check(six.Removed and hits==1 and damage>ammo.Damage*.9 and damage<=ammo.Damage and not u.bullets[six],
+        'native B32 damage, one localized organism dispatch, stops')
+    physical=nil
+    now=now+31
+    rev:InsertAmmo()
+    check(S.Use(u,'six',now),'new charge for cleanup')
+    rev:Shoot(); six=shots[#shots]
 end
-physical=nil
-now=now+31
-rev:InsertAmmo()
-check(S.Use(u,'six',now),'third charge')
-rev:Shoot(); six=shots[#shots]
-local probes=0
-physical=function(tr) probes=probes+1; return {StartSolid=true,AllSolid=true} end
-six:Hit(face(dir),440,440)
-check(six.Removed and u.reasons['no exit']==1 and probes==1,'bounded exit failure')
-physical=nil
-now=now+31
-rev:InsertAmmo(); check(S.Use(u,'six',now),'fourth charge')
-rev:Shoot(); six=shots[#shots]
-local prop={valid=true,IsNPC=no,IsPlayer=no,IsRagdoll=no}
-physical=function(tr)
-    if tr.ignoreworld then
-        assert(tr.filter(prop) and not tr.filter(enemy))
-        return {Hit=true,Entity=prop,HitPos=Vector(27,0,0)}
-    end
-    return {Hit=false}
-end
-local entry=face(dir); entry.HitWorld=false; entry.Entity=prop
-six:Hit(entry,440,440)
-check(six.bzHits==1 and six.Pos.x>27,'same prop reverse query')
-physical=nil
+net.Start=noop; net.Broadcast=noop
 S.Remove(user)
 check(six.Removed and not next(u.bullets),'in-flight six cleanup')
 end

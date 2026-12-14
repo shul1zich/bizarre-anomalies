@@ -130,10 +130,13 @@ function W.Guard(p)
         local press=W.presses[p]
         if normal and W.gates[p] and (not press or press.gated) and self:GetOwner()==p then
             local n,launches=self:Clip1(),W.LaunchCount(p)
+            -- SCHULTZ already confirms B32 itself. A second PrimaryShoot
+            -- presentation here would also play the ordinary .357 report.
+            local six=self:GetClass()=='weapon_bz_schultz' and self:GetNWBool('BZ.S.Six',false)
             local result=r.primaryOld(self,false)
             if IsValid(self) and self:Clip1()<n then
                 local own=not (game and game.SinglePlayer and game.SinglePlayer())
-                W.WeaponSync(p,self,0,false,own and W.LaunchCount(p)>launches)
+                W.WeaponSync(p,self,0,false,own and not six and W.LaunchCount(p)>launches)
             end
             return result
         end

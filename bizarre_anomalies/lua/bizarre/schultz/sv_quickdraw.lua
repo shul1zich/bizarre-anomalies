@@ -2,7 +2,14 @@ local S=BZ.Schultz
 local C=S.C
 function S.Muzzle(p,w)
     if S.Kind(w)~="gun" or not w.GetTrace then return end
-    local ok,_,src,ang=pcall(w.GetTrace,w,true)
+    local cache=w.cache_trace
+    w.cache_trace=nil
+    -- NoTrace supplies the native transform without an extra 8000-unit
+    -- ray. Some derived SWEPs still return the trace as their first value.
+    local ok,src,ang,third=pcall(w.GetTrace,w,true,nil,nil,true)
+    if not IsValid(w) then return end
+    w.cache_trace=cache
+    if third then src,ang=ang,third end
     if not ok or not isvector(src) or not isangle(ang) or S.Eyes(p):DistToSqr(src)>160^2 then return end
     local filter={p,w,BZ.Body(p)}
     for _,e in pairs({w.worldModel,w.fakeGun,w.GetWeaponEntity and w:GetWeaponEntity()}) do
@@ -22,6 +29,7 @@ local function front(s,a)
     return delta:LengthSqr()<=C.drawRange^2 and s.p:GetAimVector():Dot(delta:GetNormalized())>=.65
 end
 S.active.quick=function(s)
+    if s.assist then return S.Reject(s,'already charged') end
     if s.quick then
         s.quick=false
         s.observed=nil
@@ -39,14 +47,45 @@ S.active.quick=function(s)
     for _,q in ipairs(player.GetAll()) do s.observed[q]=S.Held(q) or false end
     return true
 end
-function S.React(s,id,a,t)
+-- One reliable start, no per-frame aim packets. Each client command carries
+-- the resulting view normally. An early server-side veto ends the window.
+function S.EndAssist(s)
+    s.assist=nil
+    net.Start('bz_schultz_assist')
+    net.WriteBool(false)
+    net.Send(s.p)
+end
+function S.Track(s,t)
+    local x=s.assist
+    if t>=x.ends then s.assist=nil; return end
+    local a=x.target
+    if not S.Free(s.p,t) or s.p:GetActiveWeapon()~=s.gun or not S.Live(a)
+        or S.Hidden(a) or not S.Torso(s,a) then S.EndAssist(s) end
+end
+function S.React(s,id,a,t,confirmed)
     if not s.quick then return S.Reject(s,'QUICK DRAW inactive') end
     if s.p==a or not S.Free(s.p,t) or not S.Live(a) or S.Hidden(a) then return false end
     if BZ.Body(a)==a then
         if not S.Free(a,t) then return false end
     elseif BZ.WOU.Forced(a,t) then return false end
     if S.Rounds(s.gun)==0 then return S.Reject(s,'empty drum') end
-    if not S.Kind(S.Held(a)) then return S.Reject(s,'target unarmed') end
+    local w=S.Held(a)
+    local kind=S.Kind(w)
+    if not kind then return S.Reject(s,'target unarmed') end
+    if id=='instinct' then
+        if kind~='gun' or (confirmed~=s.p and S.Muzzle(a,w)~=s.p) then return S.Reject(s,'muzzle off target') end
+        if not S.Torso(s,a) then return S.Reject(s,'torso blocked') end
+        if s.six or s.p.organism.rarmamputated or not S.Draw(s,t) then return false end
+        s.threat=a; s.reaction=id
+        s.assist={target=a,ends=t+C.assistTime}
+        net.Start('bz_schultz_assist')
+        net.WriteBool(true)
+        net.WriteEntity(a)
+        net.WriteFloat(t)
+        net.Send(s.p)
+        return true
+    end
+    if kind=='gun' then return S.Reject(s,'requires muzzle contact') end
     if id=='quick' and not front(s,a) then return S.Reject(s,'outside draw cone') end
     local shot,why=S.Anatomy(s,a,'Head1')
     if not shot then return S.Reject(s,why) end
@@ -65,14 +104,12 @@ end
 function S.Draws(t)
     for _,a in ipairs(player.GetAll()) do
         local w=S.Held(a)
-        local other=S.owners[a]
+        local kind=S.Kind(w)
         for p,s in pairs(S.owners) do
             if s.quick and a~=p then
                 local old=s.observed[a]
                 s.observed[a]=w or false
-                if old~=nil and old~=w and IsValid(w)
-                    and not (other and other.gun==w and other.autoDraw and t-other.autoDraw<.1)
-                    and S.Kind(w) and front(s,a) then
+                if old~=nil and old~=w and (kind=='melee' or kind=='explosive') and front(s,a) then
                     S.React(s,'quick',a,t)
                 end
             end
@@ -105,19 +142,15 @@ function S.Scan(t)
                 if s.quick and a~=p then
                     if kind=='melee' then
                         if closing(p,a) then S.React(s,'approach',a,t) end
-                    elseif w.GetTrace and (w:GetClass()~=C.class or a:KeyDown(IN_ATTACK2)) then
-                        local delta=BZ.Body(a):GetPos()-p:GetPos()
-                        if delta:LengthSqr()<=C.range^2 and p:GetForward():Dot(delta:GetNormalized())<-.15 then
-                            -- One muzzle trace per attacker, including multiple owners.
-                            local target=S.Muzzle(a,w)
-                            traced=traced+1
-                            local victim=target and watching[target]
-                            if victim and victim.quick and target~=a and
-                                target:GetForward():Dot((BZ.Body(a):GetPos()-target:GetPos()):GetNormalized())<-.15 then
-                                S.React(victim,'instinct',a,t)
-                            end
-                            break
+                    elseif w.GetTrace and BZ.Body(a):GetPos():DistToSqr(p:GetPos())<=C.range^2 then
+                        -- One real muzzle trace serves every owner in all directions.
+                        local target=S.Muzzle(a,w)
+                        traced=traced+1
+                        local victim=watching[target]
+                        if victim and victim.quick and target~=a then
+                            S.React(victim,'instinct',a,t,target)
                         end
+                        break
                     end
                 end
             end

@@ -2,6 +2,7 @@ local S=BZ.Schultz
 local C=S.C
 include('bizarre/cl_schultz_hawk.lua')
 include('bizarre/schultz/cl_blood.lua')
+include('bizarre/schultz/cl_response.lua')
 local state,layout,deadline
 -- Only play on transitions in the reliable owner state, never predicted input.
 local session=0
@@ -29,6 +30,8 @@ local function reset()
     for _,ch in pairs(channels) do if IsValid(ch) then ch:Stop() end end
     channels={}
     state=nil
+    S.sixReady=nil
+    S.Response(false)
     deadline=nil
     hook.Remove('Think','BZ.Schultz.Draw')
     S.ClearSight()
@@ -83,7 +86,8 @@ net.Receive('bz_schultz_state',function()
     local _,n=S.Align(s.mask,s.drum,0)
     s.special=n
     state=s
-    if first then aspect(); cue(C.grantSound,.35) end
+    S.sixReady=s.six
+    if first then S.Response(true); aspect(); cue(C.grantSound,.35) end
     S.Hawk(true)
     if s.quick then deadline=nil end
     if instant then
@@ -107,19 +111,6 @@ local function send(id)
     if not state or not LocalPlayer():Alive() or gui.IsGameUIVisible() or vgui.CursorVisible() then return end
     net.Start('bz_schultz_'..id)
     net.SendToServer()
-end
-hook.Add('PlayerButtonDown','BZ.Schultz',function(p,b)
-    if p==LocalPlayer() and b==MOUSE_MIDDLE and not game.SinglePlayer() and IsFirstTimePredicted() then send('cycle') end
-end)
--- PlayerButtonDown is not predicted on the client in single player.
-if game.SinglePlayer() then
-    local down=false
-    hook.Add('Think','BZ.Schultz.Middle',function()
-        if not state then down=false; return end
-        local held=input.IsMouseDown(MOUSE_MIDDLE)
-        if held and not down then send('cycle') end
-        down=held
-    end)
 end
 concommand.Add('bz_schultz_cycle',function() send('cycle') end)
 concommand.Add('bz_schultz_activate',function() send('activate') end)
@@ -294,11 +285,11 @@ hook.Add('HUDPaint','BZ.Schultz',function()
     label(f.names[id],26+slide,135,145,30,'ability',s.rag and id=='quick' and bronze or Color(255,230,182,155+100*fade))
     local value,col=status(s,id,t)
     label(value,178,136,143,28,'label',col,true)
-    for i=1,#f.order do rect(x+(17+(i-1)*16)*k,y+182*k,12*k,3*k,i==s.choice and brass or rim) end
+    for i=1,#f.order do rect(x+(14+(i-1)*10)*k,y+182*k,7*k,3*k,i==s.choice and brass or rim) end
     if s.notice and t<s.untilTime then
         label(s.notice,103,172,220,22,'label',sand,true)
     else
-        label('СКМ   ВЫБОР',101,172,92,22,'small',muted)
-        label(s.rag and 'E ×2 — ПРИМЕНИТЬ' or 'E — ПРИМЕНИТЬ',196,172,127,22,'small',muted,true)
+        label('ALT + WHEEL — SELECT',66,172,143,22,'tiny',muted)
+        label(s.rag and 'E ×2 — ПРИМЕНИТЬ' or 'E — ПРИМЕНИТЬ',210,172,116,22,'small',muted,true)
     end
 end)

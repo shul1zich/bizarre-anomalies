@@ -16,19 +16,44 @@ function ScrW() return width end
 function ScrH() return height end
 function IsFirstTimePredicted() return true end
 function math.Clamp(x,l,h) return math.min(h,math.max(l,x)) end
-MOUSE_MIDDLE=109; TEXT_ALIGN_LEFT=0; TEXT_ALIGN_RIGHT=2
+KEY_LALT=81; MOUSE_WHEEL_UP=112; MOUSE_WHEEL_DOWN=113; TEXT_ALIGN_LEFT=0; TEXT_ALIGN_RIGHT=2
 local p={Alive=yes}
 local rag
 BZ.Body=function(q) return rag or q end
 function LocalPlayer() return p end
 function p:SetEyeAngles(v) self.angle=v end
-local function key(k,id) return (k=='Think' or id=='BZ.Schultz.Blood') and id or k end
-hook={Add=function(k,id,f) events[key(k,id)]=f end,Remove=function(k,id) events[key(k,id)]=nil end}
+local function key(k,id)
+    if k=='Think' or k=='CreateMove' or id=='BZ.Schultz.Blood' then return id end
+    return k
+end
+local all={}
+hook={GetTable=function() return all end}
+function hook.Add(k,id,f)
+    all[k]=all[k] or {}; all[k][id]=f
+    events[key(k,id)]=f
+end
+function hook.Remove(k,id)
+    if all[k] then all[k][id]=nil end
+    events[key(k,id)]=nil
+end
+local wheelUses,zoom,alt,step=0,0,false,false
+local function selector() wheelUses=wheelUses+1 end
+local function optics() zoom=zoom+1 end
+hook.Add('PlayerBindPress','WeaponSelector_PlayerBindPress',selector)
+hook.Add('HG.InputMouseApply','ChangeZoom',optics)
+input={IsKeyDown=function(code) return code==KEY_LALT and alt end,WasMousePressed=function() return step end}
+local triggered,played=0,{}
+file={Exists=function(path,where)
+    assert(where=='GAME')
+    return path=='sound/weapons/easternfront/ptrd41/ptrd41_fp.wav' or path=='sound/m4a1/m4a1_dist.wav'
+end}
+sound={Play=function(path) played[#played+1]=path end}
+util={PrecacheSound=function(path) assert(path=='schultz/quickdraw_trigger.wav') end}
 concommand={Add=function(k,f) actions[k]=f end}
 local data={}
 local function read() assert(#data>0,'packet overread'); return table.remove(data,1) end
-local sent
-net={Receive=function(k,f) receive[k]=f end,ReadBool=read,ReadAngle=read,ReadUInt=read,
+local sent,previous
+net={Receive=function(k,f) receive[k]=f end,ReadBool=read,ReadVector=read,ReadEntity=read,WriteBool=function(v) previous=v end,ReadAngle=read,ReadUInt=read,
     ReadInt=read,ReadFloat=read,ReadString=read,WriteUInt=noop,Start=function(id) sent=id end,SendToServer=noop}
 local function packet(k,...)
     data={...}
@@ -42,7 +67,7 @@ local function measure(s,id)
     local n=utf8.len(s)
     return math.ceil(f.size*.61*n),f.size
 end
-surface={PlaySound=noop,CreateFont=function(id,f) fonts[id]=f end,SetFont=function(id) selected=id end,
+surface={PlaySound=function(path) if path=='schultz/quickdraw_trigger.wav' then triggered=triggered+1 end end,CreateFont=function(id,f) fonts[id]=f end,SetFont=function(id) selected=id end,
     GetTextSize=function(str) return measure(str,selected) end,SetDrawColor=noop,DrawPoly=noop,DrawRect=noop}
 draw={NoTexture=noop,SimpleText=function(s,id,x,y,_,align)
     local w,h=measure(s,id)
@@ -71,7 +96,7 @@ for _,res in ipairs(sizes) do
         packet('state',1,i,0,0,0,0,0,0,false,false,false,'',false,1,-1,1,-1,1,0)
         hud(); layouts=layouts+1
         assert(labels[f.names[id]] and labels['INACTIVE'] and labels.READY and labels['3'] and labels['∞'] and labels[f.name])
-        assert(labels['SCHULTZ'] and labels[f.passive] and labels['СКМ   ВЫБОР'] and labels['E — ПРИМЕНИТЬ'])
+        assert(labels['SCHULTZ'] and labels[f.passive] and labels['ALT + WHEEL — SELECT'] and labels['E — ПРИМЕНИТЬ'])
         for n=1,6 do
             now=now+.2
             packet('state',1,i,0,now+34,0,now+20,0,2^n-1,true,false,false,'',true,1,1,1,1,1,1)
@@ -105,7 +130,28 @@ for _,res in ipairs(sizes) do
     end
 end
 packet('turn',42); assert(p.angle==42)
-events.PlayerButtonDown(p,MOUSE_MIDDLE); assert(sent=='bz_schultz_cycle')
+assert(not events.PlayerButtonDown)
+local id='BZ.Schultz.Response'
+local bind=all.PlayerBindPress[id]
+local weps=all.PlayerBindPress.WeaponSelector_PlayerBindPress
+local function wheelTest()
+    local delta=1
+    local cmd={GetMouseWheel=function() return delta end,SetMouseWheel=function(_,v) delta=v end}
+    weps(p,'invnext',true); assert(wheelUses==1)
+    alt=true; step=true
+    assert(bind(p,'invnext',true,MOUSE_WHEEL_DOWN) and sent=='bz_schultz_cycle' and previous==false)
+    assert(weps(p,'invprev',true,MOUSE_WHEEL_UP) and previous and wheelUses==1)
+    assert(bind(p,'invprev',true,MOUSE_WHEEL_DOWN) and previous==false)
+    all['HG.InputMouseApply'].ChangeZoom({cmd=cmd})
+    assert(zoom==0 and delta==0,'no zoom')
+    step=false; all['HG.InputMouseApply'].ChangeZoom({cmd=cmd}); assert(zoom==1)
+    assert(not bind(p,'+use',true))
+    delta=-1; events[id..'.Wheel'](cmd); assert(delta==0)
+    alt=false; delta=1; events[id..'.Wheel'](cmd)
+    assert(delta==1 and not bind(p,'invprev',true))
+    weps(p,'invprev',true); assert(wheelUses==2)
+end
+wheelTest()
 actions.bz_schultz_activate(); assert(sent=='bz_schultz_activate')
 local held
 function p:GetActiveWeapon() return held end
@@ -117,6 +163,46 @@ held={GetClass=function() return BZ.Schultz.C.class end,deadline=12,deploy=12,
 events['BZ.Schultz.Draw']()
 assert(not held.deploy and held.deadline==0 and not events['BZ.Schultz.Draw'])
 assert(events['BZ.Schultz.Hawk'] and events.PostDrawTranslucentRenderables)
+assert(triggered==0,'stance, switching, old instant turn and manual deploy are quiet')
+do
+    function FrameTime() return .016 end
+    function math.NormalizeAngle(v) return (v+180)%360-180 end
+    function math.AngleDifference(a,b) return math.NormalizeAngle(a-b) end
+    BZ.Erasure={IsActive=no}
+    local yaw=170
+    local function point(x)
+        return setmetatable({x=x},{__sub=function() return {Angle=function() return {p=5,y=yaw} end} end,
+            __index={DistToSqr=function(a,b) return (a.x-b.x)^2 end}})
+    end
+    function p:EyePos() return point(0) end
+    local a={Alive=yes,GetNoDraw=no,GetMaterial=no,IsDormant=no,LookupBone=no,WorldSpaceCenter=function() return point(20) end}
+    local view={p=0,y=-175}
+    local command={GetViewAngles=function() return {p=view.p,y=view.y} end,SetViewAngles=function(_,v) view=v end}
+    local wall=false
+    util.TraceLine=function() return {Hit=true,Entity=not wall and a or nil} end
+    packet('assist',true,a,now)
+    assert(triggered==0 and events[id])
+    events[id](command)
+    assert(triggered==1 and view.p>0 and view.p<5 and math.abs(math.AngleDifference(yaw,view.y))<15)
+    packet('assist',true,a,now)
+    now=now+.2; yaw=149; events[id](command)
+    assert(triggered==1 and math.abs(math.AngleDifference(yaw,view.y))<30)
+    now=now+.449; events[id](command)
+    local final=view
+    now=now+.0011; events[id](command)
+    assert(not events[id] and view==final and triggered==1,'no snap back, no restart')
+    packet('assist',true,a,now-.6501)
+    assert(not events[id],'duplicate start rejected')
+    packet('assist',true,a,now); events[id](command)
+    wall=true; events[id](command); assert(not events[id] and triggered==2)
+    now=now+1; wall=false
+    packet('assist',true,a,now); packet('assist',false)
+    assert(not events[id] and triggered==2,'veto before first frame is quiet')
+    now=now+1; packet('assist',true,a,now)
+    p.organism={otrub=true}; events[id](command)
+    assert(not events[id] and triggered==2)
+    p.organism=nil
+end
 -- Simulate the short PVS delay, a transition to a ragdoll and render cleanup.
 local lit,drawn,blend,ignore,depth,lighting,override={},0,1,false,false,false
 local victim={Alive=yes,IsPlayer=yes,IsDormant=yes,UserID=function() return 55 end}
@@ -149,17 +235,33 @@ assert(not events[blood] and drawn==2 and events.PostDrawTranslucentRenderables)
 packet('blood',7,55,now+.5)
 packet('state',0)
 assert(not events[blood],'owner reset clears reveal')
--- Client prediction spends five additional chambers, delegates exactly
--- one to native PrimaryShoot, and never invokes the ordinary bullet path.
+assert(all.PlayerBindPress.WeaponSelector_PlayerBindPress==selector and all['HG.InputMouseApply'].ChangeZoom==optics)
+assert(not all.PlayerBindPress[id] and not events[id..'.Wheel'])
+-- Predicted primary returns silently. Only the server receipt spends the
+-- local drum and invokes B32 recoil. A remote report cannot alter it.
 SWEP={}
 dofile('lua/weapons/weapon_bz_schultz/shared.lua')
-local shot={Drum={-1,1,1,1,1,1},n=6,GetNWBool=yes,GetNWInt=function() return 0 end,
+local shot={Drum={1,1,1,1,1,1},n=6,GetNWBool=yes,GetOwner=function() return p end,
+    GetClass=function() return BZ.Schultz.C.class end,Primary={Wait=.2,Ammo='.357 Magnum'},
     SetClip1=function(self,n) self.n=n end,SetDrum=function(self,d) self.netDrum=d end}
 setmetatable(shot,{__index=SWEP})
-weapons={GetStored=function() return {ShiftDrum=noop,FireBullet=function() error('extra predicted bullet') end} end}
-shot:ShiftDrum(1); shot:FireBullet()
-assert(shot.n==1 and BZ.Schultz.Count(shot.netDrum)==0 and not shot.BZShotSix)
+local recoil=0
+weapons={GetStored=function(name)
+    if name=='weapon_ptrs' then return {Primary={Damage=320,Force=320},SprayRand={}} end
+    return {PrimarySpread=function(w)
+        assert(w.Primary.Ammo=='14.5x114mm B32' and w.RecoilMul==.8 and w.addSprayMul==1)
+        recoil=recoil+1
+    end}
+end}
+function table.Copy(t) local r={} for k,v in pairs(t) do r[k]=v end return r end
+assert(shot:Shoot()==false and #played==0 and shot.n==6)
+packet('six',shot,{x=10})
+assert(shot.n==0 and BZ.Schultz.Count(shot.netDrum)==0 and recoil==1 and shot.RecoilMul==.4 and shot.Primary.Ammo=='.357 Magnum')
+assert(#played==1 and played[1]==BZ.Schultz.C.sixNear)
+packet('six',false,{x=4000})
+assert(#played==2 and played[2]=='m4a1/m4a1_dist.wav' and recoil==1)
+assert(triggered==2)
 packet('state',0); hud(); assert(not next(labels))
 assert(not events['BZ.Schultz.Hawk'] and not events.PostDrawTranslucentRenderables)
 assert(not actions.bz_schultz_menu)
-print('SCHULTZ HUD bounds, labels and non-overlap at 9 sizes / '..layouts..' mocked layouts, controls, delayed deploy, prediction, BLOOD HUNTER cleanup')
+print('SCHULTZ HUD bounds, labels and non-overlap at 9 sizes / '..layouts..' mocked layouts, ALT wheel, timed assist, owner cue, B32 prediction, fallback audio, BLOOD HUNTER cleanup')

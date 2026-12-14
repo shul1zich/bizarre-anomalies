@@ -25,7 +25,12 @@ local function trace(s,body,pos,origin)
     if tr.StartSolid or tr.AllSolid or tr.Entity~=body then return end
     return {body=body,tr=tr,pos=pos,src=src,dir=dir}
 end
--- QUICK DRAW still needs a clear head hit. Disarm prefers the hand, but
+function S.Torso(s,a)
+    local body=BZ.Body(a)
+    local pos=bonePoint(body,'Spine2') or bonePoint(body,'Spine1') or body:WorldSpaceCenter()
+    return trace(s,body,pos)
+end
+-- A melee/explosive draw still needs a clear head hit. Disarm prefers the hand, but
 -- has a separate, non-injuring fallback for an exposed target (below).
 function S.Anatomy(s,a,part)
     local body=BZ.Body(a)

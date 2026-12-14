@@ -1,10 +1,15 @@
 local S=BZ.Schultz
 local C=S.C
+local function ammo()
+    local entry=hg.ammotypeshuy and hg.ammotypeshuy[C.sixAmmo]
+    return entry and entry.BulletSettings
+end
 S.active.six=function(s)
     local w=s.gun
     if S.Rounds(w)~=6 or w:Clip1()~=6 then return S.Reject(s,'full drum') end
     if w.reload or w.ReloadNext then return S.Reject(s,'drawing or reloading') end
     if not hg.PhysBullet or not hg.PhysBullet.CreateBullet then return S.Reject(s,'no PhysBullet') end
+    if not ammo() then return S.Reject(s,'B32 unavailable') end
     s.six=true
     return true
 end
@@ -14,7 +19,7 @@ function S.ChargedPose(s)
     local w,p=s.gun,s.p
     if not S.Control(p,CurTime()) or p.organism.rarmamputated
         or not hg.PhysBullet or not hg.PhysBullet.CreateBullet then return end
-    if s.six and (w:Clip1()~=6 or S.Rounds(w)~=6) then return end
+    if s.six and (not ammo() or w:Clip1()~=6 or S.Rounds(w)~=6) then return end
     local body=BZ.Body(p)
     local ok,_,src,ang=pcall(w.GetTrace,w,true)
     if not ok or not isvector(src) or not isangle(ang) then return end
@@ -24,76 +29,76 @@ function S.ChargedPose(s)
         if not from or src:DistToSqr(from)>48^2 then return end
     end
     local filter={p,w,body}
+    if s.six then
+        for _,ent in pairs({w.worldModel,w.fakeGun,w.GetWeaponEntity and w:GetWeaponEntity()}) do
+            if IsValid(ent) then filter[#filter+1]=ent end
+        end
+    end
     local wall=util.TraceLine({start=from,endpos=src,filter=filter,mask=MASK_SHOT})
     if wall.Hit or wall.StartSolid then return end
     return {src=src,dir=ang:Forward(),filter=filter}
 end
 
--- One bounded solid interval per contact. FractionLeftSolid finds the first
--- BSP exit, not the far side of the last wall along the search segment.
-local function exitPoint(b,tr)
-    local dir=b.bzDir
-    local entry=tr.HitPos
-    -- Step past the engine's contact epsilon even at shallow angles.
-    local inside=entry+dir*(.0625/math.max(.05,-tr.HitNormal:Dot(dir)))
-    local far=inside+dir*C.sixDepth
-    local mask=b.TraceMask or MASK_SHOT
-    if tr.HitWorld then
-        local forward=util.TraceLine({start=inside,endpos=far,mask=mask,filter=b.TraceFilter})
-        local f=forward.FractionLeftSolid
-        if forward.AllSolid or not forward.StartSolid or not f or f<=0 or f>=1 then return end
-        return inside+dir*(C.sixDepth*f+.0625)
-    end
-    -- For movable props Source doesn't guarantee FractionLeftSolid.
-    -- Restrict the reverse query to this entity and reject an occupied exit.
-    local e=tr.Entity
-    local back=util.TraceLine({start=far,endpos=entry-dir,ignoreworld=true,mask=mask,
-        filter=function(ent) return ent==e end})
-    if back.StartSolid or not back.Hit or back.Entity~=e then return end
-    local pos=back.HitPos+dir*.0625
-    local check=util.TraceLine({start=entry,endpos=pos,mask=mask,filter={e,b.Shooter,b.Inflictor}})
-    if not check.Hit and not check.StartSolid then return pos end
-end
-local function stop(b,reason)
-    b.bzReason=reason
-    b:Die()
-end
-local function cross(b,tr,remaining)
+-- Let Class_Bullet:Hit decide penetration, ricochet and termination.
+-- Both contact callbacks see the actual first surface, not a second ray.
+local function contact(b,dir,_,ric,angle,speed,tr)
     local s=b.bzOwner
-    if not s or s.removed or CurTime()>=s.bullets[b] then return stop(b,'time') end
+    if not s or s.removed then return end
+    if not ric then s.crossings=(s.crossings or 0)+1 end
     local e=tr.Entity
-    if IsValid(e) and (e.organism or e:IsPlayer() or e:IsNPC() or e:IsRagdoll()) then
-        return stop(b,'organism')
-    end
-    if tr.HitSky or tr.StartSolid or tr.AllSolid or not tr.HitWorld and not IsValid(e) then
-        return stop(b,'surface')
-    end
-    if b.bzHits>=3 then return stop(b,'fourth wall') end
-    local pos=exitPoint(b,tr)
-    if not pos or (pos-tr.HitPos):Dot(b.bzDir)<=0 then return stop(b,'no exit') end
-    b.bzHits=b.bzHits+1
-    s.crossings=(s.crossings or 0)+1
-    b.Pos=pos
-    if C.cues.sixExit~='' then sound.Play(C.cues.sixExit,pos,65,100,.5) end
-    -- Think uses the second return only for this frame. Its third return
-    -- controls the damage multiplier on the next contact, including this tick.
-    return b.bzDir,math.max(.01,remaining*(1-tr.Fraction)),b.StartLen
+    if not IsValid(e) or not hgIsDoor(e) or e:GetNoDraw() or not e:IsSolid()
+        or BZ.Doors.Manages(e) or BZ.Mandom.IsProtected(e) then return end
+    -- The replacement must be a physical model. Never convert brushwork,
+    -- linked/scripted doors, locked doors or a map's protected fixtures.
+    local class=e:GetClass()
+    if class~='prop_door_rotating' and class~='prop_door' then return end
+    local locked=e:GetInternalVariable('m_bLocked')
+    if e:GetName()~='' or IsValid(e:GetParent()) or IsValid(e:GetOwner())
+        or e.LockedDoor or locked==true or locked==1 or e:GetInternalVariable('m_takedamage')==0
+        or not util.IsValidProp(e:GetModel())
+        or hook.Run('hg_CanDestroyDoor',e,b.Shooter,tr.HitPos,1,1)==false then return end
+    hgBlastThatDoor(e,b.Vel:GetNormalized()*125)
 end
+
+-- WFA PrimaryShootPost, without assuming the pre-stun entity is still
+-- current. A prone owner already has a body and must not be stunned again.
+local function backlash(p)
+    if not S.Live(p) then return end
+    local body=hg.GetCurrentCharacter(p)
+    local forward=p:EyeAngles():Forward()
+    if not body:IsRagdoll() then
+        hg.AddForceRag(p,2,forward*-10000,.5)
+        hg.AddForceRag(p,0,forward*-10000,.5)
+        hg.LightStunPlayer(p,1)
+        body=hg.GetCurrentCharacter(p)
+    end
+    if not IsValid(body) or not body:IsRagdoll() then return end
+    local root=body:GetPhysicsObjectNum(0)
+    if IsValid(root) then root:SetVelocity(body:GetVelocity()+forward*-2000) end
+end
+
 function S.FireSix(s,pose)
     local w,p=s.gun,s.p
+    local settings=ammo()
     s.six=false
     s.cd.six=CurTime()+S.Forms[s.form].cooldown.six
     w:SendDrum()
     S.Sync(s)
-    if C.cues.sixFire~='' then sound.Play(C.cues.sixFire,pose.src,78,100,.55) end
-    local settings=hg.ammotypeshuy[C.ammo].BulletSettings
-    local speed=settings.Speed*52.5
-    -- CreateBullet adds the shooter's velocity once, before its first Think.
-    local b={Src=pose.src,Dir=pose.dir,Vel=pose.dir*speed-p:GetVelocity(),StartLen=speed,
-        AmmoType=C.ammo,Attacker=p,Inflictor=w,TraceFilter=pose.filter,Num=1,Speed=settings.Speed,
-        Force=settings.Force/1.5,NoGravity=true,AirResistMul=0,
-        Damage=settings.Damage*(w.Supressor and .9 or 1)*(w.DamageMultiplier or 1),
-        Distance=speed*C.lifetime,LifeTime=C.lifetime,DieOnHit=true,NoNetworkUpdate=true,
-        Hit=cross,bzDir=pose.dir,BZSchultz=true,bzOwner=s,bzHits=0}
+    local b={Src=pose.src,Dir=pose.dir,AmmoType=C.sixAmmo,Attacker=p,Inflictor=w,
+        TraceFilter=pose.filter,Num=1,Speed=settings.Speed,Force=settings.Force/1.5,
+        Damage=settings.Damage,Distance=settings.Distance or 56756,Penetration=settings.Penetration,
+        Diameter=settings.Diameter,Mass=settings.Mass,PhysPenetrationMul=settings.PhysPenetrationMul,
+        PostPenetration=contact,PostRicochet=contact,BZSchultz=true,bzOwner=s}
     S.Launch(s,b)
+    net.Start('bz_schultz_six')
+    net.WriteEntity(w)
+    net.WriteVector(pose.src)
+    net.Broadcast()
+    if not IsValid(w) or not S.Live(p) then return end
+    local fx=EffectData()
+    fx:SetOrigin(pose.src); fx:SetAngles(pose.dir:Angle()); fx:SetScale(1); fx:SetEntity(w)
+    util.Effect('MuzzleFlash',fx,true,true)
+    p:MuzzleFlash(); p:SetAnimation(PLAYER_ATTACK1)
+    w:BZSixSpread()
+    backlash(p)
 end

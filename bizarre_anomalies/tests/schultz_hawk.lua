@@ -184,7 +184,7 @@ if fixture then
     dofile('lua/weapons/weapon_bz_schultz/shared.lua')
     local gun={CooldownDeploy=SWEP.CooldownDeploy,Ergonomics=.9,Deploy_End=BZNativeDeploy_End,
         GetDeploy=function(w) return w.delay end,SetDeploy=function(w,n) w.delay=n end}
-    BZClientDeploy(gun); assert(math.abs(gun.deploy-now-.4/.9)<1e-6,'client draw duration')
+    BZClientDeploy(gun); assert(math.abs(gun.deploy-now-.27/.9)<1e-6,'client draw duration')
     S.FinishDraw(gun); BZNativeStep_HolsterDeploy(gun,now)
     assert(not gun.deploy and gun.delay==0)
     BZClientDeploy(gun); assert(gun.deploy>now,'no permanent instant deploy')

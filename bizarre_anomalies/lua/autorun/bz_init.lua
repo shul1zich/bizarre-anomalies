@@ -2,6 +2,7 @@ if SERVER then
     AddCSLuaFile('bizarre/sh_schultz.lua')
     AddCSLuaFile('bizarre/cl_schultz.lua')
     AddCSLuaFile('bizarre/schultz/cl_blood.lua')
+    AddCSLuaFile('bizarre/schultz/cl_response.lua')
     AddCSLuaFile('bizarre/cl_schultz_hawk.lua')
     AddCSLuaFile('bizarre/sh_config.lua')
     AddCSLuaFile('bizarre/sh_wou.lua')
@@ -40,6 +41,7 @@ include('bizarre/sh_schultz.lua')
 if SERVER then
     resource.AddFile(BZ.Schultz.C.grantSound)
     resource.AddFile(BZ.Schultz.C.cycleSound)
+    resource.AddFile('sound/'..BZ.Schultz.C.triggerSound)
     for _,path in pairs(BZ.Schultz.C.cues) do
         if path~='' and file.Exists('sound/'..path,'GAME') then resource.AddFile('sound/'..path) end
     end

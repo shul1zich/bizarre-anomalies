@@ -23,11 +23,11 @@ local function posture(s,t)
     if s.tap and t-s.tap>C.doubleTap then s.tap=nil end
     return control,body~=s.p
 end
-local function cycle(s)
+local function cycle(s,previous)
     s.tap=nil
     s.useTick=nil
     local f=S.Forms[s.form]
-    s.choice=s.choice%#f.order+1
+    s.choice=(s.choice-1+(previous and -1 or 1))%#f.order+1
     S.Sync(s)
 end
 local function activate(s,t)
@@ -37,12 +37,12 @@ local function activate(s,t)
     if id~='quick' then s.nextPress=t+.12 end
     S.Use(s,id,t)
 end
-net.Receive('bz_schultz_cycle',function(_,p)
+net.Receive('bz_schultz_cycle',function(bits,p)
     local s=S.owners[p]
     local t=CurTime()
     if not s or t<(s.nextCycle or 0) or not posture(s,t) then return end
-    s.nextCycle=t+.08
-    cycle(s)
+    s.nextCycle=t+.04
+    cycle(s,bits>0 and net.ReadBool())
 end)
 net.Receive('bz_schultz_activate',function(_,p)
     local s=S.owners[p]

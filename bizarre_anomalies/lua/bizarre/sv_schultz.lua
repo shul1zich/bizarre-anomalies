@@ -2,7 +2,7 @@ local S=BZ.Schultz
 local C=S.C
 S.owners={}
 S.active={}
-for _,id in ipairs({'state','turn','cycle','activate','aspect','hawk','blood'}) do util.AddNetworkString('bz_schultz_'..id) end
+for _,id in ipairs({'state','turn','cycle','activate','aspect','hawk','blood','assist','six'}) do util.AddNetworkString('bz_schultz_'..id) end
 function S.Free(p,t)
     if not S.Live(p) or p:InVehicle() or BZ.Body(p)~=p then return false end
     local W=BZ.WOU
@@ -100,6 +100,7 @@ local function tick()
             local org=p.organism
             if org.alive then org.analgesia=math.max(org.analgesia or 0,0.3) end
             S.InputTick(s,t)
+            if s.assist then S.Track(s,t) end
             S.BombTick(s,t)
             S.ShotTick(s,t)
             S.BulletTick(s,t)
@@ -156,6 +157,7 @@ local function gone(p)
     S.Remove(p)
     for _,s in pairs(S.owners) do
         if s.observed then s.observed[p]=nil end
+        if s.assist and s.assist.target==p then S.EndAssist(s) end
         if s.threat==p then s.threat=nil end
         if s.bombTarget==p then s.bombTarget=nil end
     end

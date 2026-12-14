@@ -6,9 +6,11 @@ S.C={
     hands='weapon_hands_sh',scan=.065,budget=24,range=56756,drawRange=1050,
     closeRange=172,approachSpeed=24,
     eyeInterval=.05,eyeBudget=10,eyeRange=6000,eyeLength=8000,eyeBatch=6,eyeSync=.1,
-    doubleTap=.3,bloodTime=.5,sixDepth=256,
+    doubleTap=.3,bloodTime=.5,assistTime=.65,
+    triggerSound='schultz/quickdraw_trigger.wav',
+    sixAmmo='14.5x114mm B32',sixNear='weapons/easternfront/ptrd41/ptrd41_fp.wav',sixFar='mosin/mosin_dist.wav',
     -- Optional paths relative to sound/. Empty slots keep the native audio.
-    cues={blood='',sixCharge='',sixFire='',sixExit=''},
+    cues={blood='',sixCharge=''},
     bombRadius=850,bombCandidates=10,bombContacts=14,
     lifetime=5,contacts=96,perTick=4,globalHits=96,
     metal='physics/metal/metal_grenade_impact_hard1.wav',

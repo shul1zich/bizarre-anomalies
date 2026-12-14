@@ -87,7 +87,6 @@ function S.Draw(s,t)
     s.quick=false
     s.observed=nil
     s.reloadRequest=nil
-    s.autoDraw=t
     S.Sync(s,not not instant)
     return true
 end

@@ -392,6 +392,26 @@ s=reset(); q.look=Vector(1,0.16,0):GetNormalized(); input(q,true); gun:PrimaryAt
 check(s.pairs[q].score==60 and gun.clip==7,'unmarked near miss allowed and tracked')
 s=reset(); a=mark(s); hook.Run('PlayerPostThink',q); gun:PrimaryAttack()
 check(a.awakened and gun.clip==0 and not gun.bullets,'primary attack guard available before next command')
+do
+    local previous=W.BeforeShot
+    W.BeforeShot=no
+    for _,six in ipairs({true,false}) do
+        reset()
+        gun.class='weapon_bz_schultz'
+        gun.GetNWBool=function(_,key) return key=='BZ.S.Six' and six end
+        local v=W.Victim(q)
+        W.gates[q]=true
+        gun.PrimaryAttack=function(self)
+            self.clip=self.clip-(six and 6 or 1)
+            v.physSetup=(v.physSetup or 0)+1
+        end
+        W.Guard(q)
+        gun:PrimaryAttack()
+        local msg=sent[#sent]
+        check(msg.name=='bz_wou_weapon' and msg.to==q and msg[8]==not six,'only ordinary SCHULTZ shots need a gated presentation')
+    end
+    W.BeforeShot=previous
+end
 s=reset(); cmds.bz_wou_setscore(nil,nil,{'1','2','100'}); grenade=projectile('ent_hg_grenade_m67')
 grenade.vel=Vector(650,50,0); local timerBefore=grenade.timer
 math.random=function(n) return n and 1 or .99 end

@@ -48,7 +48,8 @@ def plugin_function(name):
     return glua(m.group(0))
 plugin=['function BZNativePhysics(PLUGIN)']
 for method in ('define_if_not_defined','translate_default_bullet_to_phys','copy_bullet',
-               'PLUGIN.Class_Bullet:Think','PLUGIN.Class_Bullet:SetVelocity',
+               'PLUGIN.CalcHit','PLUGIN.CalcMaterialResist','PLUGIN.CalcVelocityLostInMaterial',
+               'PLUGIN.Class_Bullet:Hit','PLUGIN.Class_Bullet:Think','PLUGIN.Class_Bullet:SetVelocity',
                'PLUGIN.Class_Bullet:Die','PLUGIN.Class_Bullet:Remove','PLUGIN.CreateBullet'):
     plugin.append(plugin_function(method))
 chunks.append('\n'.join(plugin+['end']))
@@ -73,6 +74,9 @@ assert re.search(r'^SWEP\.CooldownDeploy\s*=\s*1\s*$',shdeploy,re.M)
 assert 'self.deploy and (self.CooldownDeploy / self.Ergonomics)' in worldmodel
 assert 'self.RecoilMul' in spray and 'self.addSprayMul' in spray
 ammos=(z/'homigrad/sh_ammostuff.lua').read_text(encoding='utf-8-sig')
+b32=ammos.split('name = "14.5x114mm B32"',1)[1].split('BulletSettings = {',1)[1].split('}',1)[0]
+fields=['Damage','Force','Speed','Penetration','Diameter','Mass']
+chunks.append('BZNativeB32={'+','.join(k+'='+re.search(r'\b'+k+r'\s*=\s*([0-9.]+)',b32)[1] for k in fields)+'}')
 assert 'SWEP.Primary.Ammo = ".357 Magnum"' in revolver357
 assert re.search(r'\["\.357magnum"\]\s*=\s*\{\s*name = "\.357 Magnum"',ammos)
 assert 'scripted_ents.Register(ammoent, "ent_ammo_" .. name)' in ammos
