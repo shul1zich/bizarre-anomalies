@@ -118,10 +118,6 @@ function SWEP:PrimaryShoot()
     self.BZShotSpecial=nil
     local S=BZ.Schultz
     local s=S.owners[self:GetOwner()]
-    for i=1,6 do self.Drum[i]=-1 end
-    self:SetClip1(0)
-    self:SetNWInt('Clip1',0)
-    self.shooanim=self.ShootAnimMul
     S.FireSix(s,pose)
 end
 

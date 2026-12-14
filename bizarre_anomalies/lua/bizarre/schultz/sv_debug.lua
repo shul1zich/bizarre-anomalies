@@ -11,6 +11,7 @@ local function command(name,fn)
         if IsValid(admin) and not admin:IsAdmin() then return end
         if name=='debug_set' then
             S.debug=args[1]=='1'
+            S.WatchSix()
             out(admin,'debug='..tostring(S.debug))
             return
         end

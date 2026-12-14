@@ -695,10 +695,41 @@ user.organism.rarmamputated=true
 check(not S.Use(u,'six',now) and not S.Use(u,'ricochet',now),'missing limb')
 user.organism.rarmamputated=nil
 check(not S.Use(u,'six',now) and not u.six and not u.cd.six,'missing B32 fails closed')
+local ptrd=BZPtrd or {Primary={Ammo=C.sixAmmo,Spread=0,Damage=320,Force=320},NumBullet=1}
+local registered=BZPtrs
+weapons.GetStored=function(id)
+    if id=='weapon_ptrs' then return registered end
+    if id=='weapon_ptrd' then return ptrd end
+    return base
+end
+rev.GetTable=function(self) return self end
+rev.GetWeaponEntity=rev.GetTable
+rev.GetMuzzleAtt=yes
+rev.PostFireBullet=function() error('revolver SlipWeapon in B32') end
+rev.ShockMultiplier=3
+local watch={}
+timer.Create=function(id,_,_,fn) if id=='BZ.Schultz.Six' then watch[id]=fn end end
+timer.Remove=function(id) watch[id]=nil end
 local ammo=BZNativeB32 or {Damage=550,Force=100,Speed=1000,Penetration=270.2,Mass=64,Diameter=14.5}
 hg.ammotypeshuy[C.sixAmmo]={BulletSettings=ammo}
 game.GetAmmoID=function(name) return name==C.sixAmmo and 6 or 5 end
 game.GetAmmoName=function(id) return id==6 and C.sixAmmo or C.ammo end
+-- This branch tests dispatch accounting, not penetration. The separate
+-- geometry replay below runs the extracted Z-City functions end to end.
+local dispatched={}
+local function dispatch(self,b)
+    hooks.EntityFireBullets(self,b)
+    self.bullet=b
+    dispatched[#dispatched+1]=b
+    hooks.PostEntityFireBullets(self,{Trace={Entity={},Hit=false},AmmoType=b.AmmoType,Attacker=user})
+end
+rev.FireLuaBullets=dispatch
+base.PostFireBullet=noop
+base.FireBullet=function(self)
+    assert(self.Primary.Ammo==C.sixAmmo and not self.UsePhysBullets and self.NumBullet==1)
+    self:FireLuaBullets({Attacker=user,Inflictor=self,AmmoType=self.Primary.Ammo,penetrated=0})
+    self:PostFireBullet()
+end
 u.choice=5; press(.1); press(.2)
 check(u.six and not u.cd.six and rev:GetNWBool('BZ.S.Six'),'charged without cooldown')
 cycle(); check(u.choice==1 and u.six and not u.tap,'wrap five slots')
@@ -720,23 +751,38 @@ hg.LightStunPlayer=function(q,t) assert(q==user and t==1); q.FakeRagdoll=prone; 
 local msg
 net.Start=function(id) msg=id end
 net.Broadcast=function() assert(msg=='bz_schultz_six'); reports=reports+1 end
-weapons.GetStored=function(id) if id~='weapon_ptrs' then return base end end
+
 local ordinary=rev.Primary
 base.PrimarySpread=function(g)
     assert(g.Primary.Ammo==C.sixAmmo and g.Primary.Force==320 and g.RecoilMul==.8 and g.addSprayMul==1)
     g.Primary.Force2=100; spread=spread+1
 end
+rev.FireLuaBullets=noop
+rev:Shoot()
+check(S.Rounds(rev)==6 and u.six and not u.cd.six and reports==0 and not next(watch),'abort before dispatch restores native rotation')
+do
+    local oldError,called,post=ErrorNoHalt,false,rev.PostFireBullet
+    ErrorNoHalt=function(msg) called=msg:find('simulated pre-dispatch failure',1,true)~=nil end
+    rev.FireLuaBullets=function() error('simulated pre-dispatch failure') end
+    now=now+1
+    rev:Shoot()
+    ErrorNoHalt=oldError
+    check(called and rev.Primary==ordinary and rev.PostFireBullet==post and not rev.NumBullet and not rev.bullet,
+        'error path restores the ordinary SWEP')
+    check(u.six and rev:Clip1()==6 and S.Rounds(rev)==6 and not u.cd.six and reports==0 and not next(watch),
+        'no cost, effect, retry or observer left by failed dispatch')
+end
+rev.FireLuaBullets=dispatch
+now=now+1
 check(rev:Shoot()==false,'bypass native .357 replication')
-local six=shots[#shots]
-check(#shots==previous+1 and emitted==oldSounds and reports==1 and six.Num==1 and six.Src.x==260 and not rev.normal,'one bullet and one report')
+check(#shots==previous and #dispatched==1 and emitted==oldSounds and reports==1 and not rev.normal,'one native dispatch and one report')
+check(dispatched[1].ShockMultiplier==1 and rev.ShockMultiplier==3,'no inherited revolver shock on B32')
 check(S.Rounds(rev)==0 and rev:Clip1()==0 and u.cd.six==now+30 and not u.six and not rev:GetNWBool('BZ.S.Six'),'exact cost and cooldown')
 for _,v in ipairs(rev.Drum) do check(v==-1,'all six chambers spent') end
 check(u.drum=='-1,-1,-1,-1,-1,-1','HUD spent')
 check(velocity==1 and stun==0 and impulse==0 and spread==1,'prone backlash once, no extra stun')
 check(rev.Primary==ordinary and not ordinary.Force2 and ordinary.Ammo==C.ammo and rev.RecoilMul==.4 and rev.addSprayMul==.5,'no profile leak')
-check(six.AmmoType==C.sixAmmo and six.Damage==ammo.Damage and six.Force==ammo.Force/1.5
-    and six.Speed==ammo.Speed and six.Penetration==ammo.Penetration and six.Mass==ammo.Mass,'B32 settings')
-check(six.Hit==plugin.Class_Bullet.Hit and not six.NoGravity and not six.DieOnHit and not six.NoNetworkUpdate,'native collision, gravity, replication')
+check(not rev.bullet and not rev.NumBullet and not rev.UsePhysBullets,'no temporary bullet or flags')
 local blasts,protected,managed=0,false,false
 local door={valid=true,GetClass=function() return 'prop_door_rotating' end,GetName=function() return '' end,
     IsSolid=yes,GetNoDraw=no,GetInternalVariable=no,GetModel=function() return 'door.mdl' end,GetParent=no,GetOwner=no}
@@ -750,8 +796,7 @@ plugin.SurfaceHardness={}; plugin.DefaultSurfaceHardness=.5; plugin.FirstPenetra
 util.SharedRandom=function() return 0 end
 local function contact()
     local tr={Entity=door,Fraction=.1,MatType=1,HitPos=Vector(15),HitNormal=Vector(-1),Normal=Vector(1)}
-    if fixture then six:Hit(tr,100,50000)
-    else six:PostPenetration(tr.Normal,100,false,0,50000,tr) end
+    S.SixDoor(user,tr,tr.Normal)
 end
 protected=true; contact()
 protected=false; managed=true; contact()
@@ -760,38 +805,29 @@ door.GetInternalVariable=function(_,name) if name=='m_takedamage' then return 0 
 door.GetInternalVariable=no; door.GetName=function() return 'scripted' end; contact()
 check(blasts==0,'protected, paradox, locked and scripted doors excluded')
 door.GetName=function() return '' end; contact()
-check(blasts==1 and u.crossings==6 and not six.Removed,'native contact after fourth surface, real door only')
-six:Die()
-check(not u.bullets[six],'native removal cleanup')
+check(blasts==1,'one allowed door')
+now=now+1; watch['BZ.Schultz.Six']()
+check(not next(watch) and not hooks.PostEntityFireBullets,'observer expires')
 rev:InsertAmmo()
 check(not S.Use(u,'six',now) and S.Rounds(rev)==6,'reload cannot reset cooldown')
 now=now+31
 user.FakeRagdoll=nil; S.InputTick(u,now)
 check(S.Use(u,'six',now),'standing charge after cooldown')
-rev:Shoot(); six=shots[#shots]
+rev:Shoot()
 check(velocity==2 and stun==1 and impulse==2 and reports==2 and spread==2 and user.FakeRagdoll==prone,'standing backlash resolves new rag once')
-check(#shots==previous+2 and emitted==oldSounds and S.Rounds(rev)==0,'no duplicate or ordinary round')
+check(#shots==previous and #dispatched==2 and emitted==oldSounds and S.Rounds(rev)==0,'no duplicate or ordinary round')
 if fixture then
-    local damage,hits=0,0
-    local victim={valid=true,organism={},DispatchTraceAttack=function(_,d,tr)
-        assert(tr.HitGroup==5)
-        hits=hits+1; damage=d.amount
-    end}
-    physical=function(tr)
-        return {Hit=true,HitPos=tr.endpos,StartPos=tr.start,Entity=victim,HitGroup=5}
-    end
-    now=now+.02; six:Think()
-    check(six.Removed and hits==1 and damage>ammo.Damage*.9 and damage<=ammo.Damage and not u.bullets[six],
-        'native B32 damage, one localized organism dispatch, stops')
+    dofile('tests/fixtures/schultz_b32.lua')({
+        rev=rev,p=user,s=u,base=base,plugin=plugin,check=check,door=door,hooks=hooks,watch=watch,
+        ordinary=ordinary,blastCount=function() return blasts end,
+        tick=function(dt) now=now+dt end,setTrace=function(fn) physical=fn end,
+        mount=function(ref) registered=ref end
+    })
     physical=nil
-    now=now+31
-    rev:InsertAmmo()
-    check(S.Use(u,'six',now),'new charge for cleanup')
-    rev:Shoot(); six=shots[#shots]
 end
 net.Start=noop; net.Broadcast=noop
 S.Remove(user)
-check(six.Removed and not next(u.bullets),'in-flight six cleanup')
+check(not next(watch) and not hooks.PostEntityFireBullets and not next(u.bullets),'in-flight six cleanup')
 end
 do
 local hunter,second,q=person(3001),person(3002),person(3003)

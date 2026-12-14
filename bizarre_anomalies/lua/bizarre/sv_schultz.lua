@@ -86,7 +86,7 @@ function S.Use(s,id,t,target)
     S.Sync(s)
     return true
 end
-for _,id in ipairs({'inventory','appearance','hawk','ricochet','six','blood','shots','quickdraw','pipebomb','controls','debug'}) do
+for _,id in ipairs({'inventory','appearance','hawk','ricochet','six','six_trace','blood','shots','quickdraw','pipebomb','controls','debug'}) do
     include('bizarre/schultz/sv_'..id..'.lua')
 end
 local nextScan=0
@@ -120,6 +120,7 @@ function S.Remove(p)
     S.owners[p]=nil
     s.removed=true
     S.ClearBlood(s)
+    S.EndSix(s.gun,'cleanup')
     S.ClearBullets(s)
     if IsValid(s.bomb) then
         if s.bomb.snd then s.bomb:StopLoopingSound(s.bomb.snd) end
@@ -136,6 +137,7 @@ function S.Remove(p)
     return true
 end
 function S.Reset()
+    S.ResetSix()
     for p in pairs(S.owners) do S.Remove(p) end
 end
 function S.Apply(p)

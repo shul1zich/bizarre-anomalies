@@ -1,25 +1,34 @@
 local S=BZ.Schultz
 local C=S.C
-local function ammo()
-    local entry=hg.ammotypeshuy and hg.ammotypeshuy[C.sixAmmo]
-    return entry and entry.BulletSettings
+-- Both reference classes inherit homigrad_base:FireBullet. Do not select
+-- a solver by the mere presence of the optional PhysBullet plugin.
+local function template()
+    local ammo=hg.ammotypeshuy and hg.ammotypeshuy[C.sixAmmo]
+    if not ammo or not ammo.BulletSettings or (ammo.BulletSettings.NumBullet or 1)~=1 then return end
+    for _,id in ipairs({'weapon_ptrs','weapon_ptrd'}) do
+        local ref=weapons.GetStored(id)
+        if ref and ref.Primary and ref.Primary.Ammo==C.sixAmmo then return ref end
+    end
 end
 S.active.six=function(s)
     local w=s.gun
     if S.Rounds(w)~=6 or w:Clip1()~=6 then return S.Reject(s,'full drum') end
     if w.reload or w.ReloadNext then return S.Reject(s,'drawing or reloading') end
-    if not hg.PhysBullet or not hg.PhysBullet.CreateBullet then return S.Reject(s,'no PhysBullet') end
-    if not ammo() then return S.Reject(s,'B32 unavailable') end
+    if not template() or not w.FireLuaBullets then return S.Reject(s,'B32 unavailable') end
     s.six=true
     return true
 end
 
--- Validate before the native revolver rotates or emits its single shot.
 function S.ChargedPose(s)
     local w,p=s.gun,s.p
-    if not S.Control(p,CurTime()) or p.organism.rarmamputated
-        or not hg.PhysBullet or not hg.PhysBullet.CreateBullet then return end
-    if s.six and (not ammo() or w:Clip1()~=6 or S.Rounds(w)~=6) then return end
+    if not S.Control(p,CurTime()) or p.organism.rarmamputated then return end
+    local profile
+    if s.six then
+        profile=template()
+        if not profile or not w.FireLuaBullets or w:Clip1()~=6 or S.Rounds(w)~=6 then return end
+        local gun=w:GetWeaponEntity()
+        if not IsValid(gun) or not w:GetMuzzleAtt(gun,true) then return end
+    elseif not hg.PhysBullet or not hg.PhysBullet.CreateBullet then return end
     local body=BZ.Body(p)
     local ok,_,src,ang=pcall(w.GetTrace,w,true)
     if not ok or not isvector(src) or not isangle(ang) then return end
@@ -36,15 +45,10 @@ function S.ChargedPose(s)
     end
     local wall=util.TraceLine({start=from,endpos=src,filter=filter,mask=MASK_SHOT})
     if wall.Hit or wall.StartSolid then return end
-    return {src=src,dir=ang:Forward(),filter=filter}
+    return {src=src,dir=ang:Forward(),profile=profile}
 end
 
--- Let Class_Bullet:Hit decide penetration, ricochet and termination.
--- Both contact callbacks see the actual first surface, not a second ray.
-local function contact(b,dir,_,ric,angle,speed,tr)
-    local s=b.bzOwner
-    if not s or s.removed then return end
-    if not ric then s.crossings=(s.crossings or 0)+1 end
+function S.SixDoor(p,tr,dir)
     local e=tr.Entity
     if not IsValid(e) or not hgIsDoor(e) or e:GetNoDraw() or not e:IsSolid()
         or BZ.Doors.Manages(e) or BZ.Mandom.IsProtected(e) then return end
@@ -56,8 +60,8 @@ local function contact(b,dir,_,ric,angle,speed,tr)
     if e:GetName()~='' or IsValid(e:GetParent()) or IsValid(e:GetOwner())
         or e.LockedDoor or locked==true or locked==1 or e:GetInternalVariable('m_takedamage')==0
         or not util.IsValidProp(e:GetModel())
-        or hook.Run('hg_CanDestroyDoor',e,b.Shooter,tr.HitPos,1,1)==false then return end
-    hgBlastThatDoor(e,b.Vel:GetNormalized()*125)
+        or hook.Run('hg_CanDestroyDoor',e,p,tr.HitPos,1,1)==false then return end
+    hgBlastThatDoor(e,dir*125)
 end
 
 -- WFA PrimaryShootPost, without assuming the pre-stun entity is still
@@ -77,19 +81,60 @@ local function backlash(p)
     if IsValid(root) then root:SetVelocity(body:GetVelocity()+forward*-2000) end
 end
 
+-- Scope only the game profile to one synchronous FireBullet call. Z-City
+-- creates the original callback and schedules any continuation itself.
+-- Preserve the revolver's model, attachment, transform, Wait and clip type.
+local fields={'NumBullet','Tracer','Supressor','DamageMultiplier','PenetrationMultiplier',
+    'UsePhysBullets','DontUsePhysBullets','PostFireBullet'}
+local function native(w,profile)
+    local base=weapons.GetStored('homigrad_base')
+    local primary=w.Primary
+    local saved={}
+    local vars=w:GetTable()
+    for _,key in ipairs(fields) do saved[key]=rawget(vars,key) end
+    local shot=table.Copy(primary)
+    for _,key in ipairs({'Ammo','Damage','Force','Spread'}) do shot[key]=profile.Primary[key] end
+    w.Primary=shot
+    for _,key in ipairs(fields) do w[key]=profile[key] end
+    -- The .357 override calls SlipWeapon. Neither reference class does.
+    w.PostFireBullet=base.PostFireBullet
+    local ok,err=pcall(base.FireBullet,w)
+    if IsValid(w) then
+        w.Primary=primary
+        for _,key in ipairs(fields) do w[key]=saved[key] end
+    end
+    return ok,err
+end
+
 function S.FireSix(s,pose)
     local w,p=s.gun,s.p
-    local settings=ammo()
+    local x=S.BeginSix(s,pose.profile)
+    local ok,err=native(w,pose.profile)
+    if IsValid(w) and x.info and w.bullet==x.info then w.bullet=x.previous end
+    if not ok then
+        if IsValid(p) then p:LagCompensation(false) end
+        ErrorNoHalt('[SCHULTZ] native B32 '..tostring(err)..'\n')
+    end
+    if s.removed or not IsValid(w) then return end
+    if not x.confirmed then
+        S.EndSix(w,'no native dispatch')
+        -- weapon_revolver2 already rotated the first live round to slot 6.
+        -- Never recreate rounds removed independently by another anomaly.
+        if w:Clip1()==6 and S.Rounds(w)==5 and w.Drum[6]==-1 then
+            w.Drum[6]=1
+            w:SendDrum()
+        end
+        S.Sync(s)
+        return S.Reject(s,'no native B32 dispatch')
+    end
+    for i=1,6 do w.Drum[i]=-1 end
+    w:SetClip1(0)
+    w:SetNWInt('Clip1',0)
+    w.shooanim=w.ShootAnimMul
     s.six=false
     s.cd.six=CurTime()+S.Forms[s.form].cooldown.six
     w:SendDrum()
     S.Sync(s)
-    local b={Src=pose.src,Dir=pose.dir,AmmoType=C.sixAmmo,Attacker=p,Inflictor=w,
-        TraceFilter=pose.filter,Num=1,Speed=settings.Speed,Force=settings.Force/1.5,
-        Damage=settings.Damage,Distance=settings.Distance or 56756,Penetration=settings.Penetration,
-        Diameter=settings.Diameter,Mass=settings.Mass,PhysPenetrationMul=settings.PhysPenetrationMul,
-        PostPenetration=contact,PostRicochet=contact,BZSchultz=true,bzOwner=s}
-    S.Launch(s,b)
     net.Start('bz_schultz_six')
     net.WriteEntity(w)
     net.WriteVector(pose.src)

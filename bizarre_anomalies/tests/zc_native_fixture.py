@@ -1,5 +1,5 @@
 """Extract the exact relevant GLua methods from a local Z-City checkout.
-Usage: python tests/zc_native_fixture.py /path/to/Z-City-main /tmp/zc_fixture.lua
+Usage: python tests/zc_native_fixture.py /path/to/Z-City-main /tmp/zc_fixture.lua [path/to/weapon_ptrs.lua]
 Run from addon directory: BZ_ZCITY_FIXTURE=/tmp/zc_fixture.lua texlua tests/wou.lua
 This is a targeted API-contract regression, NOT a full GMod execution.
 """
@@ -95,4 +95,38 @@ for item,method,key in (('bandage_sh','Bandage','Bandage'),('bandage_sh','Heal',
     chunks.append(code.replace('(self,)', '(self)'))
 fake=(z/'weapons/homigrad_base/sv_fake.lua').read_text(encoding='utf-8-sig')
 chunks.append(glua(extract(fake,'SWEP:RemoveFake')).replace('function SWEP:RemoveFake()', 'function BZNativeRemoveFake(self)'))
+# The optional global replacement is a native EntityFireBullets hook.
+replacement=phys.split('hook.Add("EntityFireBullets", "あPhysBullets", ',1)[1].split('\nend)',1)[0]
+chunks.append('function BZInstallReplacement(PLUGIN) BZReplacePhysical='+glua(replacement)+'\nend end')
+# Execute the actual server shot, trace/dispatch and delayed callback chain.
+# Keep the lexical bulletHit upvalue shared exactly as in sh_bullet.lua.
+luabullets=(z/'homigrad/sh_luabullets.lua').read_text(encoding='utf-8-sig')
+def rifle(source):
+    assert 'SWEP.Base = "homigrad_base"' in source
+    assert not re.search(r'function SWEP:(?:FireBullet|FireLuaBullets|PostFireBullet)\(',source)
+    assert 'UsePhysBullets' not in source
+    fields=[]
+    for key in ('Ammo','Force','Damage','Spread'):
+        val=re.search(r'^SWEP\.Primary\.'+key+r'\s*=\s*([^\s]+(?: B32")?)',source,re.M)[1]
+        fields.append(key+'='+val)
+    assert 'Ammo="14.5x114mm B32"' in fields
+    assert re.search(r'^SWEP\.NumBullet\s*=\s*1\s*$',source,re.M)
+    return '{NumBullet=1,Primary={'+','.join(fields)+'}}'
+chunks.append('BZPtrd='+rifle((z/'weapons/weapon_ptrd.lua').read_text(encoding='utf-8-sig')))
+if len(sys.argv)>3:
+    chunks.append('BZPtrs='+rifle(Path(sys.argv[3]).read_text(encoding='utf-8-sig')))
+chunks.append('function BZNativeDispatch(SWEP,ENTITY,visual)\nlocal Splash,Impact,Tracer=visual,visual,visual\n'
+              'local numbullets,MAX_TRACE_LENGTH=0,math.sqrt(3)*32768\n'
+              'local ai_debug_shoot_positions,sv_showpenetration,sv_showplayerhitboxes,sv_showimpacts,phys_pushscale='
+              'GetConVar(),GetConVar(),GetConVar(),GetConVar(),GetConVar()\n'
+              +glua(luabullets[luabullets.index('local function Damage('):luabullets.index('local function Tracer(')])
+              +glua(extract(luabullets,'ENTITY:FireLuaBullets'))
+              +'\nlocal hg_bulletholes=GetConVar()\nlocal shootDecalRand=5\n'
+              +glua(bullet[bullet.index('local surface_hardness'):bullet.index('if SERVER then')])
+              +'\nlocal bulletHit\n'
+              +glua(bullet[bullet.index('local function callbackBullet('):bullet.index('function SWEP:CallbackBullet(')])
+              +glua(bullet[bullet.index('local allowedMats'):bullet.index('hg.callbackBullet = callbackBullet')])
+              +'\nhg.bulletHit=bulletHit\n'
+              +glua(extract(bullet,'SWEP:FireBullet'))+'\n'+glua(extract(bullet,'SWEP:PostFireBullet'))+'\nend')
+
 Path(sys.argv[2]).write_text('\n\n'.join(chunks)+'\n',encoding='utf-8')
