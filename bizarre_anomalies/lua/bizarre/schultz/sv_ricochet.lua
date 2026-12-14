@@ -1,24 +1,26 @@
 local S=BZ.Schultz
 local C=S.C
-function S.SetSpecial(s,n)
-    s.special=n
-    if IsValid(s.gun) then s.gun:SetNWBool('BZ.S.Special',n>0) end
-    S.Sync(s)
+-- Reconcile against the real drum on every rotation, on external
+-- unloads and *before* inserting new rounds. A new round cannot inherit
+-- the charge of a lost one. Cooldown belongs to the last charge leaving.
+function S.Reconcile(s,step)
+    local w=s.gun
+    local old=s.special
+    s.mask,s.special=S.Align(s.mask,IsValid(w) and w.Drum or {},step or 0)
+    if old>0 and s.special==0 then
+        s.cd.ricochet=CurTime()+S.Forms[s.form].cooldown.ricochet
+    end
+    if IsValid(w) and w:GetNWInt('BZ.S.Charges',0)~=s.mask then
+        w:SetNWInt('BZ.S.Charges',s.mask)
+    end
 end
 S.active.ricochet=function(s,t)
-    if s.special>0 or s.waiting then return S.Reject(s,'already charged') end
+    if s.special>0 then return S.Reject(s,'already charged') end
+    if S.Rounds(s.gun)==0 then return S.Reject(s,'empty drum') end
     if not hg.PhysBullet or not hg.PhysBullet.CreateBullet then return S.Reject(s,'no PhysBullet') end
-    if not S.Draw(s,t) then return false end
-    if S.Rounds(s.gun)==6 and not s.gun.reload then S.SetSpecial(s,6)
-    else s.waiting=true end
+    -- Charge in place. No deploy, no interruption of another active stance.
+    s.mask,s.special=S.Align(63,s.gun.Drum,0)
     return true
-end
-function S.Reloaded(s)
-    local charged=s.waiting
-    s.waiting=nil
-    S.Activity(s,CurTime())
-    -- Opening another drum ends an existing charge, never topping it up.
-    S.SetSpecial(s,charged and S.Rounds(s.gun)==6 and 6 or 0)
 end
 
 local frame,work=-1,0
@@ -97,7 +99,6 @@ end
 function S.FireSpecial(s)
     -- PrimaryShoot already rotated the real drum and will decrement Clip1.
     local w,p=s.gun,s.p
-    S.SetSpecial(s,s.special-1)
     local _,src,ang=w:GetTrace(true)
     if not src or not ang or not hg.PhysBullet then return S.Reject(s,'muzzle unavailable') end
     local wall=util.TraceLine({start=p:EyePos(),endpos=src,filter={p,w,BZ.Body(p)},mask=MASK_SHOT})

@@ -1,6 +1,7 @@
 if SERVER then
     AddCSLuaFile('bizarre/sh_schultz.lua')
     AddCSLuaFile('bizarre/cl_schultz.lua')
+    AddCSLuaFile('bizarre/cl_schultz_hawk.lua')
     AddCSLuaFile('bizarre/sh_config.lua')
     AddCSLuaFile('bizarre/sh_wou.lua')
     AddCSLuaFile('bizarre/cl_wou.lua')

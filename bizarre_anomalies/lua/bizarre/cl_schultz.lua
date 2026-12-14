@@ -1,7 +1,32 @@
 local S=BZ.Schultz
 local C=S.C
-local state,layout
-local function reset() state=nil end
+include('bizarre/cl_schultz_hawk.lua')
+local state,layout,deadline
+local function reset()
+    state=nil
+    deadline=nil
+    hook.Remove('Think','BZ.Schultz.Draw')
+    S.Hawk(false)
+end
+local function aspect()
+    if not state then return end
+    net.Start('bz_schultz_aspect')
+    net.WriteUInt(math.min(1023,math.floor(ScrW()/math.max(1,ScrH())*100+.5)),10)
+    net.SendToServer()
+end
+hook.Add('OnScreenSizeChanged','BZ.Schultz',aspect)
+-- Weapon selection can arrive a frame after the reliable owner packet.
+-- Consume the event once, never change the normal predicted deploy speed.
+local function finishDraw()
+    local p=LocalPlayer()
+    if state and deadline and CurTime()<deadline and IsValid(p) and p:Alive() then
+        local w=p:GetActiveWeapon()
+        if not IsValid(w) or w:GetClass()~=C.class then return end
+        S.FinishDraw(w)
+    end
+    deadline=nil
+    hook.Remove('Think','BZ.Schultz.Draw')
+end
 hook.Add('PreCleanupMap','BZ.Schultz',reset)
 hook.Add('OnReloaded','BZ.Schultz',reset)
 net.Receive('bz_schultz_state',function()
@@ -11,15 +36,33 @@ net.Receive('bz_schultz_state',function()
     if not f then return end
     local s={form=form,choice=net.ReadUInt(3),cd={},drum={}}
     for _,id in ipairs(f.order) do s.cd[id]=net.ReadFloat() end
-    s.special=net.ReadUInt(3)
-    s.waiting=net.ReadBool()
+    s.mask=net.ReadUInt(6)
+    s.quick=net.ReadBool()
+    local instant=net.ReadBool()
+    local notice=net.ReadString()
+    if notice~='' then
+        s.notice=notice; s.untilTime=CurTime()+1.25
+    end
+    if state and s.quick~=state.quick then s.pulse=CurTime()
+    elseif state then s.pulse=state.pulse end
     s.bomb=net.ReadBool()
     for i=1,6 do s.drum[i]=net.ReadInt(3) end
     if state and s.choice~=state.choice then
         surface.PlaySound(C.click)
         s.change=CurTime()
     elseif state then s.change=state.change end
+    local first=not state
+    local _,n=S.Align(s.mask,s.drum,0)
+    s.special=n
     state=s
+    if first then aspect() end
+    S.Hawk(true)
+    if s.quick then deadline=nil end
+    if instant then
+        deadline=CurTime()+.45
+        hook.Add('Think','BZ.Schultz.Draw',finishDraw)
+        finishDraw()
+    end
 end)
 net.Receive('bz_schultz_turn',function()
     local a=net.ReadAngle()
@@ -95,8 +138,8 @@ local function size()
     local l={width=width,height=height,k=scale,disks={}}
     for _,item in ipairs({{'name',24,'Georgia',900},{'number',33,'Georgia',850},
         {'ability',19,'Roboto',900},{'label',15,'Roboto',700},{'small',13,'Roboto',600},
-        {'symbol',23,'DejaVu Sans',700}}) do
-        local id='BZ.S131.'..item[1]
+        {'tiny',11,'Roboto',700},{'symbol',23,'DejaVu Sans',700}}) do
+        local id='BZ.S132.'..item[1]
         surface.CreateFont(id,{font=item[3],size=math.floor(item[2]*scale+.5),weight=item[4],antialias=true})
         l[item[1]]=id
     end
@@ -112,7 +155,7 @@ local function field(str,x,y,w,h,font,col,right)
     surface.SetFont(id)
     local tw,th=surface.GetTextSize(str)
     if tw>w or th>h then
-        id=l.small; surface.SetFont(id); tw,th=surface.GetTextSize(str)
+        id=l.tiny; surface.SetFont(id); tw,th=surface.GetTextSize(str)
     end
     if tw>w then
         local i=utf8.len(str)
@@ -127,7 +170,7 @@ local function field(str,x,y,w,h,font,col,right)
     draw.SimpleText(str,id,math.floor(x+(right and w or 0)),math.floor(y+(h-th)*.5),col,
         right and TEXT_ALIGN_RIGHT or TEXT_ALIGN_LEFT,TEXT_ALIGN_TOP)
 end
-local function wheel(cx,cy,k,drum)
+local function wheel(cx,cy,k,drum,mask)
     disk(cx,cy,50*k,deep)
     disk(cx,cy,48*k,bronze)
     disk(cx,cy,46*k,coal)
@@ -136,7 +179,7 @@ local function wheel(cx,cy,k,drum)
     for i=1,6 do
         local a=math.rad(i*60-150)
         local x,y=cx+math.cos(a)*29*k,cy+math.sin(a)*29*k
-        disk(x,y,13*k,rim)
+        disk(x,y,13*k,S.Charged(mask,i) and ivory or rim)
         disk(x,y,11.6*k,deep)
         if drum[i]~=0 then
             local live=drum[i]==1
@@ -151,18 +194,25 @@ local function wheel(cx,cy,k,drum)
     rect(cx-3*k,cy-k,6*k,2*k,deep)
 end
 local function status(s,id,t)
+    if id=='quick' then
+        if s.quick then return 'ACTIVE',green end
+        return 'INACTIVE',muted
+    end
     local left=s.cd[id]-t
-    if left>0 then return ('%.1f с'):format(left),muted end
-    if id=='pipe' and s.bomb then return 'В ПОЛЁТЕ',sand end
-    if id=='ricochet' and (s.waiting or s.special>0) then return 'АКТИВНО',sand end
-    return 'ГОТОВО',green
+    if left>0 then return ('COOLDOWN  %.1fs'):format(left),muted end
+    if id=='pipe' and s.bomb then return 'IN FLIGHT',sand end
+    if id=='ricochet' and s.special>0 then
+        return ('ACTIVE · %d SHOT%s'):format(s.special,s.special==1 and '' or 'S'),sand
+    end
+    if id~='pipe' and S.Count(s.drum)==0 then return 'RELOAD REQUIRED',brass end
+    return 'READY',green
 end
 hook.Add('HUDPaint','BZ.Schultz',function()
     local s=state
     if not s or not LocalPlayer():Alive() then return end
     local l=size()
     local k=l.k
-    local w,h=344*k,186*k
+    local w,h=344*k,204*k
     local x,y=math.floor(l.width-w-24*k),math.floor(l.height*.46-h*.5)
     local f=S.Forms[s.form]
     local id=f.order[s.choice]
@@ -180,7 +230,7 @@ hook.Add('HUDPaint','BZ.Schultz',function()
     for i=1,18 do
         rect(x+(12+i*73%275)*k,y+(9+i*19%98)*k,(5+i%13)*k,1,Color(220,190,144,9))
     end
-    wheel(x+64*k,y+61*k,k,s.drum)
+    wheel(x+64*k,y+69*k,k,s.drum,s.mask)
     label('SCHULTZ',123,11,135,28,'name',ivory)
     label(f.name,262,13,64,23,'label',bronze,true)
     rect(x+123*k,y+40*k,203*k,1,rim)
@@ -189,14 +239,24 @@ hook.Add('HUDPaint','BZ.Schultz',function()
     label('∞',185,44,33,31,'symbol',brass)
     disk(x+222*k,y+60*k,2.7*k,green)
     label(f.passive,229,48,96,24,'small',muted,true)
-    local info=s.waiting and 'RICOCHET  ·  НАЖМИ R' or s.special>0 and ('RICOCHET   /   '..s.special..' ИЗ 6') or f.title
-    label(info,123,80,203,22,'small',(s.waiting or s.special>0) and sand or bronze)
-    plate(x+12*k,y+115*k,320*k,35*k,5*k,Color(72,46,26,252))
-    rect(x+14*k,y+121*k,3*k,23*k,brass)
-    label(f.names[id],26+slide,117,185,30,'ability',Color(255,230,182,155+100*fade))
+    local pulse=math.Clamp(1-(t-(s.pulse or -1))/.35,0,1)
+    if pulse>0 then rect(x+120*k,y+78*k,209*k,22*k,Color(232,175,84,66*pulse)) end
+    for i,slot in ipairs({'quick','ricochet'}) do
+        local value,col=status(s,slot,t)
+        local y0=78+(i-1)*23
+        label(f.names[slot],123,y0,85,21,'small',muted)
+        label(value,209,y0,117,21,'small',col,true)
+    end
+    plate(x+12*k,y+133*k,320*k,35*k,5*k,Color(72,46,26,252))
+    rect(x+14*k,y+139*k,3*k,23*k,brass)
+    label(f.names[id],26+slide,135,156,30,'ability',Color(255,230,182,155+100*fade))
     local value,col=status(s,id,t)
-    label(value,219,118,99,28,'label',col,true)
-    for i=1,#f.order do rect(x+(19+(i-1)*23)*k,y+164*k,18*k,3*k,i==s.choice and brass or rim) end
-    label('СКМ   ВЫБОР',98,154,104,22,'small',muted)
-    label('E   ПРИМЕНИТЬ',209,154,114,22,'small',muted,true)
+    label(value,192,136,126,28,'label',col,true)
+    for i=1,#f.order do rect(x+(17+(i-1)*20)*k,y+182*k,15*k,3*k,i==s.choice and brass or rim) end
+    if s.notice and t<s.untilTime then
+        label(s.notice,103,172,220,22,'label',sand,true)
+    else
+        label('СКМ   ВЫБОР',101,172,101,22,'small',muted)
+        label('E   ПРИМЕНИТЬ',209,172,114,22,'small',muted,true)
+    end
 end)

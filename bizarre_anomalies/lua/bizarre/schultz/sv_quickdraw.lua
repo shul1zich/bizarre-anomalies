@@ -21,10 +21,29 @@ local function front(s,a)
     local delta=BZ.Body(a):WorldSpaceCenter()-s.p:EyePos()
     return delta:LengthSqr()<=C.drawRange^2 and s.p:GetAimVector():Dot(delta:GetNormalized())>=.65
 end
+S.active.quick=function(s)
+    if s.quick then
+        s.quick=false
+        s.observed=nil
+        return true
+    end
+    if S.Rounds(s.gun)==0 then return S.Reject(s,'empty drum') end
+    if s.gun.reload then return S.Reject(s,'drawing or reloading') end
+    s.p:SelectWeapon(C.hands)
+    local held=s.p:GetActiveWeapon()
+    if not IsValid(held) or held:GetClass()~=C.hands then return S.Reject(s,'hands unavailable') end
+    s.reloadRequest=nil
+    s.quick=true
+    s.observed={}
+    -- A weapon already in someone's hands on entering the stance is not a draw.
+    for _,q in ipairs(player.GetAll()) do s.observed[q]=q:GetActiveWeapon() end
+    return true
+end
 function S.React(s,id,a,t)
+    if not s.quick then return S.Reject(s,'QUICK DRAW inactive') end
     if s.p==a or not S.Free(s.p,t) or not S.Free(a,t) then return false end
-    local kind=S.Kind(a:GetActiveWeapon())
-    if not kind then return S.Reject(s,'target unarmed') end
+    if S.Rounds(s.gun)==0 then return S.Reject(s,'empty drum') end
+    if not S.Kind(a:GetActiveWeapon()) then return S.Reject(s,'target unarmed') end
     if id=='quick' and not front(s,a) then return S.Reject(s,'outside draw cone') end
     local shot,why=S.Anatomy(s,a,'Head1')
     if not shot then return S.Reject(s,why) end
@@ -35,57 +54,37 @@ function S.React(s,id,a,t)
     return true
 end
 
--- Sample actual held entities every tick. A cancelled PlayerSwitchWeapon or
--- an already armed player on initial grant is not a draw event.
 function S.Draws(t)
     for _,a in ipairs(player.GetAll()) do
         local w=a:GetActiveWeapon()
-        local old=S.observed[a]
-        if IsValid(w) then
-            S.observed[a]=w
-            if old~=nil and old~=w and w:GetClass()~=C.class and S.Kind(w) and S.Free(a,t) then
-                for p,s in pairs(S.owners) do
-                    if a~=p and S.Free(p,t) and front(s,a) and #s.queue<6 then
-                        s.queue[#s.queue+1]={a=a,w=w,at=t}
-                    end
+        local other=S.owners[a]
+        for p,s in pairs(S.owners) do
+            if s.quick and a~=p then
+                local old=s.observed[a]
+                s.observed[a]=w
+                if old~=nil and old~=w and IsValid(w)
+                    and not (other and other.gun==w and other.autoDraw and t-other.autoDraw<.1)
+                    and S.Kind(w) and front(s,a) then
+                    S.React(s,'quick',a,t)
                 end
             end
         end
     end
-    for _,s in pairs(S.owners) do
-        while #s.queue>0 do
-            local q=table.remove(s.queue,1)
-            if t-q.at<.35 and S.Live(q.a) and q.a:GetActiveWeapon()==q.w then
-                local fired=S.React(s,'quick',q.a,t)
-                if fired and S.Kind(q.w)=='melee' then s.close[q.a]=true end
-                break
-            end
-        end
-    end
 end
-local function aimed(s,a,t)
-    local p=s.p
-    S.Activity(s,t)
-    if s.aim[a] then return end
-    if p:GetForward():Dot((a:GetPos()-p:GetPos()):GetNormalized())<-.15 then
-        if not S.React(s,'instinct',a,t) then return end
-    else
-        -- An existing gun pointed from the front only permits a manual shot.
-        s.threat=a
-        if not s.drawn then S.Draw(s,t) end
-    end
-    s.aim[a]=true
-end
-local function approach(s,a,t)
-    local d=s.p:GetPos()-a:GetPos()
+local function closing(p,a)
+    local d=p:GetPos()-a:GetPos()
+    if d:LengthSqr()>C.closeRange^2 then return false end
     local v=a:GetVelocity()
-    if d:LengthSqr()>C.closeRange^2 or v:Dot(d:GetNormalized())<C.approachSpeed
-        or (v-s.p:GetVelocity()):Dot(d:GetNormalized())<=0 then s.close[a]=nil; return end
-    if not s.close[a] and S.React(s,'approach',a,t) then s.close[a]=true end
-    if s.close[a] then S.Activity(s,t) end
+    local dir=d:GetNormalized()
+    return v:Dot(dir)>=C.approachSpeed and (v-p:GetVelocity()):Dot(dir)>0
 end
 local cursor=0
 function S.Scan(t)
+    local watching={}
+    for p,s in pairs(S.owners) do
+        if s.quick and S.Free(p,t) then watching[p]=s end
+    end
+    if not next(watching) then return end
     local all=player.GetAll()
     local traced=0
     for i=1,#all do
@@ -93,21 +92,26 @@ function S.Scan(t)
         local a=all[cursor]
         local w=a:GetActiveWeapon()
         local kind=S.Kind(w)
-        local ready=kind and S.Free(a,t)
-        local target
-        if ready and kind=='gun' and (w:GetClass()~=C.class or a:KeyDown(IN_ATTACK2)) and w.GetTrace then
-            for p in pairs(S.owners) do
-                if p~=a and a:GetPos():DistToSqr(p:GetPos())<=C.range^2 then
-                    target=S.Muzzle(a,w)
-                    traced=traced+1
-                    break
+        if (kind=='gun' or kind=='melee') and S.Free(a,t) then
+            for p,s in pairs(watching) do
+                if s.quick and a~=p then
+                    if kind=='melee' then
+                        if closing(p,a) then S.React(s,'approach',a,t) end
+                    elseif w.GetTrace and (w:GetClass()~=C.class or a:KeyDown(IN_ATTACK2)) then
+                        local delta=a:GetPos()-p:GetPos()
+                        if delta:LengthSqr()<=C.range^2 and p:GetForward():Dot(delta:GetNormalized())<-.15 then
+                            -- One muzzle trace per attacker, including multiple owners.
+                            local target=S.Muzzle(a,w)
+                            traced=traced+1
+                            local victim=target and watching[target]
+                            if victim and victim.quick and target~=a and
+                                target:GetForward():Dot((a:GetPos()-target:GetPos()):GetNormalized())<-.15 then
+                                S.React(victim,'instinct',a,t)
+                            end
+                            break
+                        end
+                    end
                 end
-            end
-        end
-        for p,s in pairs(S.owners) do
-            if a~=p then
-                if target==p and S.Free(p,t) then aimed(s,a,t) else s.aim[a]=nil end
-                if ready and kind=='melee' and a:GetPos():DistToSqr(p:GetPos())<=C.closeRange^2 and S.Free(p,t) then approach(s,a,t) else s.close[a]=nil end
             end
         end
         if traced>=C.budget then break end

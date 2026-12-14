@@ -53,7 +53,12 @@ chunks.append('\n'.join(plugin+['end']))
 reload=(z/'weapons/homigrad_base/sh_reload.lua').read_text(encoding='utf-8-sig')
 svreload=(z/'weapons/homigrad_base/sv_reload.lua').read_text(encoding='utf-8-sig')
 grenade=(z/'entities/ent_hg_grenade/init.lua').read_text(encoding='utf-8-sig')
-for src,name in ((reload,'SWEP:CanReload'),(reload,'SWEP:ReloadEnd'),(svreload,'SWEP:Reload'),(grenade,'ENT:Arm')):
+svdeploy=(z/'weapons/homigrad_base/sv_holster_deploy.lua').read_text(encoding='utf-8-sig')
+shdeploy=(z/'weapons/homigrad_base/sh_holster_deploy.lua').read_text(encoding='utf-8-sig')
+chunks.append(glua(extract(shdeploy,'SWEP:Deploy')).replace('function SWEP:Deploy()', 'function BZClientDeploy(self)'))
+for src,name in ((svdeploy,'SWEP:Deploy'),(svdeploy,'SWEP:Deploy_End'),
+                 (shdeploy,'SWEP:Step_HolsterDeploy'),(base,'SWEP:CanUse'),
+                 (reload,'SWEP:CanReload'),(reload,'SWEP:ReloadEnd'),(svreload,'SWEP:Reload'),(grenade,'ENT:Arm')):
     method=name.split(':')[1]
     chunks.append(glua(extract(src,name)).replace('function '+name+'(', 'function BZNative'+method+'(self,').replace('(self,)', '(self)'))
 revolver357=(z/'weapons/weapon_revolver357.lua').read_text(encoding='utf-8-sig')

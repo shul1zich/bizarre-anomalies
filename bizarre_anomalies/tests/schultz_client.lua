@@ -6,6 +6,8 @@ local function yes() return true end
 local function noop() end
 local events,receive,actions,labels={},{},{},{}
 local now=100
+function include(n) dofile('lua/'..n) end
+function CreateMaterial(_,_,values) assert(values['$ignorez']=='0'); return {} end
 function CurTime() return now end
 function IsValid(x) return type(x)=='table' end
 function Color(r,g,b,a) return {r,g,b,a or 255} end
@@ -18,13 +20,14 @@ MOUSE_MIDDLE=109; TEXT_ALIGN_LEFT=0; TEXT_ALIGN_RIGHT=2
 local p={Alive=yes}
 function LocalPlayer() return p end
 function p:SetEyeAngles(v) self.angle=v end
-hook={Add=function(k,_,f) events[k]=f end}
+local function key(k,id) return k=='Think' and id or k end
+hook={Add=function(k,id,f) events[key(k,id)]=f end,Remove=function(k,id) events[key(k,id)]=nil end}
 concommand={Add=function(k,f) actions[k]=f end}
 local data={}
 local function read() assert(#data>0,'packet overread'); return table.remove(data,1) end
 local sent
 net={Receive=function(k,f) receive[k]=f end,ReadBool=read,ReadAngle=read,ReadUInt=read,
-    ReadInt=read,ReadFloat=read,Start=function(id) sent=id end,SendToServer=noop}
+    ReadInt=read,ReadFloat=read,ReadString=read,WriteUInt=noop,Start=function(id) sent=id end,SendToServer=noop}
 local function packet(k,...)
     data={...}
     receive['bz_schultz_'..k]()
@@ -58,25 +61,47 @@ local function hud()
 end
 local sizes={{640,480},{800,600},{1024,768},{1280,720},{1366,768},{1920,1080},{2560,1440},{3440,1440},{3840,2160}}
 local f=BZ.Schultz.Forms[1]
+assert(not events['BZ.Schultz.Hawk'] and not events.PostDrawTranslucentRenderables)
+local layouts=0
 for _,res in ipairs(sizes) do
     width,height=res[1],res[2]
     for i,id in ipairs(f.order) do
-        packet('state',1,i,0,0,0,0,false,false,1,-1,1,-1,1,0)
-        hud()
-        assert(labels[f.names[id]] and labels['ГОТОВО'] and labels['3'] and labels['∞'] and labels[f.name])
+        packet('state',1,i,0,0,0,0,0,false,false,'',false,1,-1,1,-1,1,0)
+        hud(); layouts=layouts+1
+        assert(labels[f.names[id]] and labels['INACTIVE'] and labels.READY and labels['3'] and labels['∞'] and labels[f.name])
         assert(labels['SCHULTZ'] and labels[f.passive] and labels['СКМ   ВЫБОР'] and labels['E   ПРИМЕНИТЬ'])
-        now=now+.2
-        packet('state',1,i,now+1,now+2,now+3,3,false,false,1,1,1,-1,-1,-1)
-        hud()
-        assert(labels['RICOCHET   /   3 ИЗ 6'] and labels[i..'.0 с'])
-        packet('state',1,i,0,0,0,0,true,true,0,0,0,0,0,0)
-        hud()
-        assert(labels['0'] and labels['RICOCHET  ·  НАЖМИ R'])
+        for n=1,6 do
+            now=now+.2
+            packet('state',1,i,0,now+34,0,now+20,2^n-1,true,false,'',true,1,1,1,1,1,1)
+            hud(); layouts=layouts+1
+            assert(labels['ACTIVE'] and labels['ACTIVE · '..n..(n==1 and ' SHOT' or ' SHOTS')])
+            assert(labels[f.names[id]] and labels['QUICK DRAW'] and labels.RICOCHET)
+            if id=='pipe' then assert(labels['COOLDOWN  34.0s']) end
+        end
+        packet('state',1,i,0,0,0,0,0,false,false,'RELOAD REQUIRED',false,0,0,0,0,0,0)
+        hud(); layouts=layouts+1
+        assert(labels['0'] and labels['RELOAD REQUIRED'])
+        packet('state',1,i,0,0,now+40,0,0,false,false,'NO VISIBLE TARGET',false,1,1,1,1,1,1)
+        hud(); layouts=layouts+1
+        assert(labels['COOLDOWN  40.0s'] and labels['NO VISIBLE TARGET'])
+        now=now+1.5; hud(); layouts=layouts+1
+        assert(not labels['NO VISIBLE TARGET'])
     end
 end
 packet('turn',42); assert(p.angle==42)
 events.PlayerButtonDown(p,MOUSE_MIDDLE); assert(sent=='bz_schultz_cycle')
 actions.bz_schultz_activate(); assert(sent=='bz_schultz_activate')
+local held
+function p:GetActiveWeapon() return held end
+packet('state',1,1,0,0,0,0,0,false,true,'',false,1,1,1,1,1,1)
+assert(events['BZ.Schultz.Draw'])
+held={GetClass=function() return BZ.Schultz.C.class end,deadline=12,deploy=12,
+    GetDeploy=function(w) return w.deadline end,SetDeploy=function(w,n) w.deadline=n end,
+    Deploy_End=function(w) w:SetDeploy(0); w.deploy=nil end}
+events['BZ.Schultz.Draw']()
+assert(not held.deploy and held.deadline==0 and not events['BZ.Schultz.Draw'])
+assert(events['BZ.Schultz.Hawk'] and events.PostDrawTranslucentRenderables)
 packet('state',0); hud(); assert(not next(labels))
+assert(not events['BZ.Schultz.Hawk'] and not events.PostDrawTranslucentRenderables)
 assert(not actions.bz_schultz_menu)
-print('SCHULTZ HUD bounds, labels and non-overlap at '..#sizes..' sizes / 81 mocked layouts, controls, cleanup')
+print('SCHULTZ HUD bounds, labels and non-overlap at 9 sizes / '..layouts..' mocked layouts, controls, delayed deploy, cleanup')

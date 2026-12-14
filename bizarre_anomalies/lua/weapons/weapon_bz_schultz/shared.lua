@@ -29,12 +29,13 @@ function SWEP:InsertAmmo()
     if not IsValid(p) or not p:Alive() then return end
     local S=BZ.Schultz
     if SERVER and not S.Personal(p,self) then return end
+    if SERVER then S.Reconcile(S.owners[p]) end
     self.Drum={1,1,1,1,1,1}
     self:SetClip1(6)
     if SERVER then
         self:SetNWInt('Clip1',6)
         self:SendDrum()
-        S.Reloaded(S.owners[p])
+        S.Sync(S.owners[p])
     end
 end
 
@@ -47,14 +48,30 @@ function SWEP:CanUse()
     end
     return weapons.GetStored('homigrad_base').CanUse(self)
 end
+-- Shoot marks chamber 1 spent and rotates BEFORE PrimaryShoot calls
+-- FireBullet. Preserve the identity of that round across the rotation.
+function SWEP:ShiftDrum(val)
+    local S=BZ.Schultz
+    local s=SERVER and S.owners[self:GetOwner()]
+    local mask=s and s.gun==self and s.mask or self:GetNWInt('BZ.S.Charges',0)
+    self.BZShotSpecial=self.Drum[1]==-1 and S.Charged(mask,1)
+    weapons.GetStored('weapon_revolver2').ShiftDrum(self,val)
+    local step=math.max(1,math.Round(val%6))
+    if s and s.gun==self then
+        S.Sync(s,false,step)
+    elseif CLIENT and mask~=0 then
+        local rotated=S.Align(mask,self.Drum,step)
+        self:SetNWInt('BZ.S.Charges',rotated)
+    end
+end
 function SWEP:FireBullet()
     local S=BZ.Schultz
+    local charged=self.BZShotSpecial
+    self.BZShotSpecial=nil
     if SERVER then
         local p=self:GetOwner()
         if not S.Personal(p,self) then return end
-        local s=S.owners[p]
-        S.Activity(s,CurTime())
-        if s.special>0 then return S.FireSpecial(s) end
-    elseif self:GetNWBool('BZ.S.Special',false) then return end
+        if charged then return S.FireSpecial(S.owners[p]) end
+    elseif charged then return end
     return weapons.GetStored('homigrad_base').FireBullet(self)
 end

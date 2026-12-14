@@ -29,7 +29,7 @@ function S.Spend(w)
     end
     return false
 end
-function S.Issue(s,n)
+function S.Issue(s,drum)
     local p=s.p
     s.giving=true
     if not p:HasWeapon(C.hands) then p:Give(C.hands,true) end
@@ -37,11 +37,13 @@ function S.Issue(s,n)
     if not IsValid(w) then w=p:Give(C.class,true) end
     s.giving=nil
     if not IsValid(w) or not w.SendDrum then return false end
+    -- Z-City schedules a second automatic equip from its WeaponEquip
+    -- hook. Respect the same opt-out as its native inventory pickups.
+    w.DontEquipInstantly=true
     s.gun=w
-    w.Drum={}
-    for i=1,6 do w.Drum[i]=i<=n and 1 or 0 end
+    w.Drum=drum or {0,0,0,0,0,0}
     commit(w)
-    w:SetNWBool('BZ.S.Special',s.special>0)
+    S.Reconcile(s)
     hg.RenewInv(p)
     return true
 end
@@ -67,18 +69,25 @@ function S.Restrict(s)
         end
     end
 end
+-- This is exclusively the instant path for a confirmed reaction.
+-- Ordinary switching is left to the native Deploy on both realms.
 function S.Draw(s,t)
-    local w=s.gun
-    if not S.Personal(s.p,w) then return false end
-    S.Activity(s,t)
-    if s.p:GetActiveWeapon()~=w then
-        s.drawn=true
-        s.p:SelectWeapon(C.class)
-        if s.p:GetActiveWeapon()~=w then s.p:SetActiveWeapon(w) end
+    local p,w=s.p,s.gun
+    if not S.Personal(p,w) or w.reload then return false end
+    local instant=p:GetActiveWeapon()~=w or w.deploy or w:GetDeploy()~=0
+    if p:GetActiveWeapon()~=w then
+        s.drawing=true
+        p:SelectWeapon(C.class)
+        s.drawing=nil
+        if p:GetActiveWeapon()~=w then return false end
     end
-    s.drawn=true
-    w.deploy=nil
-    return s.p:GetActiveWeapon()==w
+    if instant then S.FinishDraw(w) end
+    s.quick=false
+    s.observed=nil
+    s.reloadRequest=nil
+    s.autoDraw=t
+    S.Sync(s,not not instant)
+    return true
 end
 function S.Inventory(s,t)
     local p=s.p
@@ -87,24 +96,14 @@ function S.Inventory(s,t)
         return
     end
     if not S.Personal(p,s.gun) then
-        local left=S.Rounds(s.gun)
+        local drum=IsValid(s.gun) and s.gun.Drum and table.Copy(s.gun.Drum)
         S.CleanGun(s)
-        if not S.Issue(s,left) then return end
-        s.drawn=nil
+        if not S.Issue(s,drum) then return end
+        S.Sync(s)
     end
     local w=s.gun
     local held=p:GetActiveWeapon()
-    if held~=w then s.drawn=nil end
-    if forbidden(held) or held==w and not s.drawn then p:SelectWeapon(C.hands) end
-    if held==w and s.drawn then
-        if w.reload or p:KeyDown(IN_ATTACK) or p:KeyDown(IN_ATTACK2) or p:KeyDown(IN_RELOAD) then
-            S.Activity(s,t)
-        elseif t>=s.idleAt and not next(s.aim) and not next(s.close) then
-            s.drawn=nil; s.threat=nil; p:SelectWeapon(C.hands)
-        end
-    end
-    local n=S.Rounds(w)
-    if n<s.special then S.SetSpecial(s,n) end
+    if forbidden(held) or held==w and s.quick then p:SelectWeapon(C.hands) end
     if table.concat(w.Drum,',')~=s.drum then S.Sync(s) end
 end
 hook.Add('PlayerCanPickupWeapon','BZ.Schultz',function(p,w)
@@ -115,7 +114,7 @@ hook.Add('PlayerCanPickupWeapon','BZ.Schultz',function(p,w)
 end)
 hook.Add('PlayerSwitchWeapon','BZ.Schultz',function(p,_,w)
     local s=S.owners[p]
-    if s and not s.giving and IsValid(w) and (forbidden(w) or w==s.gun and not s.drawn) then return true end
+    if s and not s.giving and IsValid(w) and (forbidden(w) or w==s.gun and s.quick and not s.drawing) then return true end
 end)
 hook.Add('WeaponEquip','BZ.Schultz',function(w,p)
     local s=S.owners[p]

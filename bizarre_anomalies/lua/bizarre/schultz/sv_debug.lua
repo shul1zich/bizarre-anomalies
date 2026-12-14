@@ -16,7 +16,7 @@ local function command(name,fn)
         end
         if not S.debug then out(admin,'bz_schultz_debug_set 1'); return end
         if name=='list' then
-            out(admin,'quick • instinct • pipe • ricochet • disarm')
+            out(admin,'stance • quick • instinct • approach • pipe • ricochet • disarm')
             for p,s in pairs(S.owners) do out(admin,p:UserID()..' '..p:Nick()..' '..S.Forms[s.form].name) end
             return
         end
@@ -30,15 +30,17 @@ command('debug_set')
 command('list')
 local function user(a) return IsValid(a) and tostring(a:UserID()) or '-' end
 command('status',function(s)
+    S.Reconcile(s)
+    local drum=IsValid(s.gun) and s.gun.Drum or {}
     local f=S.Forms[s.form]
     local cd,reasons={},{}
     local n=0
     for _ in pairs(s.bullets) do n=n+1 end
     for why,num in pairs(s.reasons) do reasons[#reasons+1]=why..'='..num end
     for _,id in ipairs(f.order) do cd[#cd+1]=id..'='..math.ceil(math.max(0,(s.cd[id] or 0)-CurTime())) end
-    return ('%s • %s • rounds=%d drum=[%s] threat=%s reaction=%s refusal=%s\npipe=%s bounces=%d target=%s occluded=%d\nspecial=%d waiting=%s bullets=%d ricochets=%d removed=[%s] cooldowns=[%s]'):format(
-        f.name,f.names[f.order[s.choice]],S.Rounds(s.gun),s.drum or '',user(s.threat),s.reaction or '-',s.refusal or '-',
-        tostring(IsValid(s.bomb)),s.bounces,user(s.bombTarget),s.blind,s.special,tostring(s.waiting==true),n,
+    return ('%s • %s • rounds=%d drum=[%s] threat=%s reaction=%s refusal=%s\npipe=%s bounces=%d target=%s occluded=%d\nspecial=%d mask=%d quick=%s bullets=%d ricochets=%d removed=[%s] cooldowns=[%s]'):format(
+        f.name,f.names[f.order[s.choice]],S.Rounds(s.gun),table.concat(drum,','),user(s.threat),s.reaction or '-',s.refusal or '-',
+        tostring(IsValid(s.bomb)),s.bounces,user(s.bombTarget),s.blind,s.special,s.mask,s.quick and 'ACTIVE' or 'INACTIVE',n,
         s.ricochets,table.concat(reasons,' '),table.concat(cd,' '))
 end)
 command('reset',function(s) return S.Remove(s.p) end)
@@ -46,10 +48,11 @@ command('force',function(s,args)
     local id=args[2]
     local a=find(args[3])
     if args[3] and not S.Live(a) then return 'Цель недоступна' end
-    if id=='quick' or id=='instinct' then
+    if id=='stance' or id=='quick' and not a then return S.Use(s,'quick',CurTime()) end
+    if id=='quick' or id=='instinct' or id=='approach' then
         if not S.Live(a) then return 'Укажите UserID цели' end
         return S.React(s,id,a,CurTime())
     end
-    if not S.active[id] then return 'quick instinct pipe ricochet disarm' end
+    if not S.active[id] then return 'stance quick instinct approach pipe ricochet disarm' end
     return S.Use(s,id,CurTime(),a)
 end)

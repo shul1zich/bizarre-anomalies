@@ -81,6 +81,7 @@ BZ.Body=function(p) return rawget(p,'FakeRagdoll') or p end
 BZ.PlayerOfBody=function(e) if IsValid(e) and e:IsPlayer() then return e end end
 BZ.WOU={Forced=no,FateLocked=no,Immobile=function(p) return p.organism.otrub end,victims={},owners={}}
 BZ.SetAnomalyActive=noop
+BZ.Erasure={IsActive=no}
 local interact
 hg={RenewInv=noop,eyeTrace=function() return {Entity=interact} end,GetCurrentCharacter=BZ.Body,IsChanged=yes,
     ammotypeshuy={['.357 Magnum']={BulletSettings={Damage=40,Force=40,Speed=440}}},
@@ -94,6 +95,12 @@ if fixture then dofile(fixture) end
 local native=SWEP
 SWEP={}
 base.CanReload=BZNativeCanReload or no
+base.CanUse=BZNativeCanUse or function(w) return not w.deploy and not w.reload end
+base.ShiftDrum=BZNativeShift or function(self,val)
+    for i=1,math.max(1,val%6) do table.insert(self.Drum,table.remove(self.Drum,1)) end
+end
+base.FireBullet=function(self) self.normal=(self.normal or 0)+1 end
+timer={Simple=noop}
 local plugin={RunHook=noop,NetworkBulletUpdate=noop,NetworkBulletFull=noop,NetworkBulletRemove=noop,
     NetCDUpdateBullet=.05,BulletsTable={},Class_Bullet={}}
 plugin.Class_Bullet.__index=plugin.Class_Bullet
@@ -115,20 +122,25 @@ local function weapon(p,class,kind)
         ismelee2=kind=='melee',GetHoldType=function() return kind end,
         CanUse=yes,CanPrimaryAttack=yes,KeyDown=no,SetNextPrimaryFire=noop,SetLastShootTime=noop,GetOwner=function(self) return self.owner end,
         GetClass=function() return class end,SetClip1=function(self,n) self.n=n end,Clip1=function(self) return self.n end,
-        SendDrum=noop,SetNWString=noop,SetNWInt=noop,GetNWInt=function() return 0 end,
+        SendDrum=noop,SetNWString=noop,SetNWInt=function(self,k,n) self.nw[k]=n end,GetNWInt=function(self,k) return self.nw[k] or 0 end,
+        GetDeploy=function(self) return self.deadline or 0 end,SetDeploy=function(self,n) self.deadline=n end,
+        SetHolster=noop,CooldownDeploy=1,Ergonomics=.9,IsSprinting=no,
+        Deploy=BZNativeDeploy or function(self) self.deploy=now+1; self:SetDeploy(self.deploy) end,
+        Deploy_End=BZNativeDeploy_End or function(self) self.deploy=nil; self:SetDeploy(0) end,
+        Step_HolsterDeploy=BZNativeStep_HolsterDeploy or function(self,t) if self:GetDeploy()<t then self:Deploy_End() end end,
         SetNWBool=function(self,k,v) self.nw[k]=v end,GetNWBool=function(self,k) return self.nw[k] end,
         GetTrace=function() return {},p:EyePos(),Angle() end,
         Remove=function(self) self.valid=false end,EmitShoot=noop,PrimarySpread=noop,PrimaryShootPost=noop,
         GetPrimaryAmmoType=function() return 5 end,GetMaxClip1=function() return 6 end,LastShootTime=function() return 0 end,
         ReloadStart=noop,ReloadStartPost=noop,ReloadTime=3.5,ReloadCooldown=.1,Reload=BZNativeReload or noop,
         TakePrimaryAmmo=function(self,n) self.n=self.n-n end,Draw=noop,
-        ShiftDrum=BZNativeShift or function(self) table.insert(self.Drum,table.remove(self.Drum,1)) end}
+    }
     if class==C.class then w.CanUse=nil; setmetatable(w,{__index=SWEP}) end
     return w
 end
 local function person(x)
     local p=stubs({valid=true,live=true,pos=Vector(x,0,0),inv={},inventory={Weapons={}},IsBot=yes,IsPlayer=yes,IsRagdoll=no,
-        InVehicle=no,GetForward=function() return Vector(1,0,0) end,GetRight=function() return Vector(0,1,0) end,
+        InVehicle=no,GetNoDraw=no,GetForward=function() return Vector(1,0,0) end,GetRight=function() return Vector(0,1,0) end,
         GetVelocity=function(self) return self.vel end,vel=Vector(),GetAimVector=function() return Vector(1,0,0) end,
         GetEyeTrace=function() return {Entity=target} end,KeyDown=no,GetAmmoCount=function() return 0 end,
         GetUseEntity=function() return interact end,GetNetVar=no,ammo=0,turns=0,hits=0})
@@ -143,7 +155,15 @@ local function person(x)
     function p:GetWeapon(k) return self.inv[k] end
     function p:HasWeapon(k) return IsValid(self.inv[k]) end
     function p:Give(k) self.inv[k]=weapon(self,k); hooks.WeaponEquip(self.inv[k],self); return self.inv[k] end
-    function p:SelectWeapon(k) self.held=self.inv[k] end
+    function p:SelectWeapon(k)
+        local new=self.inv[k]
+        if self.held==new or hooks.PlayerSwitchWeapon(self,self.held,new) then return end
+        self.held=new
+        if new and new.Deploy then new:Deploy() end
+    end
+    function p:GetFOV() return 90 end
+    function p:EyeAngles() return Angle() end
+    function p:IsNPC() return false end
     function p:DropWeapon(w) w.owner=nil end
     function p:UserID() return x end
     function p:LookupBone(n) return n:find('Head1') and 1 or 5 end
@@ -167,7 +187,19 @@ local s=S.owners[p]
 check(extra.owner==nil and extra.valid,'preexisting melee dropped, not destroyed')
 local w=s.gun
 check(s.form==1 and S.Rounds(w)==6 and w.Base=='weapon_revolver357' and w.BZVirtualReserve,'native base, virtual reserve')
-check(hooks.PlayerSwitchWeapon(p,p.held,w)==true,'no manual draw')
+check(not s.quick and not hooks.PlayerSwitchWeapon(p,p.held,w) and w.DontEquipInstantly,'inactive by default, no late auto-switch')
+p:SelectWeapon(C.class)
+check(p.held==w and w:GetDeploy()>now and not w:CanUse(),'manual draw retains native delay')
+now=now+2; w:Step_HolsterDeploy(now)
+check(w:CanUse(),'manual draw ready at deadline')
+hooks.KeyPress(p,IN_USE); now=now+.03; S.InputTick(s,now)
+check(s.quick and p.held~=w and hooks.PlayerSwitchWeapon(p,p.held,w),'E stance blocks manual draw')
+now=now+.2; hooks.KeyPress(p,IN_USE); now=now+.03; S.InputTick(s,now)
+check(not s.quick and not hooks.PlayerSwitchWeapon(p,p.held,w),'E exits')
+local function stance()
+    check(not s.quick and S.Use(s,'quick',now) and s.quick and p.held:GetClass()==C.hands,'manual re-arm')
+end
+stance()
 check(hooks.PlayerCanPickupWeapon(p,gun)==false and hooks.PlayerCanPickupWeapon(a,w)==false,'loadout')
 local radio=weapon(p,'weapon_walkie_talkie','slam')
 local mine=weapon(p,'weapon_claymore','slam'); mine.Category='Weapons - Explosive'
@@ -182,17 +214,26 @@ end
 switch(med); switch(food)
 check(a.hits==0,'utility draw')
 switch(gun); check(a.hits==1 and a.region==1,'one draw, one head hit')
-switch(weapon(a,'knife','melee')); switch(weapon(a,'axe','melee')); switch(weapon(a,'frag','grenade'))
-check(a.hits==4 and w:Clip1()==2 and not s.cd.quick,'consecutive draws without cooldown')
+w:Step_HolsterDeploy(now)
+check(not s.quick and w:GetDeploy()==0 and w:CanUse() and p.held==w,'native sync quick')
+switch(weapon(a,'ignored','melee'))
+check(a.hits==1,'one reaction only')
+for _,kind in ipairs({'knife','axe','grenade'}) do
+    stance()
+    switch(weapon(a,kind,kind=='grenade' and 'grenade' or 'melee'))
+    check(not s.quick and p.held==w,'auto off '..kind)
+end
+check(a.hits==4 and w:Clip1()==2 and not s.cd.quick,'consecutive activations without cooldown')
+stance()
 blocked=true; switch(gun); blocked=false
-check(a.hits==4,'wall')
+check(a.hits==4 and s.quick,'wall keeps stance')
 BZ.WOU.owners[a]={}; BZ.WOU.BeforeShot=yes
 switch(weapon(a,'blocked','gun'))
-check(a.hits==4 and w:Clip1()==2,'WOU refusal')
+check(a.hits==4 and w:Clip1()==2 and not s.quick,'WOU refusal after draw')
 BZ.WOU.owners={}
-switch(gun); switch(weapon(a,'last','gun')); switch(gun)
+stance(); switch(gun); stance(); switch(weapon(a,'last','gun')); switch(gun)
 check(a.hits==6 and S.Rounds(w)==0 and p.held==w,'empty')
-check(S.Use(s,'ricochet',now) and s.waiting and not S.Use(s,'ricochet',now),'arm once')
+check(not S.Use(s,'ricochet',now) and not s.cd.ricochet and s.refusal=='empty drum','reject empty no cooldown')
 check(w:Clip1()==0 and w:CanReload(),'no instant refill')
 local function reload()
     if fixture then
@@ -203,7 +244,8 @@ local function reload()
     else w:InsertAmmo() end
 end
 reload()
-check(S.Rounds(w)==6 and w:Clip1()==6 and s.special==6 and not s.waiting,'reload')
+check(S.Rounds(w)==6 and w:Clip1()==6 and s.special==0,'reload without carryover')
+check(S.Use(s,'ricochet',now) and s.special==6 and not s.cd.ricochet,'six active no cooldown')
 cmds.hg_insertbullet(p); cmds.hg_insertbullet(a)
 check(removed==1,'no single chamber exchange for owner')
 net.Receivers.unload_ammo=function() local ok=w:CanUse(); return ok end
@@ -214,7 +256,11 @@ local function fire()
     if fixture then w.PrimaryShoot=native.PrimaryShoot; BZNativeDrumShot(w)
     else assert(S.Spend(w)); w:FireBullet() end
 end
-for i=1,6 do fire() end
+for i=1,6 do
+    fire()
+    check(s.special==6-i and (i==6 and s.cd.ricochet==now+40 or i<6 and not s.cd.ricochet),'last charge cooldown '..i)
+end
+check(not S.Use(s,'ricochet',now),'no restacking in cooldown')
 check(#shots==6 and s.special==0 and S.Rounds(w)==0,'exactly six physical shots')
 local function face(v,delta)
     return {Hit=true,HitWorld=true,HitNormal=-v,Normal=v,HitPos=Vector(20,0,0),StartPos=Vector(),Fraction=delta or .5,MatType=1}
@@ -244,34 +290,127 @@ S.BulletTick(s,now)
 check(not next(s.bullets) and s.reasons.time>=4,'five second deadline')
 reload()
 now=now+41
+-- A partially used cylinder is refilled in place, including the case
+-- where the first chamber is now ordinary and a later chamber is special.
+for n=1,6 do
+    now=now+41
+    for i=1,6-n do fire() end
+    check(S.Rounds(w)==n and S.Use(s,'ricochet',now) and s.special==n,'charge '..n)
+    local chargedAt=now
+    now=now+180
+    check(not S.Use(s,'ricochet',now) and s.special==n and (s.cd.ricochet or 0)<chargedAt,'no timeout or stacking')
+    if n<6 then
+        reload()
+        check(S.Rounds(w)==6 and s.special==n,'new rounds plain')
+        w:ShiftDrum(n)
+        local ordinary=w.normal or 0
+        for i=1,6-n do fire() end
+        check(w.normal==ordinary+6-n and s.special==n,'spin and fire unmarked first')
+    end
+    local prev=#shots
+    for i=1,n do
+        fire()
+        check(#shots==prev+i and s.special==n-i,'exact charge order')
+    end
+    check(s.cd.ricochet==now+40,'last special spent')
+    now=now+.2; reload()
+    check(s.special==0 and not S.Use(s,'ricochet',now),'refill no charges')
+    S.ClearBullets(s)
+end
+now=now+41
 check(S.Use(s,'ricochet',now) and s.special==6,'full drum')
 fire(); now=now+.2; reload()
-check(s.special==0 and S.Rounds(w)==6,'partial reload never extends')
+check(s.special==5 and S.Rounds(w)==6 and s.mask==31,'partial reload preserves old only')
+stance()
 a.held=gun; a.pos=Vector(-11500,0,0); target=p
-blocked=true; S.Scan(now); check(p.turns==0,'rear wall')
+blocked=true; S.Scan(now); check(p.turns==0 and s.quick,'rear wall')
 blocked=false; S.Scan(now); S.Scan(now)
-check(p.turns==1 and S.Rounds(w)==6,'sniper one turn no shot')
+check(p.turns==1 and S.Rounds(w)==6 and not s.quick and w:CanUse(),'sniper one turn no shot')
 target=nil; S.Scan(now); target=p; S.Scan(now)
-check(p.turns==2,'new aim episode')
+check(p.turns==1,'no auto re-arm')
+stance(); S.Scan(now); check(p.turns==2 and not s.quick,'sniper re-arm')
 a.held=weapon(a,'axe','melee'); a.pos=Vector(92,0,0); target=a
-S.Scan(now); check(p.turns==2,'stationary melee')
+stance(); S.Scan(now); check(p.turns==2 and s.quick,'stationary melee')
 a.vel=Vector(-90,0,0); S.Scan(now); S.Scan(now)
-check(p.turns==3 and w:Clip1()==6,'closing melee once')
+check(p.turns==3 and w:Clip1()==6 and not s.quick,'closing melee once')
 a.vel=Vector(); S.Scan(now)
-now=now+C.idle+1; S.Inventory(s,now)
-check(p.held~=w,'idle holster')
+now=now+120; S.Inventory(s,now)
+check(p.held==w and s.special==5,'no idle holster')
 local dropped
-hg.drop=function(q,item) dropped=item; item.owner=nil end
+local pending={}
+hg.drop=function(q,item,_,velocity)
+    dropped=item
+    if not fixture then item.owner=nil; return end
+    isentity=IsValid; ishgweapon=yes
+    q.GetNWFloat=function() return 0 end; q.LocalEyeAngles=q.EyeAngles
+    item.SetOwner=function(self,owner) self.owner=owner end
+    local old=timer.Simple
+    timer.Simple=function(delay,cb) assert(delay==0); pending[#pending+1]=cb end
+    BZNativeDrop(q,item,nil,velocity)
+    timer.Simple=old
+end
+local function release()
+    if not fixture then return end
+    check(#pending==1,'one hg.drop queued')
+    table.remove(pending,1)()
+    check(dropped.init and dropped.IsSpawned and not dropped.owner,'native original released')
+end
 a.held=gun; anatomy=2
-check(not S.Use(s,'disarm',now) and not dropped and S.Rounds(w)==6,'covered hand, torso rejected')
-anatomy=5
-check(S.Use(s,'disarm',now) and dropped==gun and a.region==5 and S.Rounds(w)==5,'immediate disarm')
+blocked=true
+check(not S.Use(s,'disarm',now) and not dropped and S.Rounds(w)==6 and not s.cd.disarm,'wall/no cost')
+blocked=false
+local hits=a.hits
+gun.deploy=now+1
+check(S.Use(s,'disarm',now) and dropped==gun and S.Rounds(w)==5 and a.hits==hits and s.special==4,'covered hand, visible draw, no torso damage')
+release()
+now=now+21; anatomy=5
+a.held=weapon(a,'knife','melee')
+stance()
+check(S.Use(s,'disarm',now) and dropped==a.held and a.hits==hits+1 and a.region==5 and S.Rounds(w)==4
+    and s.special==3 and not s.quick and p.held==w,'melee disarm from empty hands ends stance')
+release()
 now=now+21; a.pos=Vector(22000,0,0)
 local frag=weapon(a,'grenade','grenade'); a.held=frag
 frag.ENT='grenade'; frag.ReadyToThrow=true; frag.SpoonTime=now-2
 local thrown=0
+local projectile
 function frag:Throw(speed,fuse) assert(speed==0 and fuse==self.SpoonTime and not self.ReadyToThrow); thrown=thrown+1 end
-check(S.Use(s,'disarm',now) and thrown==1 and not frag.valid and S.Rounds(w)==4,'long-range live grenade')
+if fixture then
+    ents={Create=function(cls)
+        assert(cls==frag.ENT)
+        thrown=thrown+1
+        projectile=stubs({valid=true,GetPhysicsObject=function(self) return self end,
+            SetVelocity=function(self,v) self.velocity=v end})
+        return projectile
+    end}
+    frag.lastOwner=a; frag.Throw=BZNativeGrenadeThrow; frag.ThrowAdd=noop
+    frag.GetEyeTrace=function() return nil,nil,a:GetBoneMatrix(1) end
+    frag.GetAngles=Angle; a.IsOnGround=no
+end
+check(S.Use(s,'disarm',now) and thrown==1 and not frag.valid and S.Rounds(w)==3,'long-range live grenade')
+if fixture then
+    check(projectile.timer==frag.SpoonTime and projectile.owner==a and projectile.velocity:Length()==0,'native original fuse and attribution')
+end
+now=now+21; target=nil
+local side=person(200); side.pos=Vector(200,145,0); side.held=weapon(side,'axe','melee')
+a.pos=Vector(1200,180,0); a.held=weapon(a,'pistol','gun')
+local hideCenter=false
+physical=function(tr)
+    local e=tr.endpos.x>900 and a or side
+    return {Entity=not (hideCenter and e==a) and e,HitPos=tr.endpos,HitGroup=5,HitBox=5}
+end
+check(S.Use(s,'disarm',now) and dropped==a.held,'center outranks distance')
+release()
+now=now+21; hideCenter=true; a.held=weapon(a,'another','gun')
+local lookup=side.LookupBone; side.LookupBone=function() return nil end
+check(S.Use(s,'disarm',now) and dropped==side.held,'hidden center skipped, peripheral missing wrist')
+release()
+side.LookupBone=lookup; physical=nil; side.live=false
+check(s.cd.ricochet==now+40 and s.special==0 and S.Rounds(w)==1,'last scripted charge starts cooldown')
+now=now+42; reload()
+for i=1,3 do fire() end
+stance(); check(S.Use(s,'ricochet',now) and s.quick and s.special==3,'charge while in stance')
+packets.bz_schultz_cycle(0,p); check(s.choice==2 and s.quick and s.special==3,'cycle keeps effects')
 local bomb,changes
 ents={Create=function(class)
     assert(class=='ent_hg_grenade_pipebomb')
@@ -283,14 +422,14 @@ ents={Create=function(class)
     return bomb
 end}
 target=nil; a.pos=Vector(0,125,0); b.pos=Vector(-1500,0,0)
-interact={valid=true}
+interact={valid=true,IsPlayer=no}
 hooks.KeyPress(p,IN_USE); now=now+.03; S.InputTick(s,now)
 check(not s.bomb,'native door priority')
 interact=nil
 hooks.KeyPress(p,IN_USE); hooks.PlayerUse(p,{}); now=now+.03; S.InputTick(s,now)
 check(not s.bomb,'native PlayerUse priority')
 hooks.KeyPress(p,IN_USE); now=now+.03; S.InputTick(s,now)
-check(IsValid(s.bomb) and bomb.timer==now and not S.Use(s,'pipe',now),'native bomb and cooldown')
+check(s.quick and s.special==3 and IsValid(s.bomb) and bomb.timer==now and not S.Use(s,'pipe',now),'native bomb and cooldown')
 S.BombTick(s,now); check(changes==1,'no steering')
 local function contact()
     now=now+.12
@@ -307,7 +446,7 @@ bomb.Exploded=true; S.BombTick(s,now)
 check(not s.bomb and not S.Use(s,'pipe',now),'native dud clears charge but keeps cooldown')
 now=now+41
 check(S.Use(s,'pipe',now),'single charge recovers')
-packets.bz_schultz_cycle(0,p); check(s.choice==2,'cycle')
+packets.bz_schultz_cycle(0,p); check(s.choice==3 and s.quick and s.special==3,'cycle')
 p.organism.otrub=true
 S.Inventory(s,now)
 check(S.owners[p] and not S.Free(p,now) and p.live,'no forced death')
@@ -318,9 +457,27 @@ check(not hooks.Fake and not hooks.HG_OnOtrub and not hooks.DoPlayerDeath and no
 local old=S.owners[b]
 check(S.Rounds(old.gun)==6 and old.choice==1 and not next(old.cd),'owner isolation')
 target=nil; now=now+41
-check(S.Use(s,'ricochet',now) and s.waiting,'new pending activation')
+check(S.Use(s,'quick',now) and not s.quick,'exit for manual shot')
+p:SelectWeapon(C.class); now=now+2; w:Step_HolsterDeploy(now)
 reload(); fire()
 local live=shots[#shots]
+-- Multiple owners sharing the same potential attacker must not multiply
+-- the number of muzzle rays. Simulate a crowded scene, then tear it down.
+local group={}
+for i=1,6 do
+    local actor=person(i*300)
+    check(S.Apply(actor) and S.Use(S.owners[actor],'quick',now),'concurrent stance')
+    group[#group+1]=actor
+end
+for i=1,48 do
+    local actor=person(-i*100)
+    actor.held=weapon(actor,'test','gun')
+    group[#group+1]=actor
+end
+traces=0; S.Scan(now)
+check(traces==C.budget,'single scan budget across six active stances')
+for _,actor in ipairs(group) do hooks.PlayerDisconnected(actor) end
+check(S.owners[p]==s and S.owners[b]==old and not next(s.observed or {}),'no cross-owner reset')
 p.live=false; hooks.PlayerDeath(p)
 check(live.Removed and not next(s.bullets),'in-flight cleanup')
 check(not S.owners[p] and S.owners[b] and not w.valid and not bomb.valid,'ordinary death, separate owner')
@@ -328,4 +485,4 @@ hooks.PlayerDisconnected(b)
 check(not next(S.owners) and S.Apply(a),'disconnect and fresh grant')
 hooks.ZB_EndRound()
 check(not next(S.owners) and not hooks.Tick and cmds.hg_insertbullet==nativeInsert,'cleanup')
-print('SCHULTZ FORM I checks',count,fixture and '(Z-City revolver, reload, Arm and PhysBullet source / mocked engine)' or '(mock)')
+print('SCHULTZ FORM I checks',count,fixture and '(Z-City Deploy, revolver, reload, drop, Throw, Arm and PhysBullet source / mocked engine)' or '(mock)')
