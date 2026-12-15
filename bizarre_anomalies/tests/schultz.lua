@@ -232,17 +232,21 @@ local function switch(held)
 end
 switch(med); switch(food)
 check(a.hits==0,'utility draw')
+a.pos=Vector(-150,0,0)
 switch(gun); S.Scan(now)
-check(s.quick and p.held~=w and a.hits==0 and not s.assist,'unpointed gun draw does nothing')
-switch(weapon(a,'blade','melee')); check(a.hits==1 and a.region==1,'one melee draw, one head hit')
-w:Step_HolsterDeploy(now)
-check(not s.quick and w:GetDeploy()==0 and w:CanUse() and p.held==w,'native sync quick')
+check(s.quick and p.held~=w and a.hits==0 and not s.assist,'unseen unpointed rear draw does nothing')
+a.pos=Vector(150,185,0)
+S.Draws(now); check(s.quick and a.hits==0,'already drawn weapon entering screen is not a draw')
+switch(food); switch(gun); S.Scan(now)
+check(a.hits==1 and a.region==1 and S.Rounds(w)==5,'visible firearm draw at screen edge: one head hit')
+a.pos=Vector(150,0,0)
+check(not s.quick and p.held:GetClass()==C.hands and not s.assist,'automatic shot without deploying revolver')
 switch(weapon(a,'ignored','melee'))
 check(a.hits==1,'one reaction only')
 for _,kind in ipairs({'knife','axe','grenade'}) do
     stance()
     switch(weapon(a,kind,kind=='grenade' and 'grenade' or 'melee'))
-    check(not s.quick and p.held==w,'auto off '..kind)
+    check(not s.quick and p.held:GetClass()==C.hands,'auto off, holstered '..kind)
 end
 check(a.hits==4 and w:Clip1()==2 and not s.cd.quick,'consecutive activations without cooldown')
 stance()
@@ -253,7 +257,8 @@ switch(weapon(a,'blocked','melee'))
 check(a.hits==4 and w:Clip1()==2 and not s.quick,'WOU refusal after draw')
 BZ.WOU.owners={}
 stance(); switch(weapon(a,'knife','melee')); stance(); switch(weapon(a,'last','melee')); switch(gun)
-check(a.hits==6 and S.Rounds(w)==0 and p.held==w,'empty')
+check(a.hits==6 and S.Rounds(w)==0 and p.held:GetClass()==C.hands,'empty and holstered')
+p:SelectWeapon(C.class); now=now+2; w:Step_HolsterDeploy(now)
 check(not S.Use(s,'ricochet',now) and not s.cd.ricochet and s.refusal=='empty drum','reject empty no cooldown')
 check(w:Clip1()==0 and w:CanReload(),'no instant refill')
 local function reload()
@@ -364,27 +369,32 @@ net.WriteBool=function(v)
 end
 net.WriteEntity=function(q) if sent=='bz_schultz_assist' then which=q end end
 net.Send=function(q) if sent=='bz_schultz_assist' then assert(q==p) end end
+local savedDrum,savedMask,savedSpecial,savedCD=table.Copy(w.Drum),s.mask,s.special,s.cd.ricochet
+local priorHits=a.hits
 blocked=false; S.Scan(now); S.Scan(now)
 check(gun.cache_trace==cache,'preserve native shot cache')
 gun.GetTrace=savedTrace
-check(starts==1 and which==a and S.Rounds(w)==6 and not s.quick and w:CanUse() and p.held==w,'sniper one assist, instant draw, no shot')
+check(starts==1 and which==a and S.Rounds(w)==5 and a.hits==priorHits+1 and not s.quick and w:CanUse() and p.held==w and p.turns==1,'sniper auto shot once, instant draw and turn')
 local deadline=s.assist.ends
 target=nil; S.Scan(now); target=p; S.Scan(now)
 check(starts==1 and s.assist.ends==deadline and not S.Use(s,'quick',now),'no auto re-arm, no extension')
 now=now+.649; S.Track(s,now)
-check(s.assist.target==a and p.turns==0,'same target until expiry, no hard snap')
+check(s.assist.target==a and p.turns==1,'same target until expiry, no extra snap')
 now=now+.0011; S.Track(s,now)
 check(not s.assist,'assist ends after 0.65')
 for i,pos in ipairs({Vector(120,0,0),Vector(0,200,0),Vector(0,-200,0)}) do
     a.pos=pos
     stance(); S.Scan(now)
-    check(starts==1+i and not s.quick and s.assist and S.Rounds(w)==6,'all angles '..i)
+    check(starts==1+i and not s.quick and s.assist and S.Rounds(w)==5-i and a.hits==priorHits+1+i and p.turns==1+i,'automatic shot from all angles '..i)
     blocked=i==1; p.organism.otrub=i==2; a.live=i~=3
     S.Track(s,now)
     check(not s.assist and cancels==i,'cancel on occlusion, unconsciousness, death '..i)
     blocked=false; p.organism.otrub=false; a.live=true; now=now+.2
 end
 net.Start,net.WriteBool,net.Send,net.WriteEntity=oldStart,oldBool,oldSend,oldEntity
+-- Restore the pre-test cylinder for unrelated RICOCHET/disarm regressions.
+w.Drum=savedDrum; w:SetClip1(S.Count(savedDrum)); s.mask=savedMask; s.special=savedSpecial; s.cd.ricochet=savedCD
+S.Sync(s); p.turns=0
 end
 a.held=weapon(a,'axe','melee'); a.pos=Vector(92,0,0); target=a
 stance(); S.Scan(now); check(p.turns==0 and s.quick,'stationary melee')
@@ -557,7 +567,7 @@ local function fake(actor,x)
     actor.FakeRagdoll=rag
     return rag
 end
-local body=fake(enemy,120)
+local body=fake(enemy,-120)
 enemy.pos=Vector(-5000,0,0)
 user.HandsStun=0; enemy.HandsStun=0
 check(S.Apply(user),'new round owner')
@@ -573,13 +583,15 @@ check(S.Use(u,'quick',now),'arm for prone firearm')
 enemy.held=weapon(enemy,'weapon_pistol','gun')
 enemy.held.GetTrace=function() return {},body:GetBoneMatrix(1):GetTranslation(),Angle() end
 S.Draws(now)
-check(u.quick and S.Rounds(rev)==6,'rag firearm draw alone')
+check(u.quick and S.Rounds(rev)==6,'unseen rag firearm draw alone')
+body.pos=Vector(120,0,0)
 physical=function(tr)
     if tr.start.x==120 then return {Hit=true,HitPos=tr.endpos,Entity=user} end
     return headTrace(tr)
 end
-check(S.React(u,'instinct',enemy,now) and u.assist.target==enemy and not u.quick and S.Rounds(rev)==6 and body.hits==0,'actual rag muzzle, no auto shot')
+check(S.React(u,'instinct',enemy,now) and u.assist.target==enemy and not u.quick and S.Rounds(rev)==5 and body.hits==1,'actual rag muzzle, auto shot')
 now=now+.66; S.Track(u,now)
+rev:InsertAmmo(); body.hits=0
 physical=headTrace
 for _,kind in ipairs({'knife','melee','grenade','bomb'}) do
     enemy.held=weapon(enemy,C.hands)
@@ -589,7 +601,7 @@ for _,kind in ipairs({'knife','melee','grenade','bomb'}) do
     if kind=='bomb' then enemy.held=nil; enemy.ActiveWeapon=item else enemy.held=item end
     now=now+.2
     S.Draws(now); S.Draws(now)
-    check(not u.quick and S.Rounds(rev)==prior-1 and body.hits==7-prior and rev:GetDeploy()==0,'rag head and cost '..kind)
+    check(not u.quick and S.Rounds(rev)==prior-1 and body.hits==7-prior and user.held:GetClass()==C.hands,'rag head and cost, holstered '..kind)
 end
 check(S.Use(u,'quick',now),'arm before fall')
 local prone=fake(user,260)

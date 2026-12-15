@@ -129,7 +129,7 @@ for _,res in ipairs(sizes) do
         end
     end
 end
-packet('turn',42); assert(p.angle==42)
+packet('turn',42,false); assert(p.angle==42)
 assert(not events.PlayerButtonDown)
 local id='BZ.Schultz.Response'
 local bind=all.PlayerBindPress[id]
@@ -180,8 +180,9 @@ do
     local command={GetViewAngles=function() return {p=view.p,y=view.y} end,SetViewAngles=function(_,v) view=v end}
     local wall=false
     util.TraceLine=function() return {Hit=true,Entity=not wall and a or nil} end
+    packet('turn',43,true); assert(p.angle==43 and triggered==1)
     packet('assist',true,a,now)
-    assert(triggered==0 and events[id])
+    assert(triggered==1 and events[id])
     events[id](command)
     assert(triggered==1 and view.p>0 and view.p<5 and math.abs(math.AngleDifference(yaw,view.y))<15)
     packet('assist',true,a,now)
@@ -193,11 +194,12 @@ do
     assert(not events[id] and view==final and triggered==1,'no snap back, no restart')
     packet('assist',true,a,now-.6501)
     assert(not events[id],'duplicate start rejected')
+    packet('turn',44,true)
     packet('assist',true,a,now); events[id](command)
     wall=true; events[id](command); assert(not events[id] and triggered==2)
     now=now+1; wall=false
     packet('assist',true,a,now); packet('assist',false)
-    assert(not events[id] and triggered==2,'veto before first frame is quiet')
+    assert(not events[id] and triggered==2,'assist without a confirmed turn is quiet')
     now=now+1; packet('assist',true,a,now)
     p.organism={otrub=true}; events[id](command)
     assert(not events[id] and triggered==2)

@@ -29,12 +29,8 @@ local function follow(cmd)
     end
     local tr=util.TraceLine({start=src,endpos=pos,mask=MASK_SHOT,filter=filter})
     if tr.StartSolid or tr.AllSolid or tr.Hit and tr.Entity~=body then return stop() end
-    -- Play on the very first valid camera command, never on a stance or
-    -- deploy packet. The preloaded one-shot has its level baked into the WAV.
-    if not window.started then
-        window.started=now
-        surface.PlaySound(C.triggerSound)
-    end
+    -- The immediate owner-only turn packet already played the cue.
+    if not window.started then window.started=now end
     local rate=now-window.started<.14 and 34 or 18
     local dt=math.min(.05,FrameTime())
     local aim=(pos-src):Angle()

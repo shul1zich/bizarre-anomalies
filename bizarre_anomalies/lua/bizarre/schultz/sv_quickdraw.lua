@@ -24,9 +24,22 @@ function S.Muzzle(p,w)
     end
     return target,src,tr
 end
+-- Use the full rectangular view, including its corners, instead of a
+-- narrow dot-product cone. The server already receives the screen aspect.
 local function front(s,a)
-    local delta=BZ.Body(a):WorldSpaceCenter()-s.p:EyePos()
-    return delta:LengthSqr()<=C.drawRange^2 and s.p:GetAimVector():Dot(delta:GetNormalized())>=.65
+    local p,body=s.p,BZ.Body(a)
+    local src,aim,angles=p:EyePos(),p:GetAimVector(),p:EyeAngles()
+    local fov=p:GetFOV()
+    local height=math.tan(math.rad(math.Clamp(fov>0 and fov or 90,1,150)*.5))*.75
+    local width=height*(s.aspect or 16/9)
+    local right,up=angles:Right(),angles:Up()
+    local function onScreen(pos)
+        local d=pos-src
+        local depth=aim:Dot(d)
+        return depth>0 and d:LengthSqr()<=C.range^2
+            and math.abs(d:Dot(right))<=depth*width and math.abs(d:Dot(up))<=depth*height
+    end
+    return onScreen(body:WorldSpaceCenter()) or onScreen(S.BonePoint(body,'Head1') or body:WorldSpaceCenter())
 end
 S.active.quick=function(s)
     if s.assist then return S.Reject(s,'already charged') end
@@ -74,18 +87,25 @@ function S.React(s,id,a,t,confirmed)
     if not kind then return S.Reject(s,'target unarmed') end
     if id=='instinct' then
         if kind~='gun' or (confirmed~=s.p and S.Muzzle(a,w)~=s.p) then return S.Reject(s,'muzzle off target') end
-        if not S.Torso(s,a) then return S.Reject(s,'torso blocked') end
-        if s.six or s.p.organism.rarmamputated or not S.Draw(s,t) then return false end
+        local shot,why=S.Anatomy(s,a,'Head1')
+        -- An exposed torso is a valid counter-shot if cover hides the head.
+        shot=shot or S.Torso(s,a)
+        if not shot then return S.Reject(s,why or 'line of sight blocked') end
         s.threat=a; s.reaction=id
-        s.assist={target=a,ends=t+C.assistTime}
-        net.Start('bz_schultz_assist')
-        net.WriteBool(true)
-        net.WriteEntity(a)
-        net.WriteFloat(t)
-        net.Send(s.p)
+        if not S.Precise(s,a,shot,t,nil,'instinct') then return false end
+        -- The shot is immediate. Preserve the existing short follow-up
+        -- aim window only if the opponent survives the reaction.
+        if S.Live(a) and S.Free(s.p,t) and S.Personal(s.p,s.gun) and S.Torso(s,a) then
+            s.assist={target=a,ends=t+C.assistTime}
+            net.Start('bz_schultz_assist')
+            net.WriteBool(true)
+            net.WriteEntity(a)
+            net.WriteFloat(t)
+            net.Send(s.p)
+        end
         return true
     end
-    if kind=='gun' then return S.Reject(s,'requires muzzle contact') end
+    if id=='approach' and kind~='melee' then return S.Reject(s,'requires melee approach') end
     if id=='quick' and not front(s,a) then return S.Reject(s,'outside draw cone') end
     local shot,why=S.Anatomy(s,a,'Head1')
     if not shot then return S.Reject(s,why) end
@@ -95,7 +115,7 @@ function S.React(s,id,a,t,confirmed)
         S.Sync(s)
         return S.Reject(s,'six charged')
     end
-    if id=='quick' then return S.Precise(s,a,shot,t) end
+    if id=='quick' then return S.Precise(s,a,shot,t,nil,'quick') end
     if not S.Draw(s,t) then return false end
     S.Turn(s,shot)
     return true
@@ -109,7 +129,7 @@ function S.Draws(t)
             if s.quick and a~=p then
                 local old=s.observed[a]
                 s.observed[a]=w or false
-                if old~=nil and old~=w and (kind=='melee' or kind=='explosive') and front(s,a) then
+                if old~=nil and old~=(w or false) and kind and front(s,a) then
                     S.React(s,'quick',a,t)
                 end
             end

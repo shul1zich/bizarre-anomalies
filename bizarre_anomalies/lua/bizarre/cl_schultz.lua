@@ -104,8 +104,11 @@ net.Receive('bz_schultz_blood',function()
     if C.cues.blood~='' then cue('sound/'..C.cues.blood,.4) end
 end)
 net.Receive('bz_schultz_turn',function()
-    local a=net.ReadAngle()
-    if state and IsValid(LocalPlayer()) then LocalPlayer():SetEyeAngles(a) end
+    local a,trigger=net.ReadAngle(),net.ReadBool()
+    if state and IsValid(LocalPlayer()) then
+        LocalPlayer():SetEyeAngles(a)
+        if trigger then surface.PlaySound(C.triggerSound) end
+    end
 end)
 local function send(id)
     if not state or not LocalPlayer():Alive() or gui.IsGameUIVisible() or vgui.CursorVisible() then return end

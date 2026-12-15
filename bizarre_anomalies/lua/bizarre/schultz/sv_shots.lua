@@ -48,21 +48,22 @@ function S.Anatomy(s,a,part)
     end
     return shot
 end
-function S.Turn(s,shot)
+function S.Turn(s,shot,trigger)
     local a=shot.dir:Angle()
     s.p:SetEyeAngles(a)
-    net.Start('bz_schultz_turn'); net.WriteAngle(a); net.Send(s.p)
+    net.Start('bz_schultz_turn'); net.WriteAngle(a); net.WriteBool(trigger==true); net.Send(s.p)
 end
-function S.ShotFlash(s,shot)
+function S.ShotFlash(s,shot,holstered)
     local w,p=s.gun,s.p
     -- GetTrace(true,...,true) returns just pos and angle in Z-City.
-    local ok,src=pcall(w.GetTrace,w,true,nil,nil,true)
-    if BZ.Body(p)~=p then src=shot.src
+    local ok,src
+    if not holstered then ok,src=pcall(w.GetTrace,w,true,nil,nil,true) end
+    if holstered or BZ.Body(p)~=p then src=shot.src
     elseif not ok or not isvector(src) or src:DistToSqr(shot.src)>96^2 then
         src=bonePoint(p,'R_Hand') or p:WorldSpaceCenter()
     end
     local fx=EffectData()
-    fx:SetOrigin(src); fx:SetAngles((shot.tr.HitPos-src):Angle()); fx:SetScale(1); fx:SetEntity(w)
+    fx:SetOrigin(src); fx:SetAngles((shot.tr.HitPos-src):Angle()); fx:SetScale(1); fx:SetEntity(holstered and p or w)
     util.Effect('MuzzleFlash',fx,true,true)
     sound.Play(w.Primary.Sound[1],src,90,100,1)
     w.shooanim=w.ShootAnimMul
@@ -117,12 +118,22 @@ function S.ShotTick(s,t)
         if IsValid(phys) then phys:AddVelocity(k.dir) end
     end
 end
-function S.Precise(s,a,shot,t,held)
+function S.Precise(s,a,shot,t,held,reaction)
     local p,w=s.p,s.gun
     if s.six then return S.Reject(s,'six charged') end
     if not S.Control(p,t) or p.organism.rarmamputated then return S.Reject(s,'control unavailable') end
     if S.Rounds(w)==0 then return S.Reject(s,'empty drum') end
-    if not S.Draw(s,t) then return S.Reject(s,'drawing or reloading') end
+    local holstered=reaction=='quick'
+    if holstered then
+        -- Visible draw: fire the old localized shot without selecting the
+        -- revolver even for a frame. The real drum remains authoritative.
+        local hands=p:GetActiveWeapon()
+        if not S.Personal(p,w) or w.reload or not IsValid(hands) or hands:GetClass()~=C.hands then
+            return S.Reject(s,'drawing or reloading')
+        end
+        s.quick=false; s.observed=nil; s.reloadRequest=nil
+        S.Sync(s)
+    elseif not S.Draw(s,t) then return S.Reject(s,'drawing or reloading') end
     if BZ.Body(p)~=p then
         local hand=bonePoint(BZ.Body(p),'R_Hand')
         if not hand then return S.Reject(s,'control unavailable') end
@@ -146,7 +157,8 @@ function S.Precise(s,a,shot,t,held)
     w.BZShotSpecial=nil -- ShiftDrum consumed this scripted round.
     w.Primary.Next=t+w.Primary.Wait
     w:SetNextPrimaryFire(w.Primary.Next)
-    S.ShotFlash(s,shot)
+    if reaction=='instinct' then S.Turn(s,shot,true) end
+    S.ShotFlash(s,shot,holstered)
     if shot.disarmOnly then
         drop(s,a,held,t)
         return true
