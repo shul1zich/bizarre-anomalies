@@ -75,10 +75,11 @@ end
 function S.Charged(mask,i)
     return math.floor(mask/2^(i-1))%2==1
 end
-function S.Align(mask,d,step)
+function S.Align(mask,d,step,size)
+    size=size or 6
     local result,n=0,0
-    for i=1,6 do
-        if d[i]==1 and S.Charged(mask,(i-1+step)%6+1) then
+    for i=1,size do
+        if d[i]==1 and S.Charged(mask,(i-1+step)%size+1) then
             result=result+2^(i-1)
             n=n+1
         end

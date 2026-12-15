@@ -19,7 +19,7 @@ local function open(catalog)
     local refreshBtn=vgui.Create('DButton',left); refreshBtn:Dock(BOTTOM); refreshBtn:SetText('Обновить список'); refreshBtn.DoClick=function() click(); refresh() end; refresh()
     local function send(kind,id,stop,options)
         local p=selected()
-        if kind<2 and (not IsValid(p) or (not p:Alive() and not (kind==1 and id=='mandom' and BZ.AnomalyActive(p,id)))) then status:SetText('Выбери живого игрока.'); surface.PlaySound('buttons/button10.wav'); return end
+        if kind<2 and (not IsValid(p) or (not p:Alive() and not (kind==1 and (id=='mandom' or id=='schultz_ii') and BZ.AnomalyActive(p,id)))) then status:SetText('Выбери живого игрока.'); surface.PlaySound('buttons/button10.wav'); return end
         if (frame.BZNextAction or 0)>RealTime() then return end; frame.BZNextAction=RealTime()+0.4; click()
         net.Start('bz_admin_action'); net.WriteUInt(kind,2); net.WriteString(id); net.WriteEntity(IsValid(p) and p or NULL)
         if kind==2 then

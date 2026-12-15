@@ -53,65 +53,72 @@ net.Receive('bz_schultz_assist',function()
     hook.Add('CreateMove',id,follow)
 end)
 
-local function alt()
-    return active and IsValid(LocalPlayer()) and LocalPlayer():Alive() and input.IsKeyDown(KEY_LALT)
-        and not gui.IsGameUIVisible() and not vgui.CursorVisible()
-end
-local function selectSlot(p,bind,pressed,code)
-    if p~=LocalPlayer() or not alt() then return end
-    if code~=MOUSE_WHEEL_UP and code~=MOUSE_WHEEL_DOWN and bind~='invnext' and bind~='invprev' then return end
-    if pressed~=false then
-        -- Respect physical wheel direction even with reversed inventory binds.
-        local up=code==MOUSE_WHEEL_UP or (code~=MOUSE_WHEEL_DOWN and bind=='invprev')
-        net.Start('bz_schultz_cycle')
-        net.WriteBool(up)
-        net.SendToServer()
+function S.NewWheel(id,channel,cleanup)
+    local active
+    local function alt()
+        return active and IsValid(LocalPlayer()) and LocalPlayer():Alive() and input.IsKeyDown(KEY_LALT)
+            and not gui.IsGameUIVisible() and not vgui.CursorVisible()
     end
-    return true
-end
-local function consume(cmd)
-    if cmd:GetMouseWheel()~=0 and alt() then cmd:SetMouseWheel(0) end
-end
--- Z-City's selector can consume the bind before another hook sees it,
--- and optics reads raw wheel edges even when the bind returned true.
--- Guard only its named handlers for the lifetime of the local grant.
-local guards={}
-local function guard(event,name,bypass)
-    local old=(hook.GetTable()[event] or {})[name]
-    if not old then return end
-    local function wrapped(...)
-        if bypass(...) then
-            if event=='PlayerBindPress' then return true end
+    local function selectSlot(p,bind,pressed,code)
+        if p~=LocalPlayer() or not alt() then return end
+        if code~=MOUSE_WHEEL_UP and code~=MOUSE_WHEEL_DOWN and bind~='invnext' and bind~='invprev' then return end
+        if pressed~=false then
+            -- Respect physical wheel direction even with reversed inventory binds.
+            local up=code==MOUSE_WHEEL_UP or (code~=MOUSE_WHEEL_DOWN and bind=='invprev')
+            net.Start(channel)
+            net.WriteBool(up)
+            net.SendToServer()
+        end
+        return true
+    end
+    local function consume(cmd)
+        if cmd:GetMouseWheel()~=0 and alt() then cmd:SetMouseWheel(0) end
+    end
+    -- Z-City's selector can consume the bind before another hook sees it,
+    -- and optics reads raw wheel edges even when the bind returned true.
+    -- Guard only its named handlers for the lifetime of the local grant.
+    local guards={}
+    local function guard(event,name,bypass)
+        local old=(hook.GetTable()[event] or {})[name]
+        if not old then return end
+        local function wrapped(...)
+            if bypass(...) then
+                if event=='PlayerBindPress' then return true end
+                return
+            end
+            return old(...)
+        end
+        guards[#guards+1]=function()
+            if (hook.GetTable()[event] or {})[name]==wrapped then hook.Add(event,name,old) end
+        end
+        hook.Add(event,name,wrapped)
+    end
+    return function(enabled)
+        if enabled==active then return end
+        active=enabled
+        if not enabled then
+            if cleanup then cleanup() end
+            hook.Remove('PlayerBindPress',id)
+            hook.Remove('CreateMove',id..'.Wheel')
+            for _,restore in ipairs(guards) do restore() end
+            guards={}
             return
         end
-        return old(...)
+        hook.Add('PlayerBindPress',id,selectSlot)
+        hook.Add('CreateMove',id..'.Wheel',consume)
+        guard('PlayerBindPress','WeaponSelector_PlayerBindPress',selectSlot)
+        guard('HG.InputMouseApply','ChangeZoom',function(tbl)
+            if alt() and (input.WasMousePressed(MOUSE_WHEEL_UP) or input.WasMousePressed(MOUSE_WHEEL_DOWN)) then
+                consume(tbl.cmd)
+                return true
+            end
+        end)
     end
-    guards[#guards+1]=function()
-        if (hook.GetTable()[event] or {})[name]==wrapped then hook.Add(event,name,old) end
-    end
-    hook.Add(event,name,wrapped)
 end
+local wheel=S.NewWheel(id,'bz_schultz_cycle',function() stop(); lastStart=nil end)
 function S.Response(enabled)
-    if enabled==active then return end
     active=enabled
-    if not enabled then
-        stop()
-        lastStart=nil
-        hook.Remove('PlayerBindPress',id)
-        hook.Remove('CreateMove',id..'.Wheel')
-        for _,restore in ipairs(guards) do restore() end
-        guards={}
-        return
-    end
-    hook.Add('PlayerBindPress',id,selectSlot)
-    hook.Add('CreateMove',id..'.Wheel',consume)
-    guard('PlayerBindPress','WeaponSelector_PlayerBindPress',selectSlot)
-    guard('HG.InputMouseApply','ChangeZoom',function(tbl)
-        if alt() and (input.WasMousePressed(MOUSE_WHEEL_UP) or input.WasMousePressed(MOUSE_WHEEL_DOWN)) then
-            consume(tbl.cmd)
-            return true
-        end
-    end)
+    wheel(enabled)
 end
 
 -- Pick one report per listener, including clients without mounted WFA.

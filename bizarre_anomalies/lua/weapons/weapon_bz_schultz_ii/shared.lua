@@ -1,0 +1,80 @@
+SWEP.Base='weapon_revolverequiem'
+SWEP.PrintName='SCHULTZ II • REQUIEM'
+SWEP.Category='Bizarre Anomalies'
+SWEP.Spawnable=false
+SWEP.AdminSpawnable=false
+SWEP.NoDrop=true
+SWEP.bigNoDrop=true
+SWEP.DontUsePhysBullets=true
+SWEP.BZVirtualReserve=true
+SWEP.AutoSwitchTo=false
+SWEP.CooldownDeploy=.012
+SWEP.RecoilMul=.04
+SWEP.addSprayMul=.035
+SWEP.AnimShootMul=.12
+SWEP.AnimShootHandMul=.12
+SWEP.SprayRand={Angle(-.01,-.01,0),Angle(-.01,.01,0)}
+SWEP.CantFireFromCollision=true
+function SWEP:ShouldDropOnDie() return false end
+
+function SWEP:RevolverPostInit()
+    self.PenetrationMultiplier=BZ.Revenant.C.penetrationMultiplier
+end
+function SWEP:CanReload()
+    return self:Clip1()<5 and weapons.GetStored('weapon_bz_schultz').CanReload(self)
+end
+function SWEP:CanUse()
+    if SERVER and net.Receivers and net.Receivers.unload_ammo then
+        local caller=debug.getinfo(2,'f')
+        if caller and caller.func==net.Receivers.unload_ammo then return false end
+    end
+    return weapons.GetStored('homigrad_base').CanUse(self)
+end
+function SWEP:InsertAmmo()
+    local R=BZ.Revenant
+    local p=self:GetOwner()
+    if not IsValid(p) or not p:Alive() or SERVER and not R.Personal(p,self) then return end
+    if SERVER then R.Align(R.owners[p]) end
+    self.Drum={1,1,1,1,1}
+    self:SetClip1(5)
+    if SERVER then R.Commit(R.owners[p]) end
+end
+
+-- Keep WFA's rotation and animation, including an empty chamber advancing.
+function SWEP:ShiftDrum(n)
+    local R=BZ.Revenant
+    local s=SERVER and R.owners[self:GetOwner()]
+    local mask=s and s.mask or self:GetNWInt('BZ.R.Mask',0)
+    self.BZRRound=self.Drum[1]==-1 and BZ.Schultz.Charged(mask,1)
+    weapons.GetStored(R.C.base).ShiftDrum(self,n)
+    if s and s.gun==self then
+        R.Align(s,math.max(1,math.Round(n%5)))
+        self:SendDrum()
+        R.Sync(s)
+    end
+end
+function SWEP:Shoot(override)
+    local R=BZ.Revenant
+    local p=self:GetOwner()
+    if SERVER then
+        local s=R.owners[p]
+        if not R.Personal(p,self) or s.quick or not BZ.Schultz.Control(p,CurTime()) or p.organism.rarmamputated then return false end
+        if BZ.Schultz.Charged(s.mask,1) and BZ.Body(p)~=p then
+            self.BZRPose=BZ.Schultz.ChargedPose(s)
+            if not self.BZRPose then return false end
+        end
+    end
+    local fired=weapons.GetStored(R.C.base).Shoot(self,override)
+    self.BZRPose=nil
+    return fired
+end
+function SWEP:FireBullet()
+    local charged=self.BZRRound
+    self.BZRRound=nil
+    if charged then
+        if SERVER then BZ.Schultz.FireSpecial(BZ.Revenant.owners[self:GetOwner()],self.BZRPose,BZ.Revenant.C.ammo) end
+        return
+    end
+    self.PenetrationMultiplier=BZ.Revenant.C.penetrationMultiplier
+    return weapons.GetStored('homigrad_base').FireBullet(self)
+end

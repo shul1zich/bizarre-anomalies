@@ -15,6 +15,10 @@ local function nearby(s,src)
     table.sort(candidates,function(a,b) return a.dist<b.dist end)
     s.bombTarget=nil
     for i=1,math.min(#candidates,C.bombCandidates) do
+        if s.budget then
+            if s.budget.candidates<=0 then break end
+            s.budget.candidates=s.budget.candidates-1
+        end
         local c=candidates[i]
         for _,pt in ipairs({c.pos,c.body==c.p and c.p:EyePos() or c.body:GetPos()}) do
             local tr=util.TraceLine({start=src,endpos=pt,filter=s.bomb,mask=MASK_SHOT})
@@ -46,7 +50,7 @@ function S.BombTick(s,t)
         -- owns the charge and must not retain this player's callback.
         if IsValid(s.bomb) then s.bomb.PhysicsCollide=s.metal end
         s.bomb=nil; s.metal=nil; s.contact=nil
-        S.Sync(s)
+        if not s.budget then S.Sync(s) end
         return
     end
     local hit=s.contact
@@ -59,11 +63,11 @@ function S.BombTick(s,t)
     s.bounces=s.bounces+1
     phys:SetVelocity(S.Bounce(hit.v,hit.n,dir,s.bounces))
 end
-S.active.pipe=function(s,t)
+function S.ThrowPipe(s,t,direction)
     if IsValid(s.bomb) then return S.Reject(s,'bomb active') end
     local p=s.p
     local body=BZ.Body(p)
-    local src,dir=p:EyePos(),p:GetAimVector()
+    local src,dir=p:EyePos(),direction or p:GetAimVector()
     if body~=p then
         src=S.BonePoint(body,p.organism.rarmamputated and 'L_Hand' or 'R_Hand')
         if not src then return S.Reject(s,'throw blocked') end
@@ -102,3 +106,4 @@ S.active.pipe=function(s,t)
     end
     return true
 end
+S.active.pipe=function(s,t) return S.ThrowPipe(s,t) end

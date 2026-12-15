@@ -23,7 +23,7 @@ end
 
 function W.Gun(w)
     return IsValid(w) and (w.ishgweapon or w.Base=='homigrad_base' or (weapons.IsBasedOn and weapons.IsBasedOn(w:GetClass(),'homigrad_base')))
-        and (w:GetClass():sub(1,10)~='weapon_bz_' or w:GetClass()=='weapon_bz_schultz') and not w.ismelee2 and isfunction(w.Shoot) and isfunction(w.FireBullet)
+        and (w:GetClass():sub(1,10)~='weapon_bz_' or w:GetClass()=='weapon_bz_schultz' or w:GetClass()=='weapon_bz_schultz_ii') and not w.ismelee2 and isfunction(w.Shoot) and isfunction(w.FireBullet)
 end
 
 local function direct(from,target,start,point)

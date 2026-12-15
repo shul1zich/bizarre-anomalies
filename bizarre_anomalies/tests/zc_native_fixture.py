@@ -1,5 +1,5 @@
 """Extract the exact relevant GLua methods from a local Z-City checkout.
-Usage: python tests/zc_native_fixture.py /path/to/Z-City-main /tmp/zc_fixture.lua [path/to/weapon_ptrs.lua]
+Usage: python tests/zc_native_fixture.py /path/to/Z-City-main /tmp/zc_fixture.lua [path/to/weapon_ptrs.lua [path/to/weapon_revolverequiem.lua]]
 Run from addon directory: BZ_ZCITY_FIXTURE=/tmp/zc_fixture.lua texlua tests/wou.lua
 This is a targeted API-contract regression, NOT a full GMod execution.
 """
@@ -128,5 +128,20 @@ chunks.append('function BZNativeDispatch(SWEP,ENTITY,visual)\nlocal Splash,Impac
               +glua(bullet[bullet.index('local allowedMats'):bullet.index('hg.callbackBullet = callbackBullet')])
               +'\nhg.bulletHit=bulletHit\n'
               +glua(extract(bullet,'SWEP:FireBullet'))+'\n'+glua(extract(bullet,'SWEP:PostFireBullet'))+'\nend')
+
+if len(sys.argv)>4:
+    requiem=Path(sys.argv[4]).read_text(encoding="utf-8-sig")
+    for marker in ('SWEP.Base = "homigrad_base"', 'SWEP.Primary.ClipSize = 5', 'SWEP.Primary.Ammo = "12.7x55 mm"'):
+        assert marker in requiem
+    chunks.append('BZRequiem={}\ndo local SWEP=BZRequiem')
+    for name in ('Shoot','ShiftDrum','GetDrum','InitializePost','RevolverPostInit','InsertAmmo'):
+        chunks.append(glua(extract(requiem,'SWEP:'+name)))
+    chunks.append(glua(extract(requiem.replace('\n\tfunction SWEP:SendDrum()', '\nfunction SWEP:SendDrum()')
+                              .replace('self:SetNWString("drum",stringythingy)\n\tend','self:SetNWString("drum",stringythingy)\nend'),
+                              'SWEP:SendDrum')))
+    chunks.append('end')
+    charge=ammos.split('name = "12.7x55 mm"',1)[1].split('BulletSettings = {',1)[1].split('}',1)[0]
+    chunks.append('BZRequiemAmmo={'+','.join(k+'='+re.search(r'\b'+k+r'\s*=\s*([0-9.]+)',charge)[1]
+                  for k in ('Damage','Force','Speed','Penetration','Diameter'))+'}')
 
 Path(sys.argv[2]).write_text('\n\n'.join(chunks)+'\n',encoding='utf-8')

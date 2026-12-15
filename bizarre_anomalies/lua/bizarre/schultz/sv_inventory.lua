@@ -129,6 +129,7 @@ end)
 local commands,previous,mine
 function S.GuardChambers(on)
     if not on then
+        if next(S.owners) or BZ.Revenant and next(BZ.Revenant.owners) then return end
         if commands and commands.hg_insertbullet==mine then commands.hg_insertbullet=previous end
         commands,previous,mine=nil,nil,nil
         return
@@ -139,7 +140,10 @@ function S.GuardChambers(on)
     local old=list.hg_insertbullet
     commands,previous=list,old
     mine=function(p,...)
-        if IsValid(p) and S.Personal(p,p:GetActiveWeapon()) then return end
+        if IsValid(p) then
+            local w=p:GetActiveWeapon()
+            if S.Personal(p,w) or BZ.Revenant and BZ.Revenant.Personal(p,w) then return end
+        end
         return old(p,...)
     end
     commands.hg_insertbullet=mine

@@ -265,3 +265,50 @@ packet('state',0); hud(); assert(not next(labels))
 assert(not events['BZ.Schultz.Hawk'] and not events.PostDrawTranslucentRenderables)
 assert(not actions.bz_schultz_menu)
 print('SCHULTZ HUD bounds, labels and non-overlap at 9 sizes / '..layouts..' mocked layouts, ALT wheel, timed assist, owner cue, B32 prediction, fallback audio, BLOOD HUNTER cleanup')
+
+-- Separate reliable channel, wheel guards, native Q menu and funeral card.
+function math.Round(x) return math.floor(x+.5) end
+hg={radialOptions={}}
+include('bizarre/sh_revenant.lua')
+include('bizarre/cl_revenant.lua')
+local function revenant(slot,death,active,mask,cd)
+    data={true,slot,active,death,mask,cd,cd,1,1,-1,0,1}
+    receive.bz_rev_state()
+    assert(#data==0)
+end
+local seen=0
+for _,pair in ipairs(sizes) do
+    width,height=pair[1],pair[2]
+    for slot=1,3 do
+        for _,cd in ipairs({0,now+30}) do
+            revenant(slot,0,cd==0,cd==0 and 1 or 0,cd)
+            hud()
+            assert(labels['SCHULTZ II'] and labels[BZ.Revenant.C.names[BZ.Revenant.C.order[slot]]])
+            seen=seen+1
+        end
+    end
+    revenant(2,now+3,false,0,0)
+    hud()
+    assert(labels['REINCARNATION'] and labels['3.0'])
+    events.radialOptions()
+    assert(#hg.radialOptions==0)
+    seen=seen+1
+end
+revenant(1,0,true,0,0)
+events.radialOptions()
+assert(#hg.radialOptions==1 and hg.radialOptions[1][2]:find('REINCARNATION'))
+hg.radialOptions[1][1]()
+assert(sent=='bz_rev_return')
+alt=true
+assert(events.PlayerBindPress(p,'invnext',true,MOUSE_WHEEL_DOWN) and sent=='bz_rev_cycle')
+data={true,victim,false,{p=0,y=0},now+.6}
+receive.bz_rev_assist()
+assert(triggered==3 and events['BZ.Revenant'])
+now=now+.61
+events['BZ.Revenant']({})
+assert(not events['BZ.Revenant'])
+data={false}
+receive.bz_rev_state()
+assert(not events.radialOptions and not all.HUDPaint['BZ.Revenant'])
+assert(all.PlayerBindPress.WeaponSelector_PlayerBindPress==selector and all['HG.InputMouseApply'].ChangeZoom==optics)
+print('REVENANT HUD + countdown',seen,'mock layouts, private Q action, ALT wheel, camera and cleanup')

@@ -21,6 +21,7 @@ function BZ.RegisterEvent(id,title,description,options,start,stop)
     if not isfunction(start) or not isfunction(stop) then return false end
     return register('event',id,title,{description=description,options=options,start=start,reset=stop})
 end
+if BZ.Revenant then BZ.RegisterAnomaly('schultz_ii','13 — SCHULTZ II · THE REVENANT',BZ.Revenant.Apply,BZ.Revenant.Remove,BZ.Revenant.Reset) end
 if BZ.Schultz then BZ.RegisterAnomaly('schultz','12 — SCHULTZ',BZ.Schultz.Apply,BZ.Schultz.Remove,BZ.Schultz.Reset) end
 BZ.RegisterWeapon(BZ.ErasureConfig.Class,'10 — TIME ERASURE',BZ.Erasure.Give,BZ.Erasure.Reset)
 if BZ.WOU and BZ.WOU.Give then BZ.RegisterWeapon(BZ.WOUConfig.Class,'11 — WONDER OF U',BZ.WOU.Give,BZ.WOU.Reset) end
@@ -101,7 +102,7 @@ net.Receive('bz_admin_action',function(_,p)
     local kind,id,target=net.ReadUInt(2),net.ReadString(),net.ReadEntity()
     if #id>128 then return end
     if kind==3 then local success=BZ.ResetAllAnomalies(); reply(p,success and 'Все эффекты сброшены.' or 'Часть эффектов не сброшена. Проверь консоль.',success); return end
-    if kind~=2 and (not IsValid(target) or not target:IsPlayer() or (not target:Alive() and not (kind==1 and id=='mandom' and BZ.AnomalyActive(target,id)))) then reply(p,'Выбери живого игрока.'); return end
+    if kind~=2 and (not IsValid(target) or not target:IsPlayer() or (not target:Alive() and not (kind==1 and (id=='mandom' or id=='schultz_ii') and BZ.AnomalyActive(target,id)))) then reply(p,'Выбери живого игрока.'); return end
     local ok,result,msg
     if kind==0 then
         if not A.weapon[id] then reply(p,'Оружие не зарегистрировано в BZR.'); return end

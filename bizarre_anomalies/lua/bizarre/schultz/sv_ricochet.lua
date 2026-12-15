@@ -100,7 +100,8 @@ local function reflect(b,tr,remaining,speed)
     -- the following frame. Only spend the fraction left after the contact.
     return out,math.max(.01,math.min(remaining,after)*(1-tr.Fraction)),after
 end
-function S.FireSpecial(s,pose)
+function S.FireSpecial(s,pose,ammo)
+    ammo=ammo or C.ammo
     -- PrimaryShoot already rotated the real drum and will decrement Clip1.
     local w,p=s.gun,s.p
     local src,dir
@@ -113,8 +114,8 @@ function S.FireSpecial(s,pose)
         if wall.Hit or wall.StartSolid then return S.Reject(s,'muzzle obstructed') end
         src,dir=pos,ang:Forward()
     end
-    local settings=hg.ammotypeshuy[C.ammo].BulletSettings
-    local b={Src=src,Dir=dir,AmmoType=C.ammo,Attacker=p,Inflictor=w,
+    local settings=hg.ammotypeshuy[ammo].BulletSettings
+    local b={Src=src,Dir=dir,AmmoType=ammo,Attacker=p,Inflictor=w,
         TraceFilter={p,w,BZ.Body(p)},Num=1,Speed=settings.Speed,Damage=settings.Damage,
         Force=settings.Force/1.5,Distance=settings.Speed*52.5*C.lifetime*1.2,LifeTime=C.lifetime,
         -- Client uses the stock Hit implementation, which must stop its

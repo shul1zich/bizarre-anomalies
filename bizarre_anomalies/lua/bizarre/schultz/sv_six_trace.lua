@@ -28,15 +28,27 @@ local function start(w,s)
     S.WatchSix()
     return x
 end
+local before
 function S.BeginSix(s,profile)
     local x=start(s.gun,s)
     x.shock=profile.ShockMultiplier or 1
+    -- Continuations are fresh tables. Bind them before the optional
+    -- replacement sees EntityFireBullets, independently of hook ordering.
+    local w=s.gun
+    local native=w.FireLuaBullets
+    x.prior=rawget(w:GetTable(),'FireLuaBullets')
+    x.dispatch=function(self,b,...)
+        if self==w and pending[w]==x and b.AmmoType==C.sixAmmo then before(w,b) end
+        return native(self,b,...)
+    end
+    w.FireLuaBullets=x.dispatch
     return x
 end
 function S.EndSix(w,reason)
     local x=pending[w]
     if not x then return end
     pending[w]=nil
+    if x.s and IsValid(w) and rawget(w:GetTable(),'FireLuaBullets')==x.dispatch then w.FireLuaBullets=x.prior end
     if x.s and IsValid(w) and x.info and w.bullet==x.info then w.bullet=x.previous end
     log(x,'end',reason)
     if not next(pending) then timer.Remove(id); S.WatchSix() end
@@ -48,10 +60,12 @@ local function reference(w)
         return name=='weapon_ptrd' or name=='weapon_ptrs'
     end
 end
-local function before(w,b)
+before=function(w,b)
     if b.AmmoType~=C.sixAmmo then return end
     local x=pending[w]
     if not x or not x.s or b.Attacker~=x.s.p then return end
+    b.DontUsePhysBullets=true
+    if x.info==b then return end
     -- A new segment created after the fall has no Inflictor by default.
     -- Keep native armor and physiology tied to the firing SWEP, not hands.
     x.info=b
@@ -65,10 +79,12 @@ local function before(w,b)
 end
 local function trace(w,data)
     if data.AmmoType~=C.sixAmmo or not data.Trace or not IsValid(w) then return end
-    local b=w.bullet
-    if not b or b.AmmoType~=C.sixAmmo then return end
-    local depth=b.penetrated or 0
     local x=pending[w]
+    -- PostEntityFireBullets reports the actual trace. The transient SWEP
+    -- cache can already be empty or belong to an unrelated shot here.
+    local b=x and x.s and x.info or w.bullet or data
+    if b.AmmoType~=C.sixAmmo then b=data end
+    local depth=b.penetrated or 0
     if reference(w) and (not x or depth==0) then x=start(w) end
     if not x or x.s and data.Attacker~=x.s.p then return end
     local tr=data.Trace
@@ -79,7 +95,7 @@ local function trace(w,data)
     if depth>0 then
         -- Z-City increments penetrated on a bounce as well as a crossing.
         event='continuation'
-        if x.normal and b.Dir:Dot(x.normal)<0 then
+        if x.normal and b.Dir and b.Dir:Dot(x.normal)<0 then
             event='exit'
             if x.s then x.s.crossings=(x.s.crossings or 0)+1 end
         end
@@ -94,6 +110,7 @@ local function trace(w,data)
         'pen',b.Penetration,'callback',b.Callback==hg.bulletHit,'material',tr.MatType,
         'solid',tr.StartSolid,'hit',tr.Entity,tr.HitPos)
     if x.s then
+        if b~=data then w.bullet=b end
         -- Damage and armor must see the real w.bullet for this dispatch.
         -- Do not overwrite another shot's data on the following frame.
         timer.Simple(0,function()
@@ -143,7 +160,7 @@ function S.WatchSix()
     if enabled==watching then return end
     watching=enabled
     if enabled then
-        hook.Add('EntityFireBullets',id,before)
+        hook.Add('EntityFireBullets',id,before,HOOK_HIGH or -1)
         hook.Add('PostEntityFireBullets',id,trace)
         hook.Add(phys,id,physical)
     else

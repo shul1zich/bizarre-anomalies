@@ -800,12 +800,14 @@ local function contact()
 end
 protected=true; contact()
 protected=false; managed=true; contact()
-managed=false; door.GetInternalVariable=yes; contact()
+managed=false
+check(blasts==0,'native door veto and managed doors excluded')
+door.GetInternalVariable=yes; contact()
 door.GetInternalVariable=function(_,name) if name=='m_takedamage' then return 0 end end; contact()
 door.GetInternalVariable=no; door.GetName=function() return 'scripted' end; contact()
-check(blasts==0,'protected, paradox, locked and scripted doors excluded')
+check(blasts==3,'accept Z-City approved named, locked and zero-takedamage doors')
 door.GetName=function() return '' end; contact()
-check(blasts==1,'one allowed door')
+check(blasts==4,'one allowed door')
 now=now+1; watch['BZ.Schultz.Six']()
 check(not next(watch) and not hooks.PostEntityFireBullets,'observer expires')
 rev:InsertAmmo()
@@ -926,3 +928,7 @@ check(S.BloodCount(two)==0 and not next(S.owners) and not hooks.Tick,'round clea
 net.Start,net.Send=previousStart,previousSend
 end
 print('SCHULTZ FORM I checks',count,fixture and '(Z-City Deploy, revolver, reload, drop, Throw, Arm, PhysBullet and medical methods / mocked engine)' or '(mock)')
+dofile('tests/fixtures/revenant.lua')({
+    person=person,weapon=weapon,base=base,packets=packets,commands=cmds,original=nativeInsert,
+    tick=function(dt) now=now+dt end
+})

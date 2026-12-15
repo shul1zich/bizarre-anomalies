@@ -50,17 +50,11 @@ end
 
 function S.SixDoor(p,tr,dir)
     local e=tr.Entity
-    if not IsValid(e) or not hgIsDoor(e) or e:GetNoDraw() or not e:IsSolid()
+    if not IsValid(e) or not hgIsDoor(e) or e:GetNoDraw()
         or BZ.Doors.Manages(e) or BZ.Mandom.IsProtected(e) then return end
-    -- The replacement must be a physical model. Never convert brushwork,
-    -- linked/scripted doors, locked doors or a map's protected fixtures.
-    local class=e:GetClass()
-    if class~='prop_door_rotating' and class~='prop_door' then return end
-    local locked=e:GetInternalVariable('m_bLocked')
-    if e:GetName()~='' or IsValid(e:GetParent()) or IsValid(e:GetOwner())
-        or e.LockedDoor or locked==true or locked==1 or e:GetInternalVariable('m_takedamage')==0
-        or not util.IsValidProp(e:GetModel())
-        or hook.Run('hg_CanDestroyDoor',e,p,tr.HitPos,1,1)==false then return end
+    -- Z-City tests hgIsDoor and hg_CanDestroyDoor. Map names, lock
+    -- state and m_takedamage are not reliable destructibility flags.
+    if hook.Run('hg_CanDestroyDoor',e,p,tr.HitPos,1,1)==false then return end
     hgBlastThatDoor(e,dir*125)
 end
 
@@ -98,6 +92,10 @@ local function native(w,profile)
     for _,key in ipairs(fields) do w[key]=profile[key] end
     -- The .357 override calls SlipWeapon. Neither reference class does.
     w.PostFireBullet=base.PostFireBullet
+    -- Per-shot native opt-out. The optional replacement can skip a target
+    -- behind the wall when it searches backwards through several objects.
+    w.UsePhysBullets=false
+    w.DontUsePhysBullets=true
     local ok,err=pcall(base.FireBullet,w)
     if IsValid(w) then
         w.Primary=primary

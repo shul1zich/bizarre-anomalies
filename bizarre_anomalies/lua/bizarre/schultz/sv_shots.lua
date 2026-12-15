@@ -53,7 +53,7 @@ function S.Turn(s,shot)
     s.p:SetEyeAngles(a)
     net.Start('bz_schultz_turn'); net.WriteAngle(a); net.Send(s.p)
 end
-local function flash(s,shot)
+function S.ShotFlash(s,shot)
     local w,p=s.gun,s.p
     -- GetTrace(true,...,true) returns just pos and angle in Z-City.
     local ok,src=pcall(w.GetTrace,w,true,nil,nil,true)
@@ -146,7 +146,7 @@ function S.Precise(s,a,shot,t,held)
     w.BZShotSpecial=nil -- ShiftDrum consumed this scripted round.
     w.Primary.Next=t+w.Primary.Wait
     w:SetNextPrimaryFire(w.Primary.Next)
-    flash(s,shot)
+    S.ShotFlash(s,shot)
     if shot.disarmOnly then
         drop(s,a,held,t)
         return true

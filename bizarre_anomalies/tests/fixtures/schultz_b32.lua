@@ -156,6 +156,7 @@ return function(t)
             assert(b.Num==1 and b.AmmoType==S.C.sixAmmo and b.Callback==hg.bulletHit)
             assert(not b.Hit and not b.DieOnHit and not b.BZSchultz)
         end
+        if event=='PostEntityFireBullets' and w==rev then w.bullet=nil end
         if t.hooks[event] then t.hooks[event](w,b) end
         if event=='EntityFireBullets' and physicalMode then return BZReplacePhysical(w,b) end
     end
@@ -187,7 +188,7 @@ return function(t)
             assert(rev.Primary==t.ordinary and not rev.bullet and not rev.UsePhysBullets
                 and rev.PostFireBullet==normalPost and not rev.BZShotSix and not rev.BZShotSpecial)
         end
-        assert(results.roots==1 and results.physical==(physicalMode and 1 or 0))
+        assert(results.roots==1 and results.physical==(physicalMode and w~=rev and 1 or 0))
         results.signature=table.concat(results.path,' > ')
         return results
     end
@@ -248,10 +249,20 @@ return function(t)
     run(rev,{{320,332,door,MAT_WOOD}})
     check(t.blastCount()==oldBlast+1,'actual traced door callback once')
     physicalMode=true
-    compare('server replacement / direct',{{380,404,victim,MAT_FLESH}},1)
-    compare('server replacement / wall',near,0)
-    check(diagnostics['weapon_ptrd stop distance'] and diagnostics[rev:GetClass()..' stop distance']
-        and diagnostics[rev:GetClass()..' stop organism'],'replacement logs terminal event')
+    for _,rifle in ipairs({ptrd,ptrs}) do
+        check(run(rifle,{{380,404,victim,MAT_FLESH}}).stop=='organism','native replacement direct')
+        local old=run(rifle,near)
+        check(old.hits==0 and old.stop=='distance','reference reproduces reverse trace failure')
+    end
+    local fixed=run(rev,near)
+    check(fixed.hits==1 and fixed.inf==rev and fixed.physical==0,'SIX keeps native callback with replacement enabled')
+    check(run(rev,{{320,332,world},{360,370,world,MAT_WOOD},{500,510,victim,MAT_FLESH}}).hits==1,
+        'every delayed segment opts out of the replacement')
+    local blasts=t.blastCount()
+    run(rev,{{320,332,door,MAT_WOOD}})
+    check(t.blastCount()==blasts+1,'door without SWEP cache and replacement enabled')
+    check(diagnostics['weapon_ptrd stop distance'] and diagnostics['weapon_ptrd stop organism'],'replacement logs terminal event')
+    printer('[B32 replay] replacement enabled / wall: reference 0, SIX 1, door 1, missing SWEP cache')
     physicalMode=false
     settle()
     S.debug=false
@@ -276,6 +287,42 @@ return function(t)
     check(shots==1 and post==1 and rev:Clip1()==5 and S.Rounds(rev)==5 and rev.bullet.AmmoType==S.C.ammo,
         'normal native shot after SIX, exactly one ordinary chamber spent')
     rev.PostFireBullet=normalPost
+    if BZRequiemAmmo then
+        local first=SWEP
+        SWEP={}
+        include('bizarre/sh_revenant.lua')
+        include('weapons/weapon_bz_schultz_ii/shared.lua')
+        local R=BZ.Revenant
+        local profile={Primary={Ammo=R.C.ammo,Force=70,Damage=70,Spread=0},NumBullet=1}
+        hg.ammotypeshuy[R.C.ammo]={BulletSettings=BZRequiemAmmo}
+        local stock=reference(R.C.base,profile)
+        local personal=reference(R.C.class,profile)
+        personal.FireBullet=SWEP.FireBullet
+        SWEP=first
+        local function replay(w)
+            results={hits=0}
+            p.held=w
+            local pen
+            function hook.Run(event,weapon,b)
+                if event=='EntityFireBullets' then
+                    assert(weapon==w and b.AmmoType==R.C.ammo)
+                    if b.penetrated==0 then pen=b.Penetration end
+                end
+            end
+            t.setTrace(geometry({{320,375,world},{450,475,victim,MAT_FLESH}}))
+            if w==personal then w:FireBullet() else base.FireBullet(w) end
+            flush()
+            return pen,results.hits
+        end
+        local native,stopped=replay(stock)
+        local enhanced,passed=replay(personal)
+        local untouched,again=replay(stock)
+        check(native==untouched and untouched==BZRequiemAmmo.Penetration and
+            enhanced==native*R.C.penetrationMultiplier,'personal FireBullet multiplier and unchanged WFA')
+        check(stopped==0 and passed==1 and again==0,'native callbacks: same test slab, stock vs personal vs stock')
+        print('[REQUIEM replay] Z-City FireBullet + synthetic geometry, target hits',stopped,passed,again)
+        p.held=rev
+    end
     timer.Simple=oldTimer
     hook.Run=oldRun
     plugin.RunHook=oldPluginRun
