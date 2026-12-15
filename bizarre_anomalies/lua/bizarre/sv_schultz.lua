@@ -114,23 +114,33 @@ local function tick()
         if scan then S.Scan(t) end
     end
 end
+local function cleanup(label,fn,...)
+    local ok,err=pcall(fn,...)
+    if not ok then print('[SCHULTZ] cleanup '..label..': '..tostring(err)) end
+end
 function S.Remove(p)
     local s=S.owners[p]
     if not s then return false end
     S.owners[p]=nil
     s.removed=true
-    S.ClearBlood(s)
-    S.EndSix(s.gun,'cleanup')
-    S.ClearBullets(s)
+    -- Isolate addon cleanup failures: a PlayerDeath hook must never abort
+    -- Z-City's remaining death/spectator/physiology handlers.
+    s.quick=false; s.observed=nil; s.assist=nil; s.useTick=nil; s.reloadRequest=nil
+    cleanup('blood',S.ClearBlood,s)
+    cleanup('six',S.EndSix,s.gun,'cleanup')
+    cleanup('bullets',S.ClearBullets,s)
     if IsValid(s.bomb) then
-        if s.bomb.snd then s.bomb:StopLoopingSound(s.bomb.snd) end
-        s.bomb:Remove()
+        cleanup('bomb sound',function() if s.bomb.snd then s.bomb:StopLoopingSound(s.bomb.snd) end end)
+        cleanup('bomb',function() if IsValid(s.bomb) then s.bomb:Remove() end end)
     end
-    S.CleanGun(s)
-    S.Undress(s)
-    if IsValid(p) then BZ.SetAnomalyActive(p,'schultz',false); S.Sync(s) end
+    cleanup('gun',S.CleanGun,s)
+    cleanup('appearance',S.Undress,s)
+    if IsValid(p) then
+        cleanup('status',BZ.SetAnomalyActive,p,'schultz',false)
+        cleanup('client',S.Sync,s)
+    end
     if not next(S.owners) then
-        S.GuardChambers(false)
+        cleanup('chambers',S.GuardChambers,false)
         hook.Remove('Tick','BZ.Schultz')
         nextScan=0
     end
@@ -155,17 +165,19 @@ function S.Apply(p)
     return true
 end
 local function gone(p)
-    S.ForgetBlood(p)
+    cleanup('forget blood',S.ForgetBlood,p)
     S.Remove(p)
     for _,s in pairs(S.owners) do
         if s.observed then s.observed[p]=nil end
-        if s.assist and s.assist.target==p then S.EndAssist(s) end
+        if s.assist and s.assist.target==p then cleanup('end assist',S.EndAssist,s) end
         if s.threat==p then s.threat=nil end
         if s.bombTarget==p then s.bombTarget=nil end
     end
 end
 hook.Add('PlayerDeath','BZ.Schultz',gone)
 hook.Add('PlayerSilentDeath','BZ.Schultz',gone)
+-- Do not keep a stale FORM I grant if a native respawn follows an interrupted death.
+hook.Add('PlayerSpawn','BZ.Schultz',function(p) if S.owners[p] then gone(p) end end)
 hook.Add('PlayerDisconnected','BZ.Schultz',gone)
 for _,id in ipairs({'PreCleanupMap','PostCleanupMap','ShutDown','ZB_EndRound','ZB_PreRoundStart','OnReloaded'}) do
     hook.Add(id,'BZ.Schultz',S.Reset)

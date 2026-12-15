@@ -157,7 +157,6 @@ function S.Precise(s,a,shot,t,held,reaction)
     w.BZShotSpecial=nil -- ShiftDrum consumed this scripted round.
     w.Primary.Next=t+w.Primary.Wait
     w:SetNextPrimaryFire(w.Primary.Next)
-    if reaction=='instinct' then S.Turn(s,shot,true) end
     S.ShotFlash(s,shot,holstered)
     if shot.disarmOnly then
         drop(s,a,held,t)

@@ -7,8 +7,9 @@ util.PrecacheSound(C.triggerSound)
 local function stop()
     window=nil
     hook.Remove('CreateMove',id)
+    hook.Remove('HG.InputMouseApply',id)
 end
-local function follow(cmd)
+local function follow(cmd,tbl)
     local p=LocalPlayer()
     local a=window.target
     local now=CurTime()
@@ -29,16 +30,17 @@ local function follow(cmd)
     end
     local tr=util.TraceLine({start=src,endpos=pos,mask=MASK_SHOT,filter=filter})
     if tr.StartSolid or tr.AllSolid or tr.Hit and tr.Entity~=body then return stop() end
-    -- The immediate owner-only turn packet already played the cue.
+    -- The turn packet snaps immediately; also write through the native
+    -- camera path so Z-City's cool-camera state cannot undo the turn.
     if not window.started then window.started=now end
-    local rate=now-window.started<.14 and 34 or 18
-    local dt=math.min(.05,FrameTime())
     local aim=(pos-src):Angle()
-    local view=cmd:GetViewAngles()
-    local k=1-math.exp(-rate*dt)
-    view.p=math.Clamp(view.p+math.AngleDifference(aim.p,view.p)*k,-89,89)
-    view.y=math.NormalizeAngle(view.y+math.AngleDifference(aim.y,view.y)*k)
-    cmd:SetViewAngles(view)
+    aim.p=math.Clamp(aim.p,-89,89)
+    aim.y=math.NormalizeAngle(aim.y)
+    if tbl then
+        tbl.angle=aim
+        tbl.override_angle=true
+    end
+    cmd:SetViewAngles(aim)
 end
 net.Receive('bz_schultz_assist',function()
     if not net.ReadBool() then return stop() end
@@ -47,6 +49,9 @@ net.Receive('bz_schultz_assist',function()
     lastStart=start
     window={target=target,ends=CurTime()+C.assistTime}
     hook.Add('CreateMove',id,follow)
+    hook.Add('HG.InputMouseApply',id,function(tbl)
+        if window and tbl.cmd then follow(tbl.cmd,tbl) end
+    end)
 end)
 
 function S.NewWheel(id,channel,cleanup)

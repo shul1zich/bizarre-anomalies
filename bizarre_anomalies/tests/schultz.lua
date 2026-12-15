@@ -374,7 +374,7 @@ local priorHits=a.hits
 blocked=false; S.Scan(now); S.Scan(now)
 check(gun.cache_trace==cache,'preserve native shot cache')
 gun.GetTrace=savedTrace
-check(starts==1 and which==a and S.Rounds(w)==5 and a.hits==priorHits+1 and not s.quick and w:CanUse() and p.held==w and p.turns==1,'sniper auto shot once, instant draw and turn')
+check(starts==1 and which==a and S.Rounds(w)==6 and a.hits==priorHits and not s.quick and w:CanUse() and p.held==w and p.turns==1,'sniper instant draw and turn, no automatic shot')
 local deadline=s.assist.ends
 target=nil; S.Scan(now); target=p; S.Scan(now)
 check(starts==1 and s.assist.ends==deadline and not S.Use(s,'quick',now),'no auto re-arm, no extension')
@@ -385,7 +385,7 @@ check(not s.assist,'assist ends after 0.65')
 for i,pos in ipairs({Vector(120,0,0),Vector(0,200,0),Vector(0,-200,0)}) do
     a.pos=pos
     stance(); S.Scan(now)
-    check(starts==1+i and not s.quick and s.assist and S.Rounds(w)==5-i and a.hits==priorHits+1+i and p.turns==1+i,'automatic shot from all angles '..i)
+    check(starts==1+i and not s.quick and s.assist and S.Rounds(w)==6 and a.hits==priorHits and p.turns==1+i,'automatic aim without shot from all angles '..i)
     blocked=i==1; p.organism.otrub=i==2; a.live=i~=3
     S.Track(s,now)
     check(not s.assist and cancels==i,'cancel on occlusion, unconsciousness, death '..i)
@@ -545,7 +545,12 @@ traces=0; S.Scan(now)
 check(traces==C.budget,'single scan budget across six active stances')
 for _,actor in ipairs(group) do hooks.PlayerDisconnected(actor) end
 check(S.owners[p]==s and S.owners[b]==old and not next(s.observed or {}),'no cross-owner reset')
-p.live=false; hooks.PlayerDeath(p)
+p.live=false
+local originalClearBlood=S.ClearBlood
+S.ClearBlood=function() error('injected cleanup failure') end
+local okDeath,deathErr=pcall(hooks.PlayerDeath,p)
+S.ClearBlood=originalClearBlood
+check(okDeath,'death cleanup must not interrupt native hook chain: '..tostring(deathErr))
 check(live.Removed and not next(s.bullets),'in-flight cleanup')
 check(not S.owners[p] and S.owners[b] and not w.valid and not bomb.valid,'ordinary death, separate owner')
 p.organism.analgesia=.13; hooks.Tick()
@@ -589,7 +594,7 @@ physical=function(tr)
     if tr.start.x==120 then return {Hit=true,HitPos=tr.endpos,Entity=user} end
     return headTrace(tr)
 end
-check(S.React(u,'instinct',enemy,now) and u.assist.target==enemy and not u.quick and S.Rounds(rev)==5 and body.hits==1,'actual rag muzzle, auto shot')
+check(S.React(u,'instinct',enemy,now) and u.assist.target==enemy and not u.quick and S.Rounds(rev)==6 and body.hits==0,'actual rag muzzle, auto aim without shot')
 now=now+.66; S.Track(u,now)
 rev:InsertAmmo(); body.hits=0
 physical=headTrace
