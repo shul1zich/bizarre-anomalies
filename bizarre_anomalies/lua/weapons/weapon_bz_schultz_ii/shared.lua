@@ -58,7 +58,7 @@ function SWEP:Shoot(override)
     local p=self:GetOwner()
     if SERVER then
         local s=R.owners[p]
-        if not R.Personal(p,self) or s.quick or not BZ.Schultz.Control(p,CurTime()) or p.organism.rarmamputated then return false end
+        if not R.Personal(p,self) or s.quick or s.souls and s.souls.index or not BZ.Schultz.Control(p,CurTime()) or p.organism.rarmamputated then return false end
         if BZ.Schultz.Charged(s.mask,1) and BZ.Body(p)~=p then
             self.BZRPose=BZ.Schultz.ChargedPose(s)
             if not self.BZRPose then return false end
@@ -72,9 +72,24 @@ function SWEP:FireBullet()
     local charged=self.BZRRound
     self.BZRRound=nil
     if charged then
-        if SERVER then BZ.Schultz.FireSpecial(BZ.Revenant.owners[self:GetOwner()],self.BZRPose,BZ.Revenant.C.ammo) end
+        if SERVER then
+            local R=BZ.Revenant
+            local s=R.owners[self:GetOwner()]
+            if s and BZ.Schultz.FireSpecial(s,self.BZRPose,R.C.ammo) then R.Confirmed(s) end
+        end
         return
     end
-    self.PenetrationMultiplier=BZ.Revenant.C.penetrationMultiplier
-    return weapons.GetStored('homigrad_base').FireBullet(self)
+    local R=BZ.Revenant
+    local silenced=SERVER and BZ.Suppressed(self:GetOwner()) or CLIENT and R.silenced
+    self.PenetrationMultiplier=silenced and 1 or R.C.penetrationMultiplier
+    local s=SERVER and R.owners[self:GetOwner()]
+    if s then s.firing=true end
+    local result=weapons.GetStored('homigrad_base').FireBullet(self)
+    if s then
+        s.firing=nil
+        local point=s.confirmed
+        s.confirmed=nil
+        if point then R.Confirmed(s,point) end
+    end
+    return result
 end

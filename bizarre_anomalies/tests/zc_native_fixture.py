@@ -18,6 +18,18 @@ def glua(s):
     s=s.replace('!=','~=').replace('!','not ')
     return s
 chunks=[glua(extract(base,'SWEP:'+n)) for n in ('Shoot','PrimaryAttack','PrimaryShoot','Draw')]
+classes=(z/'homigrad/playerclass/sh_tier_0.lua').read_text(encoding='utf-8-sig')
+chunks.append('BZPlayerMeta={}\ndo local PlayerMeta=BZPlayerMeta\nlocal classList=player and player.classList or {}\nBZClasses=classList\nlocal meta\n'+
+              extract(classes,'PlayerMeta:GetPlayerClass')+'\n'+extract(re.sub(r'\) *--[^\n]*',')',classes),'PlayerMeta:PlayerClassEvent')+'\nend')
+server_classes=(z/'homigrad/playerclass/sv_tier_0.lua').read_text(encoding='utf-8-sig')
+chunks.append('do local Player=BZPlayerMeta local classList=BZClasses\n'+extract(server_classes,'Player:SetPlayerClass')+'\nend')
+# Replay the synchronous native spawn window with a test Player:Spawn
+# dispatching our hook. The remainder of FakeUp restores the old loadout.
+fake=(z/'homigrad/fake/sv_tier_0.lua').read_text(encoding='utf-8-sig')
+up=extract(fake,'hg.FakeUp')
+window=up[up.index('OverrideSpawn = true'):up.index('ply:Spawn()')+len('ply:Spawn()')]
+assert 'hg.OverrideSpawn(ply)' in window and 'OverrideSpawn = nil' in up[up.index('ply:Spawn()'):]
+chunks.append('function BZNativeFakeSpawn(ply)\nlocal hg={}\n'+extract(fake,'hg.OverrideSpawn')+'\n'+glua(window)+'\nOverrideSpawn = nil\nend')
 bullet=(z/'weapons/homigrad_base/sh_bullet.lua').read_text(encoding='utf-8-sig')
 trace=glua(extract(bullet,'SWEP:GetTrace')).replace('function SWEP:GetTrace(', 'function BZNativeTrace(self,')
 chunks.append('local tr = {}\nlocal util_TraceLine = util.TraceLine\n'+trace)

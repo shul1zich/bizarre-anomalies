@@ -102,6 +102,11 @@ local p,q,out=actor(0),actor(100),actor(800)
 local originalEye=q.eye
 assert(not next(t)); assert(E.Give(p)); local w=p.weapon
 p.flash=true; p.fakecd=3
+if os.getenv('BZ_FORM_I_ONLY')~='1' then
+    BZ.Suppressed=function(a) return a==p end
+    assert(not E.Toggle(w) and not E.IsActive(p))
+    BZ.Suppressed=nil
+end
 assert(E.Toggle(w) and E.IsActive(p) and E.IsAffected(q) and not E.IsAffected(out))
 assert(p.material=='NULL' and p.custom and not p.flash and p.fakecd>now)
 local targetPackets,ownerPackets=0,0

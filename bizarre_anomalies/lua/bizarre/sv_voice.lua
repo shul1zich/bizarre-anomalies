@@ -10,6 +10,7 @@ local function validPlayer(p)
         and isnumber(p.organism.blood)
 end
 local function canSpeak(p)
+    if BZ.Suppressed and BZ.Suppressed(p) then return false end
     if not validPlayer(p) then return false end
     local o=p.organism
     return not o.otrub and not o.holdingbreath and type(o.o2)=='table'

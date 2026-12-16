@@ -71,33 +71,43 @@ local function destination(s,d)
     local center=d.center
     local ignore={s.p,d.body}
     local step=up*30
-    for _,r in ipairs(C.rings) do
-        for i=1,16 do
-            local ang=math.rad(i*22.5+d.id*71+d.tries*7)
-            local point=center+Vector(math.cos(ang),math.sin(ang),0)*r
-            local q=util.TraceLine({start=point+up*54,endpos=point-up*112,mask=MASK_PLAYERSOLID,filter=ignore})
-            if q.Hit and not q.StartSolid and not q.HitSky and q.HitNormal.z>=.7 then
-                local pos=q.HitPos+up*2
-                local ray=util.TraceHull({start=center+up*12,endpos=pos+step,mins=Vector(-8,-8,-8),
-                    maxs=Vector(8,8,8),mask=MASK_SOLID_BRUSHONLY,filter=ignore})
-                if not ray.Hit and not ray.StartSolid and R.Space(s.p,pos,ignore) then return pos end
-            end
+    -- Rotate the samples between retries. Spread the search over ticks
+    -- when several bodies expire at once, including the final centre point.
+    local count=#C.rings*8
+    for _=1,16 do
+        if R.searchBudget<=0 then return end
+        R.searchBudget=R.searchBudget-1
+        local k=d.cursor or 0
+        local r=C.rings[math.floor(k/8)+1]
+        d.cursor=(k+1)%count
+        local ang=math.rad(k*45+d.id*71+d.tries*13)
+        local point=center+Vector(math.cos(ang),math.sin(ang),0)*r
+        local q=util.TraceLine({start=point+up*30,endpos=point-up*112,mask=MASK_PLAYERSOLID,filter=ignore})
+        if q.Hit and not q.StartSolid and not q.HitSky and q.HitNormal.z>=.7 then
+            local pos=q.HitPos+up*2
+            local ray=util.TraceHull({start=center+up*12,endpos=pos+step,mins=Vector(-4,-4,-4),
+                maxs=Vector(4,4,4),mask=MASK_SOLID_BRUSHONLY,filter=ignore})
+            if (r==0 or not ray.Hit and not ray.StartSolid) and R.Space(s.p,pos,ignore) then return pos end
         end
-    end
-    -- A sealed room may have no safe destination outside the blast.
-    -- Only consider real player spawn points as an emergency fallback.
-    for _,class in ipairs({'info_player_start','info_player_deathmatch','info_player_counterterrorist','info_player_terrorist'}) do
-        local best,dist
-        for _,e in ipairs(ents.FindByClass(class)) do
-            local pos=e:GetPos()+up*2
-            local n=pos:DistToSqr(center)
-            if n>(C.radius+32)^2 and (not dist or n<dist) and R.Space(s.p,pos,ignore) then best,dist=pos,n end
-        end
-        if best then return best end
+        if d.cursor==0 then d.tries=d.tries+1; return end
     end
 end
+function R.VerifySpawn(s,t)
+    local v,p=s.verify,s.p
+    if not v or not S.Live(p) or s.death or BZ.Body(p)~=p or t>v.ends+.1 then s.verify=nil; return end
+    if t<v.next then return end
+    v.next=t+.08
+    -- Z-City and map hooks may overwrite SetPos after PlayerSpawn.
+    -- Allow normal movement. Recheck the hull before any correction.
+    if p:GetPos():DistToSqr(v.pos)>96^2 then
+        local pos=R.Space(p,v.pos,{p}) and v.pos or destination(s,v)
+        if not pos then return end
+        p:SetPos(pos); p:SetLocalVelocity(vector_origin)
+        v.pos=pos
+    elseif t>=v.ends then s.verify=nil end
+end
 function R.Return(s)
-    if s.death or s.killing or not S.Live(s.p) or not S.Control(s.p,CurTime()) then return false end
+    if BZ.Suppressed(s.p) or s.death or s.killing or not S.Live(s.p) or not S.Control(s.p,CurTime()) then return false end
     s.killing=true
     s.p:Kill()
     s.killing=nil
@@ -108,13 +118,16 @@ net.Receive('bz_rev_return',function(_,p)
     if s then R.Return(s) end
 end)
 function R.Died(p)
+    local denied=BZ.Suppressed(p)
+    R.DropTarget(p,'death')
     local s=R.owners[p]
     if not s or s.death then return end
+    R.Abort(s); R.ClearActors(s); R.ClearBombs(s)
     serial=serial+1
     local body=p.RagdollDeath or p:GetNWEntity('RagdollDeath')
-    s.death={id=serial,body=body,center=IsValid(body) and body:WorldSpaceCenter() or p:GetPos()+up*24,
+    s.death={blocked=denied,id=serial,body=body,center=IsValid(body) and body:WorldSpaceCenter() or p:GetPos()+up*24,
         ends=CurTime()+C.respawn,team=p:Team(),tries=0}
-    s.tap=nil; s.reloadRequest=nil; s.org=nil
+    s.tap=nil; s.reloadRequest=nil; s.org=nil; s.verify=nil
     R.Cancel(s)
     S.ClearBullets(s)
     R.Clean(s)
@@ -160,6 +173,7 @@ local function revive(s,d,pos)
     p:SetViewOffset(up*64); p:SetViewOffsetDucked(up*28)
     p:SetMoveType(MOVETYPE_WALK)
     p:SetPos(pos); p:SetLocalVelocity(vector_origin)
+    s.verify={id=d.id,center=d.center,pos=pos,ends=CurTime()+.32,next=CurTime()+.01,tries=0}
     hg.organism.list[p]=p.organism
     hg.organism.Clear(p.organism)
     hg.CreateInv(p)
@@ -169,22 +183,18 @@ local function revive(s,d,pos)
 end
 function R.LifeTick(s,t)
     local d,p=s.death,s.p
+    if d.blocked and not p:Alive() then return end
     if not p:Alive() then
         if t<d.ends or t<(d.retry or 0) then return end
-        d.retry=t+.5
+        d.retry=t+.08
         if not d.exploded then
-            d.exploded=true
             if IsValid(d.body) then d.center=d.body:WorldSpaceCenter() end
-            local fx=EffectData()
-            fx:SetOrigin(d.center)
-            util.Effect('Explosion',fx,true,true)
-            sound.Play('ambient/explosions/explode_4.wav',d.center,105,90,1)
-            util.BlastDamage(IsValid(d.body) and d.body or p,p,d.center,C.radius,C.blast)
+            if not R.CorpseBlast(s,d.center) then d.retry=t+.5; return end
+            d.exploded=true
             if IsValid(d.body) then d.body:Remove() end
         end
         if s.removed or s.death~=d or not IsValid(p) then return end
         local pos=destination(s,d)
-        d.tries=d.tries+1
         if not pos then return end
         revive(s,d,pos)
     end

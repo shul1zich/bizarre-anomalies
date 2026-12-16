@@ -20,11 +20,31 @@ local function sameHook(fn,wanted,depth,seen,budget)
     return false
 end
 
+-- Compound V wraps the same slot every three seconds. If it loads first,
+-- its next wrap encloses our callback AND its old callback. Recognize only
+-- its named closure. Do not patch the addon or unregister its outer hook.
+local function singlePass(fn)
+    if not THEBOYS or THEBOYS.WrappedDmg~=fn or not debug or not debug.getupvalue then return fn end
+    for i=1,8 do
+        local ok,k,raw=pcall(debug.getupvalue,fn,i)
+        if not ok or not k then break end
+        if k=='orig' and isfunction(raw) then
+            return function(e,d)
+                local outer=THEBOYS and THEBOYS.WrappedDmg
+                if outer and outer~=fn and currentHook()==outer then return raw(e,d) end
+                return fn(e,d)
+            end
+        end
+    end
+    return fn
+end
 local function ensure()
     local original=currentHook()
     if wrapper and sameHook(original,wrapper) then observed=original; waiting=false; return true end
     if not isfunction(original) then waiting=true; return false end
     if wrapper and original==native then hook.Add('EntityTakeDamage',NativeID,wrapper); observed=currentHook(); waiting=false; return true end
+    local previous=original
+    original=singlePass(previous)
     local function rage(e,d)
         local fn=handlers.rage
         if fn then return fn(original,e,d) end
@@ -42,7 +62,9 @@ local function ensure()
     end
     local mine
     mine=function(ent,dmg)
-        if wrapper~=mine then return original(ent,dmg) end
+        if wrapper~=mine or not next(handlers) then return original(ent,dmg) end
+        if BZ.Revenant and next(BZ.Revenant.owners) and BZ.Revenant.OwnBlast(ent,dmg) then return true end
+        if BZ.SuppressionActive and BZ.Suppressed(BZ.PlayerOfBody(ent)) then return original(ent,dmg) end
         if BZ.Mandom and BZ.Mandom.IsProtected(ent) then return true end
         if replay>0 then return rage(ent,dmg) end
         -- Optional lock for already scheduled melee only. Replayed damage has
@@ -66,7 +88,7 @@ local function ensure()
         return evade(ent,dmg)
     end
     if wrapper then rebinds=rebinds+1 end
-    native,wrapper=original,mine; waiting=false
+    native,wrapper=previous,mine; waiting=false
     hook.Add('EntityTakeDamage',NativeID,mine)
     observed=currentHook()
     return true
@@ -81,7 +103,13 @@ function D.Release(id)
     handlers[id]=nil
     if next(handlers) then return end
     timer.Remove(ID)
-    if wrapper and sameHook(currentHook(),wrapper) and isfunction(native) then hook.Add('EntityTakeDamage',NativeID,native) end
+    local top=currentHook()
+    if wrapper and sameHook(top,wrapper) and isfunction(native) then
+        -- Keep a dormant pass-through when the external callback owns
+        -- this slot. A later Acquire can reuse it without growing the chain.
+        if THEBOYS and top==THEBOYS.WrappedDmg then return end
+        hook.Add('EntityTakeDamage',NativeID,native)
+    end
     native,wrapper,observed=nil,nil,nil; waiting=false
 end
 function D.Ready() return ensure() end

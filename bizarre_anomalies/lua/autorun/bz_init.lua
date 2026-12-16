@@ -1,6 +1,10 @@
 if SERVER then
     AddCSLuaFile('bizarre/sh_schultz.lua')
     AddCSLuaFile('bizarre/sh_revenant.lua')
+    AddCSLuaFile('bizarre/revenant/sh_oosd_audio.lua')
+    AddCSLuaFile('bizarre/revenant/sh_actors.lua')
+    AddCSLuaFile('bizarre/revenant/cl_hud.lua')
+    AddCSLuaFile('bizarre/revenant/cl_visions.lua')
     AddCSLuaFile('bizarre/cl_schultz.lua')
     AddCSLuaFile('bizarre/cl_revenant.lua')
     AddCSLuaFile('bizarre/schultz/cl_blood.lua')
@@ -41,6 +45,7 @@ include('bizarre/sh_config.lua')
 include('bizarre/sh_wou.lua')
 include('bizarre/sh_schultz.lua')
 include('bizarre/sh_revenant.lua')
+include('bizarre/revenant/sh_actors.lua')
 if SERVER then
     resource.AddFile(BZ.Schultz.C.grantSound)
     resource.AddFile(BZ.Schultz.C.cycleSound)

@@ -107,8 +107,21 @@ base.FireBullet=function(self)
 end
 hg.PhysBullet.CreateBullet=function(b)
     assert(b.AmmoType==C.ammo and b.Hit and b.DieOnHit)
+    assert(b.LifeTime==10 and b.Penetration==0 and b.NoNetwork and type(b.TraceFilter)=='function')
+    local owner=b.Attacker
+    local prev=rawget(owner,'FakeRagdoll')
+    owner.FakeRagdoll={valid=true}
+    assert(not b.TraceFilter(owner) and not b.TraceFilter(owner.FakeRagdoll))
+    owner.FakeRagdoll=prev
+    b.Pos=Vector(); b.Vel=Vector(1000,0,0)
+    b.SetVelocity=function(self,v) self.Vel=v end
+    local _,_,speed=b:Hit({HitWorld=true,HitNormal=Vector(-1,0,0),HitPos=Vector(5),StartPos=Vector(),Fraction=.5},1000,1000)
+    assert(speed==990 and b.Vel.x<0 and b.bzHits==1 and not b.PenetratingMaterial)
     reflections=reflections+1
-    b.Removed=true; b:PostRemove()
+    b.Die=function(self) self.Removed=true end
+    b:Hit({Entity={valid=true,BZRedirected=true}},1000,1000)
+    assert(b.Removed and b.bzReason=='redirect' and b.bzHits==1)
+    b:PostRemove()
 end
 local p,a,b,f=actor(0),actor(120),actor(350),actor(520)
 local target,blocked,unsafe,kicking
@@ -121,29 +134,37 @@ util.TraceLine=function(q)
 end
 MASK_PLAYERSOLID=999; MASK_SOLID_BRUSHONLY=998
 util.TraceHull=function(q)
-    if q.mask==MASK_PLAYERSOLID then return {Hit=unsafe or q.endpos.z<q.start.z,HitNormal=Vector(0,0,1)} end
+    if q.mask==MASK_PLAYERSOLID then return {Hit=unsafe or (q.endpos.x==q.start.x and q.endpos.z<q.start.z-2),HitNormal=Vector(0,0,1)} end
     if not q.mask and kicking then return {Entity=p} end
     return {Hit=false,HitPos=q.endpos}
 end
 local bombs={}
+local lastBlast
 ents={FindByClass=function() return {} end}
 local function sphere() return {p,a,b} end
 ents.FindInSphere=sphere
 ents.Create=function(class)
-    assert(class=='ent_hg_grenade_pipebomb')
+    assert(class=='ent_hg_grenade_pipebomb' or class==C.blastClass)
     local e={valid=true,SetAngles=noop,SetOwner=noop,Spawn=noop,Arm=noop,IsPlayerHolding=no,
         SetPos=function(self,pos) self.pos=pos end,GetPos=function(self) return self.pos end,
         OBBCenter=function() return vector_origin end,Remove=function(self) self.valid=false end,
         GetPhysicsObject=function(self) return self end,SetVelocity=function(self,v) self.velocity=v end,
         Explode=function(self) self.found=ents.FindInSphere(self.pos,6/.01905) end,
         FireLuaBullets=function(self,b) self.fragment=b end}
+    if class==C.blastClass then
+        lastBlast=e
+        e.SetNoDraw=noop; e.SetSolid=noop; e.SetMoveType=noop
+        e.Explode=function(self)
+            assert(self.shouldBoom and not self:PoopBomb())
+            self.Exploded=true; blasts=blasts+1
+        end
+        return e
+    end
     bombs[#bombs+1]=e
     return e
 end
-util.BlastDamage=function(_,att,pos)
-    blasts=blasts+1
-    assert(not att:Alive())
-end
+util.BlastDamage=function() error('must go through native grenade') end
+ents.FindByClass=function() error('no standard spawn fallback') end
 check(S.Apply(f) and R.Apply(p) and R.Apply(b),'both forms and multiple owners')
 local s=R.owners[p]
 local w=s.gun
@@ -247,19 +268,28 @@ if s.special==0 then check(R.Use(s,'ricochet',CurTime()),'recharge before death'
 local at=CurTime()
 t.packets.bz_rev_return(0,p)
 local cycle=s.death
-check(cycle and cycle.ends==at+3 and s.special==0 and s.cd.ricochet==at+10 and not w.valid,'Q death, unspent charges closed')
+check(cycle and cycle.ends==at+2 and s.special==0 and s.cd.ricochet==at+10 and not w.valid,'Q death, unspent charges closed')
 check(not p.RagdollDeath.inventory.Weapons[C.class] and hook.Run('PlayerDeathThink',p)==false,'corpse loot and spawn guard')
-R.Died(p); t.packets.bz_rev_return(0,p); step(2.99)
+R.Died(p); t.packets.bz_rev_return(0,p); step(1.99)
 check(s.death==cycle and blasts==0 and spawns==0 and not p:Alive(),'no duplicate or early revival')
 step(.02)
 check(p:Alive() and s.death==nil and spawns==1 and blasts==1 and s.gun~=w and s.gun:Clip1()==5,'single return')
-check(p.pos:Distance(cycle.center)>C.radius and not cycle.body.valid and s.cd.pipe==pipe and s.cd.ricochet==at+10,'safe distance and cooldowns')
+check(p.pos:Distance(cycle.center)<460 and not cycle.body.valid and s.cd.pipe==pipe and s.cd.ricochet==at+10,'safe distance and cooldowns')
+local correct=p:GetPos()
+p:SetPos(Vector(9999,9999,9999))
+step(.1)
+check(p:GetPos()==correct,'late native position overwrite repaired')
+local debris={AmmoType='Metal Debris'}
+hook.Run('EntityFireBullets',lastBlast,debris)
+check(debris.Filter[2]==p and not debris.Filter[3],'delayed fragments ignore only their returning owner')
+step(.35)
+check(not s.verify,'position guard expires')
 check(not R.Use(s,'pipe',CurTime()) and not R.Use(s,'ricochet',CurTime()),'no death shortcut')
 p:Kill()
 check(s.death.id~=cycle.id,'ordinary new death')
-bombs[2].Exploded=true
+
 R.Remove(p); step(4)
-check(bombs[2].valid and not bombs[2].BZRevenantBlast and not bombs[2].FireLuaBullets,'native pending callback retains entity without custom fields')
+check(not bombs[2].valid and not bombs[3].valid,'unexploded props cleaned on death')
 check(blasts==1 and spawns==1 and not bombs[1].valid and not R.owners[p] and R.owners[b],'administrative cancellation')
 b:Kill()
 hook.Run('ZB_EndRound')
@@ -279,7 +309,7 @@ check(cs.special==0,'tap expired')
 step(.1); hook.Run('KeyPress',c,IN_USE)
 check(cs.special==5 and not cs.tap,'prone ricochet prepared')
 t.packets.bz_rev_cycle(1,c)
-check(cs.choice==1 and cs.special==5,'prone ALT cycle keeps rounds')
+check(cs.choice==4 and cs.special==5,'prone ALT cycle keeps rounds')
 c.FakeRagdoll=nil
 step(.2)
 c:Kill(); d:Kill()
@@ -301,6 +331,170 @@ e:Kill(); e.live=true
 step(.2); step(4)
 check(spawns==count and blasts==2 and R.owners[e].gun:Clip1()==5,'external return cancels explosion')
 R.Reset()
+-- New abilities use real server entry points. Actors, geometry and native
+-- damage delivery are test doubles. These checks do not certify a live map.
+do
+local vecAngle=mt.Angle
+function mt:Angle() local a=vecAngle(self); a.p=a.x; return a end
+local owner,victim,other=actor(410),actor(790),actor(990)
+check(R.Apply(owner) and R.Apply(other),'independent casters')
+local one,two=R.owners[owner],R.owners[other]
+local gun=one.gun
+gun.CanUse=yes; gun.IsWeapon=yes
+owner:SelectWeapon(C.class)
+local oldCreate=ents.Create
+local oldTrace=util.TraceLine
+local oldDamage=DamageInfo
+local function actorEntity()
+    local e={valid=true,GetBodyGroups=function() return {} end,GetMaterials=function() return {} end,
+        GetModel=function() return 'dummy' end,GetPos=function(self) return self.pos end,
+        SetPos=function(self,v) self.pos=v end,WorldSpaceCenter=function(self) return self.pos+Vector(0,0,45) end,
+        GetPhysicsObject=function(self) return self end,GetPhysicsObjectCount=function() return 0 end,
+        LookupBone=no,hp=100,SetHealth=function(self,n) self.hp=n end,Health=function(self) return self.hp end,
+        GetSequence=function() return 1 end,LookupSequence=function() return 1 end,IsPlayer=no,
+        Remove=function(self) self.valid=false end}
+    return setmetatable(e,{__index=function() return noop end})
+end
+ents.Create=function(name)
+    if name==C.blastClass then return oldCreate(name) end
+    return actorEntity()
+end
+function owner:GetBodyGroups() return {} end
+function owner:GetMaterials() return {} end
+function owner:GetEyeTrace() return {HitPos=victim:WorldSpaceCenter()} end
+function gun:GetTrace() return owner:EyePos(),Angle() end
+local echo={}
+gun.FireLuaBullets=function(self,b)
+    echo[#echo+1]=b
+    R.Contact(self,{Trace={Entity=victim,HitPos=victim:WorldSpaceCenter()},Attacker=owner})
+end
+local seen=true
+util.TraceLine=function(q)
+    if q.mask==MASK_PLAYERSOLID then return oldTrace(q) end
+    return {Hit=true,HitPos=q.endpos,Entity=seen and victim}
+end
+function game.GetAmmoName() return C.ammo end
+function owner:KeyDown(k) return k==IN_USE and self.pressing end
+function owner:IsWeapon() return false end
+function victim:IsWeapon() return false end
+function victim:GetNoDraw() return false end
+function victim:GetNetVar() return false end
+victim.pos=Vector(790,0,0)
+target=victim
+-- Hold failure, occlusion, correct use of changed body, then interruption.
+local order={}
+local nativeDamage=DamageInfo
+DamageInfo=function()
+    local d=nativeDamage()
+    function d:SetAttacker(v) self.att=v end
+    function d:GetAttacker() return self.att end
+    function d:SetInflictor(v) self.inf=v end
+    function d:GetInflictor() return self.inf end
+    function d:GetDamage() return self.amount end
+    return d
+end
+hg.organism.AmputateLimb=function(org,limb)
+    assert(org==victim.organism)
+    order[#order+1]=limb
+    org[limb..'amputated']=true
+end
+function victim:DispatchTraceAttack(d,tr)
+    hook.Run('HomigradDamage',victim,d,1,self,1)
+    hook.Run('PostEntityTakeDamage',self,d,true)
+    self.hits=self.hits+1
+end
+owner.pressing=true
+check(R.Use(one,'souls',CurTime()),'lock starts with five live rounds')
+step(2); owner.pressing=false; step(.01)
+check(not one.souls and gun:Clip1()==5 and not one.cd.souls,'release before deadline')
+owner.pressing=true; R.Use(one,'souls',CurTime())
+seen=false; step(.05)
+check(not one.souls and not one.cd.souls,'break LOS cancels lock')
+seen=true; R.Use(one,'souls',CurTime()); step(4.99)
+check(gun:Clip1()==5 and victim.hits==0,'no early consumption')
+step(.02)
+check(gun:Clip1()==4 and one.cd.souls==CurTime()+45 and #order==1,'one shot, one native limb callback')
+local rag=actorEntity()
+rag.pos=Vector(775,0,0); rag.LookupBone=victim.LookupBone; rag.GetBoneMatrix=victim.GetBoneMatrix
+rag.hits=0; rag.DispatchTraceAttack=victim.DispatchTraceAttack
+victim.FakeRagdoll=rag
+util.TraceLine=function(q) return {Hit=true,HitPos=q.endpos,Entity=rag} end
+for i=1,4 do step(.26) end
+check(table.concat(order,',')=='rarm,larm,rleg,lleg' and rag.hits==4 and not one.souls and gun:Clip1()==0,'live bone changes and five rounds')
+victim.FakeRagdoll=nil
+util.TraceLine=oldTrace
+target=victim; step(46); gun:InsertAmmo()
+check(R.Use(one,'souls',CurTime()),'repeat after cooldown')
+step(5.1); victim.live=false; step(.26)
+check(gun:Clip1()==4 and not one.souls,'no wasted rounds on dead target')
+victim.live=true; gun:InsertAmmo()
+check(R.Use(one,'scapegoat',CurTime()) and not R.Use(one,'scapegoat',CurTime()),'single double')
+local x=one.clone
+check(x.entity:GetPos()~=owner:GetPos(),'safe displacement')
+local point=Vector(2000,22,55)
+local before=#echo
+one.firing=true
+R.Contact(gun,{Attacker=owner,Trace={HitPos=point}})
+one.firing=nil
+R.Confirmed(one,one.confirmed); one.confirmed=nil
+check(#echo==before+1 and echo[#echo].Src.x==x.entity:GetPos().x and echo[#echo].Dir:Dot((point-echo[#echo].Src):GetNormalized())>.999,'one converging shot from clone')
+R.HurtClone(x.entity,{GetAttacker=function() return victim end,GetDamage=function() return 200 end})
+local prior=blasts
+step(.99); check(x.dead and x.rag.valid and blasts==prior,'ragdoll waits')
+step(.02); check(not one.clone and not x.rag.valid and blasts==prior+1,'single double blast')
+step(26); check(R.Use(one,'scapegoat',CurTime()),'second clone')
+step(10.01); check(not one.clone and blasts==prior+1,'expiry does not explode')
+check(R.Use(one,'coin',CurTime()),'coin starts')
+local e=one.coin.entity
+local saved=util.TraceLine
+util.TraceLine=function(q) return {Hit=false,HitPos=q.endpos} end
+local info={Attacker=owner,AmmoType=C.ammo,Damage=130,Trace={Entity=e}}
+local nEcho=#echo
+check(R.Contact(gun,info)==false and one.coin.used and e.BZRedirected,'incoming segment stopped')
+R.Contact(gun,info); step(.02)
+check(not e.valid and not one.coin and #echo==nEcho+1,'no repeat')
+step(11); R.Use(one,'coin',CurTime()); e=one.coin.entity
+local otherGun=two.gun
+otherGun.IsWeapon=yes; otherGun.FireLuaBullets=gun.FireLuaBullets
+check(R.StrikeCoin(e,other,C.ammo,70,otherGun) and one.coin.pending.pos:DistToSqr(other:WorldSpaceCenter())==0,'other shooter return')
+step(.02)
+util.TraceLine=saved
+target=victim
+local began,ended=0,0
+R.RegisterSuppression('test',function()
+    began=began+1; return {}
+end,function() ended=ended+1 end)
+check(R.Use(one,'final',CurTime()) and BZ.Suppressed(victim) and not BZ.Suppressed(owner),'target only')
+check(one.cd.final==CurTime()+90,'90s deadline')
+owner:Kill(); step(2.2)
+check(BZ.Suppressed(victim) and owner:Alive(),'ordinary source death keeps final')
+check(R.Use(two,'final',CurTime()) and began==1,'second source shares one suspension')
+R.Remove(owner)
+check(BZ.Suppressed(victim) and ended==0,'other source remains')
+step(29.99); check(BZ.Suppressed(victim),'still suppressed before 30s')
+step(.02); check(not BZ.Suppressed(victim) and ended==1,'single release at expiry')
+step(61)
+check(R.Apply(victim) and R.Use(two,'final',CurTime()),'suppress second form')
+local life=R.owners[victim]
+check(not R.Use(life,'ricochet',CurTime()) and not R.Return(life),'no activation while suppressed')
+local spawnCount=spawns
+victim:Kill(); step(31)
+check(not victim:Alive() and spawns==spawnCount and not BZ.Suppressed(victim) and hook.Run('PlayerDeathThink',victim)==nil,'suppressed death never auto-revives or blocks native respawn')
+victim.live=true; step(.1)
+check(not life.death and life.gun.valid,'native next life')
+local originalFocus=R.Focus
+R.Focus=function() return victim end
+check(R.Final(two,CurTime()),'active before technical spawn')
+OverrideSpawn=true; hook.Run('PlayerSpawn',victim); OverrideSpawn=nil
+check(BZ.Suppressed(victim),'technical spawn keeps suppression')
+hook.Run('PlayerSpawn',victim)
+check(not BZ.Suppressed(victim) and not BZ.SuppressionActive,'regular spawn clears stale suppression')
+R.Focus=originalFocus
+if BZPlayerMeta then dofile('tests/fixtures/oosd.lua')(R,actor,one,two,check,step) end
+dofile('tests/fixtures/compound.lua')(R,victim,two,check,events)
+DamageInfo=oldDamage; ents.Create=oldCreate; util.TraceLine=oldTrace
+R.Reset()
+end
 for event,handlers in pairs(events) do if event~='InitPostEntity' then check(not next(handlers),'leaked '..event) end end
 print('REVENANT checks',n,BZRequiem and '(native WFA drum and Shoot, mocked engine)' or '(mock)')
 end

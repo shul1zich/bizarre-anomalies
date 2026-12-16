@@ -1,14 +1,22 @@
+if BZ.Revenant and BZ.Revenant.UnwatchUnion then BZ.Revenant.UnwatchUnion() end
+if BZ.Revenant and BZ.Revenant.ClearVisions then BZ.Revenant.ClearVisions() end
 if BZ.Revenant and BZ.Revenant.Reset then BZ.Revenant.Reset() end
 local R={owners={}}
 BZ.Revenant=R
 R.C={
     class='weapon_bz_schultz_ii',base='weapon_revolverequiem',ammo='12.7x55 mm',
-    order={'quick','pipe','ricochet'},
-    names={quick='QUICK DRAW II',pipe='TRIPLE PIPE BOMB',ricochet='RICOCHET II'},
-    cooldown={quick=0,pipe=40,ricochet=10},
+    order={'quick','pipe','ricochet','scapegoat','coin','souls','final'},
+    names={quick='QUICK DRAW II',pipe='TRIPLE PIPE BOMB',ricochet='RICOCHET II',
+        scapegoat='SCAPEGOAT',coin='HEADS OR TAILS',souls='FIVE SOULS',final='FINAL REQUIEM'},
+    cooldown={quick=0,pipe=40,ricochet=10,scapegoat=25,coin=10,souls=45,final=90},
+    reflection={lifetime=10,contacts=192,keep=.99},
+    cloneTime=10,cloneHP=100,offset=190,coinTime=5,lockTime=5,shotInterval=.25,silence=30,
+    cues={toss='physics/metal/metal_solid_impact_bullet1.wav',strike='physics/metal/metal_grenade_impact_hard1.wav',
+        redirect='weapons/fx/rics/ric1.wav',lock='ambient/levels/citadel/field_loop1.wav',
+        whisper='ambient/voices/citizen_beaten3.wav',step='player/footsteps/concrete3.wav',reload='weapons/pistol/pistol_reload1.wav'},
     chambers=5,assist=.6,scan=.065,scanBudget=24,drawBudget=24,range=BZ.Schultz.C.range,
     spreadAngle=40,contacts=6,candidates=18,
-    excluded={},respawn=3,radius=300,blast=225,rings={370,460,565,700},
+    excluded={},respawn=2,rings={220,320,450,150,96,55,26,0},blastClass='ent_hg_grenade_m67',
     -- Only read by the personal WFA subclass. Z-City multiplies the registered
     -- ammo value by this field inside homigrad_base:FireBullet.
     penetrationMultiplier=6,
@@ -32,3 +40,4 @@ hook.Add('InitPostEntity','BZ.Revenant.Hat',function()
     hat()
     hook.Remove('InitPostEntity','BZ.Revenant.Hat')
 end)
+include('bizarre/revenant/sh_oosd_audio.lua')

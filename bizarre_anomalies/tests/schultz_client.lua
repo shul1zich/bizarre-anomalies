@@ -69,12 +69,13 @@ local function measure(s,id)
 end
 surface={PlaySound=function(path) if path=='schultz/quickdraw_trigger.wav' then triggered=triggered+1 end end,CreateFont=function(id,f) fonts[id]=f end,SetFont=function(id) selected=id end,
     GetTextSize=function(str) return measure(str,selected) end,SetDrawColor=noop,DrawPoly=noop,DrawRect=noop}
-draw={NoTexture=noop,SimpleText=function(s,id,x,y,_,align)
+draw={NoTexture=noop,SimpleText=function(s,id,x,y,_,align,valign)
     local w,h=measure(s,id)
+    if valign==1 then y=y-h*.5 end
     if align==TEXT_ALIGN_RIGHT then x=x-w end
     assert(x>=0 and x+w<=width and y>=0 and y+h<=height,'offscreen '..s)
     for _,q in ipairs(boxes) do
-        assert(x+w<=q.x or x>=q.x+q.w or y+h<=q.y or y>=q.y+q.h,'overlap '..q.s..' and '..s)
+        assert(x+w<=q.x or x>=q.x+q.w or y+h<=q.y or y>=q.y+q.h,'overlap '..q.s..' and '..s..' @ '..width..' '..x..','..y..' vs '..q.x..','..q.y..' w '..q.w..' h '..q.h)
     end
     boxes[#boxes+1]={s=s,x=x,y=y,w=w,h=h}
     labels[s]=true
@@ -207,6 +208,11 @@ do
     p.organism={otrub=true}; events[id](command)
     assert(not events[id] and triggered==2)
     p.organism=nil
+    now=now+2; packet('assist',true,a,now-1)
+    assert(not events[id],'late assist stays expired')
+    packet('assist',true,a,now-.4)
+    now=now+.251; events[id](command)
+    assert(not events[id],'arrival delay cannot extend the 650ms server window')
 end
 -- Simulate the short PVS delay, a transition to a ragdoll and render cleanup.
 local lit,drawn,blend,ignore,depth,lighting,override={},0,1,false,false,false
@@ -271,30 +277,33 @@ assert(not events['BZ.Schultz.Hawk'] and not events.PostDrawTranslucentRenderabl
 assert(not actions.bz_schultz_menu)
 print('SCHULTZ HUD bounds, labels and non-overlap at 9 sizes / '..layouts..' mocked layouts, ALT wheel, timed assist, owner cue, B32 prediction, fallback audio, BLOOD HUNTER cleanup')
 
+if os.getenv('BZ_FORM_I_ONLY')=='1' then return end
 -- Separate reliable channel, wheel guards, native Q menu and funeral card.
 function math.Round(x) return math.floor(x+.5) end
 hg={radialOptions={}}
+TEXT_ALIGN_CENTER=1
+Vector=Vector or function() return {} end
 include('bizarre/sh_revenant.lua')
 include('bizarre/cl_revenant.lua')
 local function revenant(slot,death,active,mask,cd)
-    data={true,slot,active,death,mask,cd,cd,1,1,-1,0,1}
+    data={true,slot,active,death,mask,cd,cd,cd,cd,cd,cd,now+4,slot==6 and now+3 or 0,0,slot,1,1,-1,0,1}
     receive.bz_rev_state()
     assert(#data==0)
 end
 local seen=0
 for _,pair in ipairs(sizes) do
     width,height=pair[1],pair[2]
-    for slot=1,3 do
+    for slot=1,7 do
         for _,cd in ipairs({0,now+30}) do
             revenant(slot,0,cd==0,cd==0 and 1 or 0,cd)
             hud()
-            assert(labels['SCHULTZ II'] and labels[BZ.Revenant.C.names[BZ.Revenant.C.order[slot]]])
+            assert(labels['SCHULTZ / II'] and labels[BZ.Revenant.C.names[BZ.Revenant.C.order[slot]]])
             seen=seen+1
         end
     end
-    revenant(2,now+3,false,0,0)
+    revenant(2,now+2,false,0,0)
     hud()
-    assert(labels['REINCARNATION'] and labels['3.0'])
+    assert(labels['REINCARNATION'] and labels['2.0'])
     events.radialOptions()
     assert(#hg.radialOptions==0)
     seen=seen+1
@@ -317,3 +326,40 @@ receive.bz_rev_state()
 assert(not events.radialOptions and not all.HUDPaint['BZ.Revenant'])
 assert(all.PlayerBindPress.WeaponSelector_PlayerBindPress==selector and all['HG.InputMouseApply'].ChangeZoom==optics)
 print('REVENANT HUD + countdown',seen,'mock layouts, private Q action, ALT wheel, camera and cleanup')
+local id='BZ.Revenant.Vision'
+local R=BZ.Revenant
+local stopped=0
+function CreateSound()
+    return {PlayEx=noop,ChangeVolume=noop,ChangePitch=noop,Stop=function() stopped=stopped+1 end}
+end
+data={now+30}; receive.bz_rev_visions()
+assert(R.silenced and all.Think[id] and all.PostDrawTranslucentRenderables[id])
+data={1,now+5}; receive.bz_rev_warn()
+all.Think[id]()
+data={0}; receive.bz_rev_visions()
+assert(not R.silenced and not all.PostDrawTranslucentRenderables[id] and all.Think[id])
+data={1,0}; receive.bz_rev_warn()
+all.Think[id]()
+assert(stopped==1 and not all.Think[id])
+data={now+30}; receive.bz_rev_visions()
+now=now+30
+all.Think[id]()
+assert(not R.silenced and not all.Think[id] and not all.PostDrawTranslucentRenderables[id])
+print('REVENANT victim warning, independent cancellation, exact expiry and cleanup')
+do
+    local v,h,other={},{},{}
+    local killed={}
+    OOSDSound={Play=function(ent,k) return k end,Stop=function(k) killed[k]=true end}
+    OOSDUnion={CEvent={val=v,vih=h}}
+    local original=OOSDSound.Play
+    R.WatchUnion()
+    local callback=assert(load('return function(ent) local x=OOSDSound.Play(ent,91); return x end','@addons/OOSD/lua/oosd_union/cl_union.lua'))()
+    assert(callback(v)==91 and OOSDSound.Play(v,92)==92)
+    data={other,h}; receive.bz_rev_ritual_stop()
+    assert(OOSDUnion.CEvent and not next(killed))
+    data={v,h}; receive.bz_rev_ritual_stop()
+    assert(not OOSDUnion.CEvent and killed[91] and not killed[92])
+    R.UnwatchUnion()
+    assert(original==OOSDSound.Play)
+    print('OOSD client contract / matched CEvent and ritual sound only')
+end

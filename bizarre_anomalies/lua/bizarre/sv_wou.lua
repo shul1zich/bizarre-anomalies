@@ -168,6 +168,7 @@ end
 function W.Activate(w,kind)
     if not IsValid(w) then return false end
     local p=w:GetOwner()
+    if BZ.Suppressed and BZ.Suppressed(p) then return false end
     local s=W.owners[p]
     local now=CurTime()
     if not s or w~=s.w or not W.Live(p) or p:GetActiveWeapon()~=w or p:InVehicle()

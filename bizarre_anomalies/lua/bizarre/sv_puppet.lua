@@ -457,7 +457,11 @@ local function startHooks()
         if not ok then ErrorNoHalt('[BZR Puppet] '..tostring(err)..'\n'); P.Reset(true) end
     end)
 end
+function P.Suppress(p)
+    if byPlayer[p] and byPlayer[p].a==p then P.CancelPlayer(p,'FINAL REQUIEM') end
+end
 function P.Begin(w,b)
+    if BZ.Suppressed and BZ.Suppressed(IsValid(w) and w:GetOwner()) then return false end
     if not IsValid(w) or w:GetClass()~=C.Class then return false end
     local a=w:GetOwner()
     if not eligible(a) or not eligible(b) or a==b or byPlayer[a] or byPlayer[b] or not P.Authorized(a,w) or a:GetActiveWeapon()~=w then tell(a,'Сознание недоступно.'); return false end
@@ -480,6 +484,7 @@ function P.Begin(w,b)
     return true
 end
 function P.Open(w)
+    if BZ.Suppressed and BZ.Suppressed(IsValid(w) and w:GetOwner()) then return false end
     local p=IsValid(w) and w:GetOwner()
     if not eligible(p) or byPlayer[p] or not P.Authorized(p,w) or p:GetActiveWeapon()~=w then return false end
     if (p.BZPuppetBookAt or 0)>CurTime() then return false end; p.BZPuppetBookAt=CurTime()+0.5

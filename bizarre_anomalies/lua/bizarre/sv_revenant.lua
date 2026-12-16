@@ -6,7 +6,7 @@ local function add(name,fn,priority)
     events[name]=true
     hook.Add(name,id,fn,priority)
 end
-for _,name in ipairs({'state','cycle','assist','return','aspect'}) do util.AddNetworkString('bz_rev_'..name) end
+for _,name in ipairs({'state','cycle','assist','return','aspect','warn','cut','visions'}) do util.AddNetworkString('bz_rev_'..name) end
 
 function R.Personal(p,w)
     local s=R.owners[p]
@@ -17,12 +17,15 @@ function R.Sync(s)
     net.Start('bz_rev_state')
     net.WriteBool(not s.removed)
     if not s.removed then
-        net.WriteUInt(s.choice,2)
+        net.WriteUInt(s.choice,3)
         net.WriteBool(s.quick)
-        net.WriteFloat(s.death and s.death.ends or 0)
+        net.WriteFloat(s.death and not s.death.blocked and s.death.ends or 0)
         net.WriteUInt(s.mask,5)
-        net.WriteFloat(s.cd.pipe or 0)
-        net.WriteFloat(s.cd.ricochet or 0)
+        for i=2,#C.order do net.WriteFloat(s.cd[C.order[i]] or 0) end
+        net.WriteFloat(s.clone and not s.clone.dead and s.clone.ends or 0)
+        net.WriteFloat(s.souls and s.souls.ends or 0)
+        net.WriteUInt(s.souls and s.souls.index or 0,3)
+        net.WriteUInt(s.serial or 0,8)
         local d=IsValid(s.gun) and s.gun.Drum or {}
         for i=1,C.chambers do net.WriteInt(d[i] or 0,3) end
         s.drum=table.concat(d,',')
@@ -76,7 +79,7 @@ function R.Issue(s,drum)
     return true
 end
 function R.Use(s,key,t)
-    if s.death or not R.Personal(s.p,s.gun) or not S.Control(s.p,t) or t<(s.cd[key] or 0) then return false end
+    if s.death or s.souls or BZ.Suppressed(s.p) or not R.Personal(s.p,s.gun) or not S.Control(s.p,t) or t<(s.cd[key] or 0) then return false end
     local org=s.p.organism
     if key=='quick' then
         if not R.Stance(s,t) then return false end
@@ -88,11 +91,18 @@ function R.Use(s,key,t)
             or not hg.PhysBullet or not hg.PhysBullet.CreateBullet then return false end
         s.mask=31
         R.Align(s)
+    elseif key=='souls' then
+        if not R.Lock(s,t) then return false end
+    elseif key=='scapegoat' or key=='coin' or key=='final' then
+        if key=='scapegoat' and not R.Scapegoat(s,t) then return false end
+        if key=='coin' and (org.rarmamputated and org.larmamputated or not R.Toss(s,t)) then return false end
+        if key=='final' and not R.Final(s,t) then return false end
+        s.cd[key]=t+C.cooldown[key]
     else return false end
     R.Sync(s)
     return true
 end
-for _,file in ipairs({'life','reaction','triple'}) do include('bizarre/revenant/sv_'..file..'.lua') end
+for _,file in ipairs({'life','reaction','triple','actors','souls','suppression'}) do include('bizarre/revenant/sv_'..file..'.lua') end
 
 local function control(s,t)
     if s.death then return false end
@@ -111,6 +121,10 @@ net.Receive('bz_rev_cycle',function(bits,p)
     local s=R.owners[p]
     local t=CurTime()
     if not s or bits~=1 or t<(s.nextCycle or 0) or not control(s,t) then return end
+    if s.souls then
+        if s.souls.index then return end
+        R.Abort(s)
+    end
     s.nextCycle=t+.04
     s.choice=(s.choice-1+(net.ReadBool() and -1 or 1))%#C.order+1
     s.tap=nil
@@ -120,6 +134,7 @@ local function keypress(p,key)
     local s=R.owners[p]
     local t=CurTime()
     if not s or key~=IN_USE and key~=IN_RELOAD or not control(s,t) then return end
+    if s.souls then return end
     if key==IN_RELOAD then
         if not s.quick and S.Held(p)~=s.gun and s.body==p and S.Rounds(s.gun)<5 then
             p:SelectWeapon(C.class)
@@ -136,6 +151,9 @@ end
 local function tick()
     local t=CurTime()
     R.StartBudget()
+    R.searchBudget=64
+    R.actorBudget=48
+    R.Expire(t)
     for p,s in pairs(R.owners) do
         if not IsValid(p) then R.Remove(p)
         else
@@ -143,7 +161,10 @@ local function tick()
             S.BulletTick(s,t)
             if s.death then R.LifeTick(s,t)
             elseif S.Live(p) then
-                R.Pain(s)
+                if s.verify then R.VerifySpawn(s,t) end
+                if not BZ.Suppressed(p) then R.Pain(s) end
+                if s.souls then R.SoulsTick(s,t) end
+                if s.coin or s.clone then R.Actors(s,t) end
                 control(s,t)
                 local w=s.gun
                 if not R.Personal(p,w) and S.Free(p,t) then
@@ -176,11 +197,22 @@ local function enable()
         local s=R.owners[p]
         if s and s.quick and not s.drawing and IsValid(w) and w:GetClass()~=S.C.hands then return true end
     end)
+    add('PostEntityFireBullets',R.Contact,HOOK_HIGH or -1)
+    add('HomigradDamage',R.Wound)
+    add('PostEntityTakeDamage',R.SoulsDamage)
+    add('KeyRelease',function(p,k)
+        local s=R.owners[p]
+        if k==IN_USE and s and s.souls and not s.souls.index then R.Abort(s) end
+    end)
     add('PlayerDeath',R.Died)
     add('PlayerSilentDeath',R.Died)
+    add('PlayerSpawn',function(p)
+        if not OverrideSpawn then R.DropTarget(p,'spawn') end
+    end)
     add('PostPostPlayerDeath',R.Corpse)
-    add('PlayerDeathThink',function(p) if R.owners[p] and R.owners[p].death then return false end end,HOOK_HIGH or -1)
+    add('PlayerDeathThink',function(p) if R.owners[p] and R.owners[p].death and not R.owners[p].death.blocked then return false end end,HOOK_HIGH or -1)
     add('PlayerDisconnected',function(p)
+        R.DropTarget(p,'disconnect')
         R.Forget(p)
         R.Remove(p)
     end)
@@ -205,6 +237,9 @@ function R.Remove(p)
     s.removed=true
     s.death=nil
     R.Cancel(s)
+    R.Abort(s)
+    R.ClearActors(s)
+    R.DropSource(s)
     R.ClearBombs(s)
     S.ClearBullets(s)
     R.Clean(s)
@@ -223,7 +258,7 @@ function R.Apply(p)
     if R.owners[p] or S.owners[p] or not S.Live(p) or not weapons.GetStored(C.base)
         or not hg.ammotypeshuy or not hg.ammotypeshuy[C.ammo] then return false end
     if not next(R.owners) then enable() end
-    local s={p=p,choice=1,mask=0,special=0,quick=false,cd={},bullets={},bombs={},ricochets=0,reasons={}}
+    local s={p=p,reflection=C.reflection,choice=1,mask=0,special=0,quick=false,cd={},bullets={},bombs={},ricochets=0,reasons={}}
     R.owners[p]=s
     if not R.Issue(s) then R.Remove(p); return false end
     R.Dress(s)
@@ -235,7 +270,10 @@ end
 local function admin(name,run)
     concommand.Add('bz_rev_'..name,function(p,_,args)
         if IsValid(p) and not p:IsAdmin() then return end
-        local target=Player(tonumber(args[1]) or -1)
+        local uid=tonumber(args[1])
+        if not uid then return end
+        local target=Player(uid)
+        if not IsValid(target) then return end
         local s=R.owners[target]
         local message=run(target,s,args[2])
         local result='[REVENANT] '..tostring(message or 'refused')
@@ -252,7 +290,16 @@ end)
 admin('status',function(_,s)
     if not s then return 'no SCHULTZ II' end
     local d=s.death
-    return ('cycle=%s remaining=%.2f slot=%s stance=%s reaction=%s drum=%s mask=%d bombs=%d pipe=%.2f ricochet=%.2f'):format(
+    return ('cycle=%s remaining=%.2f slot=%s stance=%s reaction=%s drum=%s mask=%d bombs=%d pipe=%.2f ricochet=%.2f clone=%s coin=%s souls=%s final=%.2f suppressed=%s'):format(
         d and d.id or '-',d and math.max(0,d.ends-CurTime()) or 0,C.order[s.choice],tostring(s.quick),
-        s.reaction or '-',s.drum,s.mask,#s.bombs,math.max(0,(s.cd.pipe or 0)-CurTime()),math.max(0,(s.cd.ricochet or 0)-CurTime()))
+        s.reaction or '-',s.drum,s.mask,#s.bombs,math.max(0,(s.cd.pipe or 0)-CurTime()),math.max(0,(s.cd.ricochet or 0)-CurTime()),
+        tostring(s.clone~=nil),tostring(s.coin~=nil),s.souls and s.souls.index or (s.souls and 'lock' or '-'),
+        math.max(0,(s.cd.final or 0)-CurTime()),tostring(BZ.Suppressed(s.p)))
+end)
+admin('compat',function(p)
+    local classes=player.classList or {}
+    local tb=THEBOYS
+    return ('suppressed=%s CompoundV_API=%s gladvalakas=%s vihorkov=%s class=%s OOSD=class+sessions'):format(
+        tostring(BZ.Suppressed(p)),tostring(tb and tb.StopStates and tb.Clear and tb.Restore~=nil or false),
+        tostring(classes.gladvalakas~=nil),tostring(classes.vihorkov~=nil),tostring(p.PlayerClassName))
 end)

@@ -118,7 +118,7 @@ hook.Add('HomigradDamage',visibility,function(target,d,_,body,harm)
         p=attacker.owner
     end
     local s=S.owners[p]
-    if not s or q==p or not S.Live(q) or not S.Live(p) then return end
+    if not s or BZ.Suppressed and BZ.Suppressed(p) or q==p or not S.Live(q) or not S.Live(p) then return end
     if BZ.Damage.IsReplaying() or BZ.Mirror.IsRedirecting(q) then return end
     local m=marked[q]
     if not m then

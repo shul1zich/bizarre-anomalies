@@ -68,6 +68,7 @@ local function denied(s,reason)
     return false
 end
 function S.Use(s,id,t,target)
+    if BZ.Suppressed and BZ.Suppressed(s.p) then return false end
     local f=S.Forms[s.form]
     if not f.cooldown[id] or not S.active[id] then return false end
     if id=='quick' and BZ.Body(s.p)~=s.p then return denied(s,'ragdoll') end
@@ -98,7 +99,7 @@ local function tick()
         if not S.Live(p) then S.Remove(p)
         else
             local org=p.organism
-            if org.alive then org.analgesia=math.max(org.analgesia or 0,0.3) end
+            if org.alive and not (BZ.Suppressed and BZ.Suppressed(p)) then org.analgesia=math.max(org.analgesia or 0,0.3) end
             S.InputTick(s,t)
             if s.assist then S.Track(s,t) end
             S.BombTick(s,t)
@@ -129,7 +130,11 @@ function S.Remove(p)
     cleanup('blood',S.ClearBlood,s)
     cleanup('six',S.EndSix,s.gun,'cleanup')
     cleanup('bullets',S.ClearBullets,s)
-    if IsValid(s.bomb) then
+    if IsValid(s.bomb) and s.bomb.Exploded then
+        -- The native fragment task still owns the entity. An inert dud
+        -- can also stay on the map, so detach our per-instance closure.
+        cleanup('bomb collision',function() s.bomb.PhysicsCollide=s.metal end)
+    elseif IsValid(s.bomb) then
         cleanup('bomb sound',function() if s.bomb.snd then s.bomb:StopLoopingSound(s.bomb.snd) end end)
         cleanup('bomb',function() if IsValid(s.bomb) then s.bomb:Remove() end end)
     end
@@ -177,7 +182,11 @@ end
 hook.Add('PlayerDeath','BZ.Schultz',gone)
 hook.Add('PlayerSilentDeath','BZ.Schultz',gone)
 -- Do not keep a stale FORM I grant if a native respawn follows an interrupted death.
-hook.Add('PlayerSpawn','BZ.Schultz',function(p) if S.owners[p] then gone(p) end end)
+hook.Add('PlayerSpawn','BZ.Schultz',function(p)
+    -- hg.FakeUp calls Spawn synchronously to restore the *same* life.
+    -- Do not rely on hook order relative to Z-City's own spawn vetoes.
+    if not OverrideSpawn and S.owners[p] then gone(p) end
+end)
 hook.Add('PlayerDisconnected','BZ.Schultz',gone)
 for _,id in ipairs({'PreCleanupMap','PostCleanupMap','ShutDown','ZB_EndRound','ZB_PreRoundStart','OnReloaded'}) do
     hook.Add(id,'BZ.Schultz',S.Reset)

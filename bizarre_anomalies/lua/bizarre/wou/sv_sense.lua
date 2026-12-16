@@ -234,7 +234,7 @@ function W.BeforeShot(p,w,now,armed,commandDir,confirmedTarget)
     -- Spread must not reinterpret a confirmed command against someone else.
     local press=W.presses[p]
     if press then press.at=now; press.target=target end
-    if not target then return end
+    if not target or BZ.Suppressed and BZ.Suppressed(target) then return end
     local s=W.owners[target]
     if not s then
         if W.owners[p] then report(p,target,'shot',now) end

@@ -13,6 +13,7 @@ for _,n in ipairs({'bz_hip_state','bz_duel_round','bz_duel_check','bz_duel_score
 local function valid(p) return IsValid(p) and p:IsPlayer() and p:Alive() end
 function BZ.HipBusy(p) return duels[p]~=nil or locks[p]~=nil end
 local function puppetBusy(p) return BZ.Puppet and BZ.Puppet.IsBusy and BZ.Puppet.IsBusy(p) end
+local function unavailable(p) return BZ.Suppressed and BZ.Suppressed(p) or puppetBusy(p) end
 local function eligible(p) return valid(p) and not puppetBusy(p) and not p:InVehicle() and (BZ.Body(p)~=p or p:GetMoveType()==MOVETYPE_WALK) end
 local function state(p,mode,target,token)
     if not IsValid(p) or p:IsBot() then return end
@@ -96,11 +97,14 @@ local function moveRag(rag,pos)
     for i=0,rag:GetPhysicsObjectCount()-1 do local ph=rag:GetPhysicsObjectNum(i); if IsValid(ph) then parts[#parts+1]={ph,ph:GetPos()+d} end end
     for _,part in ipairs(parts) do part[1]:SetPos(part[2]); part[1]:SetVelocity(vector_origin); part[1]:Wake() end
 end
-local function finish(s,outcome)
+local function finish(s,outcome,keepGrant)
     if not s or s.done then return end; s.done=true
     local p,host=s.p,s.host
     captives[p]=nil; duels[p]=nil; duels[host]=nil
-    clearCarrier(host) -- remove attraction BEFORE ejecting anyone
+    if keepGrant and carriers[host] then
+        carriers[host].occupant=nil
+        scale(host,carriers[host])
+    else clearCarrier(host) end
     if outcome and valid(host) then guarded("end sound",BZ.HipSound,host,"extreme") else guarded("stop groan",BZ.StopHipGroan,host) end
     state(p,0); state(host,0)
     guarded("unhide",unhide,s)
@@ -214,7 +218,7 @@ local function updateBots(s)
     end
 end
 local function capture(p,host)
-    local h=carriers[host]; if not h or h.occupant or not eligible(p) or duels[p] or not valid(host) or puppetBusy(host) or not Z.Ready(p) then return end
+    local h=carriers[host]; if not h or h.occupant or not eligible(p) or duels[p] or not valid(host) or unavailable(host) or not Z.Ready(p) then return end
     unlock(p); serial=(serial+1)%4294967296
     local s={p=p,host=host,token=serial,pos=p:GetPos(),moveType=p:GetMoveType(),hidden={},round=0,wins={[p]=0,[host]=0},start=CurTime(),nextRound=CurTime()+C.InitialDelay}
     captives[p]=s; duels[p]=s; duels[host]=s; h.occupant=p
@@ -282,13 +286,13 @@ local function scan()
     end
     for p,host in pairs(locks) do
         local h=carriers[host]
-        if not eligible(p) or not h or h.occupant or puppetBusy(host) or not visible(p,host,BZ.Hip(host),true) then unlock(p) end
+        if not eligible(p) or not h or h.occupant or unavailable(host) or not visible(p,host,BZ.Hip(host),true) then unlock(p) end
     end
-    local available=false; for host,h in pairs(carriers) do if not h.occupant and not puppetBusy(host) then available=true; break end end
+    local available=false; for host,h in pairs(carriers) do if not h.occupant and not unavailable(host) then available=true; break end end
     if available then for _,p in ipairs(player.GetAll()) do
         if eligible(p) and Z.Ready(p) and not duels[p] and not locks[p] and not carriers[p] then
             local best,dist=nil,C.Range*C.Range
-            for host,h in pairs(carriers) do if host~=p and not h.occupant and not puppetBusy(host) then local point=BZ.Hip(host); local d=BZ.Body(p):WorldSpaceCenter():DistToSqr(point); if d<dist and visible(p,host,point,false) then best,dist=host,d end end end
+            for host,h in pairs(carriers) do if host~=p and not h.occupant and not unavailable(host) then local point=BZ.Hip(host); local d=BZ.Body(p):WorldSpaceCenter():DistToSqr(point); if d<dist and visible(p,host,point,false) then best,dist=host,d end end end
             if best then locks[p]=best; state(p,1,best) end
         end
     end end
@@ -342,6 +346,11 @@ function BZ.ApplyHip(p)
     local ok=guarded("apply scale",scale,p,h); if not ok then clearCarrier(p); return false end
     start()
     guarded('apply sound',BZ.HipSound,p,'rebiata'); BZ.HipNotice(p,true); return true
+end
+function BZ.SuppressHip(p)
+    if not carriers[p] then return end
+    if duels[p] and duels[p].host==p then finish(duels[p],nil,true) end
+    for q,host in pairs(locks) do if host==p then unlock(q) end end
 end
 function BZ.RemoveHip(p) if not carriers[p] then return false end; cleanup(p); return true end
 function BZ.ResetHip()

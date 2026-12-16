@@ -22,6 +22,7 @@ function W.LastCalamity(a,now)
     return s and W.Authorized(s) and W.Live(a.owner) and a.active and (s.lastEnd or 0)>now and a.lastEnd==s.lastEnd
 end
 function W.Emergency(a,now,criticalBefore)
+    if BZ.Suppressed and BZ.Suppressed(a.owner) then return false end
     local s=W.owners[a.owner]
     if not s or not W.Authorized(s) or not W.Live(a.owner) then return false end
     -- An impact that caused the critical injury cannot also be the finisher.
@@ -75,6 +76,7 @@ function W.Window(a,now)
 end
 
 function W.Defend(a,kind,now,token)
+    if BZ.Suppressed and BZ.Suppressed(a.owner) then return false end
     if kind~='melee' or a.firstUnmarked==now or a.lastSwing==token then return end
     a.lastSwing=token
     local urgent=a.firstMarked==now or W.LastCalamity(a,now)

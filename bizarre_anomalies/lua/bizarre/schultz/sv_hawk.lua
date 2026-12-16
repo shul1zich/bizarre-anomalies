@@ -47,6 +47,7 @@ local function segment(p,eye,q)
     if a then return a,b,tr.Entity==p or tr.Entity==BZ.Body(p),math.Clamp(1-math.sqrt(d)/C.eyeRange,0,1)^.6 end
 end
 net.Receive('bz_schultz_hawk',function(bits,p)
+    if BZ.Suppressed and BZ.Suppressed(p) then return end
     local s,t=S.owners[p],CurTime()
     if not s or not S.Live(p) or t<(s.eyeNext or 0) or bits<4 then return end
     local n=net.ReadUInt(4)

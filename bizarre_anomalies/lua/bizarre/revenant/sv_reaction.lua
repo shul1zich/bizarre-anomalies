@@ -97,6 +97,8 @@ local function swap(p,q)
     if not IsValid(hands) then return false end
     q:SelectWeapon(S.C.hands)
     if q:GetActiveWeapon()~=hands then return false end
+    if R.owners[p] then R.owners[p].verify=nil end
+    if R.owners[q] then R.owners[q].verify=nil end
     p:SetPos(to); q:SetPos(from)
     p:SetLocalVelocity(vector_origin); q:SetLocalVelocity(vector_origin)
     return true
@@ -121,6 +123,7 @@ local function shoot(s,shot,t)
         Penetration=ammo.Penetration*C.penetrationMultiplier,Diameter=ammo.Diameter,
         MaxPenLen=100,penetrated=0,Callback=hg.bulletHit,DontUsePhysBullets=true}
     w:FireLuaBullets(b)
+    R.Confirmed(s,shot.pos)
 end
 local function respond(s,a,t,event)
     local p,w=s.p,s.gun

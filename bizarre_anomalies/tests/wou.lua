@@ -547,6 +547,12 @@ check(not a.awakened,'puppet commands do not awaken')
 s=reset(); a=mark(s); W.Aggression(a,true,'swing',now)
 cmds.bz_wou_setscore(nil,nil,{'1','2','100'})
 check(a.defense==0 and a.active and W.Allowed(a,W.Victim(q),now),'admin activation clears earlier exemption')
+if os.getenv('BZ_FORM_I_ONLY')~='1' then
+    BZ.Suppressed=function(p) return p==a.owner end
+    check(not W.Allowed(a,W.Victim(q),now) and not W.Activate(s.w,'omen'),'FINAL REQUIEM blocks events and OMEN')
+    BZ.Suppressed=nil
+    check(W.Allowed(a,W.Victim(q),now),'normal access returns with the same grant')
+end
 -- Exercise the normal reactive pool, with deterministic weighted rolls.
 for _,choice in ipairs({{0.805,'empty_hope',0,0},{0.84,'magazine_failure',0,54},{0.65,'weapon_jam',8,54}}) do
     s=reset(); cmds.bz_wou_setscore(nil,nil,{'1','2','100'}); a=s.pairs[q]

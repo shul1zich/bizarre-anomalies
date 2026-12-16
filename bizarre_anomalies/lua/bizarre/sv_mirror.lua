@@ -181,9 +181,14 @@ local function start()
     end)
     return true
 end
+function M.Suppress(p)
+    local s=byPlayer[p]
+    if s and s.owner==p then release(s,'FINAL REQUIEM',true) end
+end
 function M.Select(w)
     if not IsValid(w) then return false end
     local p=w:GetOwner()
+    if BZ.Suppressed and BZ.Suppressed(p) then return false end
     if not valid(p) or not M.Authorized(p,w) or p:GetActiveWeapon()~=w then return false end
     if byWeapon[w] then msg(p,'Сначала удерживай R 10 секунд, чтобы отозвать зеркало.'); return false end
     if (ready[p] or 0)>CurTime() then return false end

@@ -383,6 +383,7 @@ finish=function(p,s,rewind,why)
 end
 function E.Toggle(w)
     if not IsValid(w) then return false end
+    if BZ.Suppressed and BZ.Suppressed(w:GetOwner()) then return false end
     local p=w:GetOwner(); if not IsValid(p) then return false end; local s=sessions[p]
     if s then if s.weapon==w and CurTime()-s.started>=C.Early then return finish(p,s,true,'manual') end; return false end
     if previews[p] or not eligible(p) or grants[p]~=w or p:GetActiveWeapon()~=w or affected[p] or (ready[p] or 0)>CurTime() then return false end
@@ -460,6 +461,7 @@ local function startSkipCD(p)
     end)
 end
 local function canSkip(p,w)
+    if BZ.Suppressed and BZ.Suppressed(p) then return false end
     return eligible(p) and grants[p]==w and p:GetActiveWeapon()==w and not affected[p]
         and not sessions[p] and (skipReady[p] or 0)<=CurTime()
 end
@@ -533,6 +535,10 @@ function E.CancelSkip(w)
     if IsValid(w) then local p=w:GetOwner(); if previews[p] and previews[p].weapon==w then clearSkip(p,false) end end
 end
 
+function E.Suppress(p)
+    if previews[p] then clearSkip(p,false) end
+    if sessions[p] then finish(p,sessions[p],true,'suppressed') end
+end
 function E.Release(w)
     for p,s in pairs(sessions) do if s.weapon==w then finish(p,s,true,'weapon removed'); break end end
     for p,v in pairs(grants) do if v==w then if clearSkip then clearSkip(p,true) end; syncReady(p,0); grants[p]=nil; break end end

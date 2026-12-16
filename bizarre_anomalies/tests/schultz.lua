@@ -519,6 +519,20 @@ S.Inventory(s,now)
 check(S.owners[p] and not S.Free(p,now) and p.live,'no forced death')
 p.organism.otrub=false; p.FakeRagdoll={valid=true}
 check(not S.Free(p,now) and S.owners[p],'ragdoll')
+do
+    local savedMask=s.mask
+    local calls=0
+    function p:Spawn()
+        calls=calls+1
+        check(OverrideSpawn and hooks.PlayerSpawn(self)==nil,'allow native FakeUp and remaining handlers')
+    end
+    p.Health,p.Armor=function() return 100 end,function() return 0 end
+    if fixture then BZNativeFakeSpawn(p)
+    else OverrideSpawn=true; p:Spawn(); OverrideSpawn=nil end
+    p.Spawn,p.Health,p.Armor=nil,nil,nil
+    check(calls==1 and not OverrideSpawn and S.owners[p]==s and s.gun==w and w.valid and s.mask==savedMask,
+        'hg.FakeUp technical Spawn must not remove FORM I or consume its drum')
+end
 p.FakeRagdoll=nil
 check(not hooks.Fake and not hooks.HG_OnOtrub and not hooks.DoPlayerDeath and not cmds.bz_schultz_setstage,'no lifecycle interception')
 local old=S.owners[b]
@@ -557,6 +571,13 @@ p.organism.analgesia=.13; hooks.Tick()
 check(p.organism.analgesia==.13,'dead owner no longer maintained')
 hooks.PlayerDisconnected(b)
 check(not next(S.owners) and S.Apply(a),'disconnect and fresh grant')
+do
+    local charge={valid=true,Exploded=true,PhysicsCollide=yes,Remove=function() error('fragment task still pending') end}
+    S.owners[a].bomb=charge; S.owners[a].metal=no
+    check(hooks.PlayerSpawn(a)==nil and not S.owners[a] and not hooks.Tick,'normal spawn cleans interrupted death')
+    check(charge.valid and charge.PhysicsCollide==no,'release collision listener without deleting the pending native fragment source')
+end
+check(S.Apply(a),'grant after regular spawn')
 a.organism.analgesia=.7
 hooks.ZB_EndRound()
 check(a.organism.analgesia==.7,'removal preserves existing medication')
@@ -945,6 +966,7 @@ check(S.BloodCount(two)==0 and not next(S.owners) and not hooks.Tick,'round clea
 net.Start,net.Send=previousStart,previousSend
 end
 print('SCHULTZ FORM I checks',count,fixture and '(Z-City Deploy, revolver, reload, drop, Throw, Arm, PhysBullet and medical methods / mocked engine)' or '(mock)')
+if os.getenv('BZ_FORM_I_ONLY')=='1' then return end
 dofile('tests/fixtures/revenant.lua')({
     person=person,weapon=weapon,base=base,packets=packets,commands=cmds,original=nativeInsert,
     tick=function(dt) now=now+dt end

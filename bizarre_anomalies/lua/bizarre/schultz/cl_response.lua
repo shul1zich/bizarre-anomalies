@@ -10,6 +10,7 @@ local function stop()
     hook.Remove('HG.InputMouseApply',id)
 end
 local function follow(cmd,tbl)
+    if not window then return end
     local p=LocalPlayer()
     local a=window.target
     local now=CurTime()
@@ -32,7 +33,6 @@ local function follow(cmd,tbl)
     if tr.StartSolid or tr.AllSolid or tr.Hit and tr.Entity~=body then return stop() end
     -- The turn packet snaps immediately; also write through the native
     -- camera path so Z-City's cool-camera state cannot undo the turn.
-    if not window.started then window.started=now end
     local aim=(pos-src):Angle()
     aim.p=math.Clamp(aim.p,-89,89)
     aim.y=math.NormalizeAngle(aim.y)
@@ -47,7 +47,9 @@ net.Receive('bz_schultz_assist',function()
     local target,start=net.ReadEntity(),net.ReadFloat()
     if not active or window or not IsValid(target) or lastStart and start<=lastStart then return end
     lastStart=start
-    window={target=target,ends=CurTime()+C.assistTime}
+    -- The server owns the window. Delayed packets must not extend assist.
+    if start+C.assistTime<=CurTime() then return end
+    window={target=target,ends=start+C.assistTime}
     hook.Add('CreateMove',id,follow)
     hook.Add('HG.InputMouseApply',id,function(tbl)
         if window and tbl.cmd then follow(tbl.cmd,tbl) end

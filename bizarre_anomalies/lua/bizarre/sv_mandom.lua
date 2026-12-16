@@ -558,7 +558,11 @@ local function sendRewind(q,viewer)
     end
     net.Send(viewer)
 end
+function M.Suppress(p)
+    if session and session.owner==p then endSession(true) end
+end
 local function activate(p)
+    if BZ.Suppressed and BZ.Suppressed(p) then return false end
     if BZ.Evade and BZ.Evade.IsCaptured and BZ.Evade.IsCaptured(p) then return false,'stylish evade capture' end
     local o=owners[p]; if not o then return false,'not owner' end
     if session then return false,'rewind in progress' end

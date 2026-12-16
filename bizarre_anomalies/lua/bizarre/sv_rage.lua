@@ -15,7 +15,7 @@ local function valid(p)
         and type(p.organism.blood)=='number'
 end
 local function busy(p)
-    return (BZ.Mandom and BZ.Mandom.IsProtected(p)) or (BZ.Puppet and BZ.Puppet.IsBusy(p))
+    return (BZ.Suppressed and BZ.Suppressed(p)) or (BZ.Mandom and BZ.Mandom.IsProtected(p)) or (BZ.Puppet and BZ.Puppet.IsBusy(p))
 end
 function R.ServerLevel(p)
     local s=owners[p]; return s and valid(p) and not busy(p) and s.level or 0

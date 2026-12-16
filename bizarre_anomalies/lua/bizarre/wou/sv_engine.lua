@@ -49,6 +49,7 @@ end
 
 function W.Allowed(a,v,now,force,reaction,urgent)
     local s=W.owners[a.owner]
+    if BZ.Suppressed and BZ.Suppressed(a.owner) then return false,'suppressed' end
     if not s or s.pairs[a.q]~=a or not W.Live(a.owner) or not W.Live(a.q)
         or not W.Authorized(s) then return false,'gone' end
     if not force and W.Window(a,now) and reaction~='grenade' then return false,'recovery window' end
@@ -363,6 +364,7 @@ function W.StepVictim(v,now)
 end
 
 function W.StepPair(a,now)
+    if BZ.Suppressed and BZ.Suppressed(a.owner) then return end
     if a.lastEnd and now>=a.lastEnd then
         a.lastEnd=nil; a.lastDue=nil; a.waitBand=nil; schedule(a,now); physicalTimer(a,now)
     end

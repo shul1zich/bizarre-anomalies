@@ -88,7 +88,7 @@ net.Receive('bz_schultz_state',function()
     state=s
     S.sixReady=s.six
     if first then S.Response(true); aspect(); cue(C.grantSound,.35) end
-    S.Hawk(true)
+    S.Hawk(not (BZ.Revenant and BZ.Revenant.silenced))
     if s.quick then deadline=nil end
     if instant then
         deadline=CurTime()+.45

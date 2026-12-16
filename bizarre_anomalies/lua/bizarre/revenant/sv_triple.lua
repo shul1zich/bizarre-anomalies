@@ -70,6 +70,27 @@ local function protect(e,s)
         return fire(self,b,...)
     end
 end
+-- Use the native Z-City entity once, including its own delayed fragmentation.
+-- Native cleanup removes the entity when its coroutine has completed.
+function R.CorpseBlast(s,pos)
+    local e=ents.Create(C.blastClass)
+    if not IsValid(e) then return false end
+    e:SetPos(pos)
+    e:SetOwner(s.p)
+    e.owner=s.p
+    e.shouldBoom=true
+    e:Spawn()
+    if not e.Explode then e:Remove(); return false end
+    e:SetNoDraw(true)
+    e:SetSolid(SOLID_NONE)
+    e:SetMoveType(MOVETYPE_NONE)
+    e.timer=CurTime()-(e.timeToBoom or 0) -- prevent a second Arm from the native Think
+    e.PoopBomb=function() return false end
+    protect(e,s)
+    e:Explode()
+    if IsValid(e) and not e.Exploded then e:Remove(); return false end
+    return true
+end
 function R.Triple(s,t)
     if #s.bombs>0 then return false end
     for _,yaw in ipairs({0,-C.spreadAngle,C.spreadAngle}) do

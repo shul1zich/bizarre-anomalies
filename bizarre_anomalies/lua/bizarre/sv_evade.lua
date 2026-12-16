@@ -569,7 +569,12 @@ local function startRunning()
     hook.Add('PlayerNoClip',ID,function(p,on) if captures[p] and on then return false end end)
     return true
 end
+function E.Suppress(p)
+    local s=running[p]
+    if s then s.test=nil; finish(p,s) end
+end
 function E.Activate(p)
+    if BZ.Suppressed and BZ.Suppressed(p) then return false end
     local s=owners[p]; if not s or s.phase~=0 or not allowed(p) then return false end
     if not next(running) then if not startRunning() then return false end
     elseif not D.Acquire('evade',intercept) then return false end

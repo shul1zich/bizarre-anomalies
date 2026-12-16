@@ -287,7 +287,7 @@ return function(t)
     check(shots==1 and post==1 and rev:Clip1()==5 and S.Rounds(rev)==5 and rev.bullet.AmmoType==S.C.ammo,
         'normal native shot after SIX, exactly one ordinary chamber spent')
     rev.PostFireBullet=normalPost
-    if BZRequiemAmmo then
+    if BZRequiemAmmo and os.getenv('BZ_FORM_I_ONLY')~='1' then
         local first=SWEP
         SWEP={}
         include('bizarre/sh_revenant.lua')
@@ -315,7 +315,16 @@ return function(t)
             return pen,results.hits
         end
         local native,stopped=replay(stock)
+        local prev=BZ.Suppressed
+        local muted=false
+        BZ.Suppressed=function(q) return muted and q==p end
         local enhanced,passed=replay(personal)
+        muted=true
+        local off,blocked=replay(personal)
+        muted=false
+        local back,hit=replay(personal)
+        BZ.Suppressed=prev
+        check(off==native and blocked==0 and back==enhanced and hit==1,'FINAL REQUIEM pauses enhancement then restores access')
         local untouched,again=replay(stock)
         check(native==untouched and untouched==BZRequiemAmmo.Penetration and
             enhanced==native*R.C.penetrationMultiplier,'personal FireBullet multiplier and unchanged WFA')

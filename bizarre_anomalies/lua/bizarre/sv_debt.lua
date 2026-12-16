@@ -266,7 +266,14 @@ function D.Apply(p)
     local s={phase=0,deadline=0}; clear(s); owners[p]=s; sync(p,s); sendOwner(p,true); return true
 end
 -- Explicit activation; granting the anomaly alone never absorbs damage.
+function D.Suppress(p)
+    local s=owners[p]
+    if s and s.phase==1 then
+        if #s.queue>0 then begin(p,s,p) else cooldown(p,s) end
+    end
+end
 function D.Activate(p)
+    if BZ.Suppressed and BZ.Suppressed(p) then return false end
     if BZ.WOU and BZ.WOU.FateLocked and BZ.WOU.FateLocked(p) then return false end
     if BZ.Erasure and BZ.Erasure.IsActive(p) then return false end
     if BZ.Evade and BZ.Evade.IsCaptured and BZ.Evade.IsCaptured(p) then return false end
@@ -279,6 +286,7 @@ function D.Activate(p)
 end
 -- Deliberate touch, checked on the server. No scanning of surrounding players.
 function D.Transfer(p)
+    if BZ.Suppressed and BZ.Suppressed(p) then return false end
     local s=owners[p]; if not s or s.phase~=1 or #s.queue==0 or not valid(p) or CurTime()>=s.deadline then return false end
     local b=bodyOf(p); if not b or protected(p,b) or p:InVehicle() or (s.nextTouch or 0)>CurTime() then return false end
     s.nextTouch=CurTime()+0.3
