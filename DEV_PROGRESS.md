@@ -1,6 +1,6 @@
-# Bizarre Anomalies · v0.14.1 в разработке
+# Bizarre Anomalies · v0.14.1
 
-База main — 59a16f7ef515ac0951fe6371865acfe5f0d2edfb после 149bd7a и f076478. До одобрения автора серверный ZIP исключает SCHULTZ II. Публикацию не выполнять. Пути Lua ниже относительно bizarre_anomalies/lua/bizarre/.
+База main — 59a16f7ef515ac0951fe6371865acfe5f0d2edfb после 149bd7a и f076478. До одобрения автора серверный ZIP исключает SCHULTZ II. Автор разрешил публикацию полной версии в main. Пути Lua ниже относительно bizarre_anomalies/lua/bizarre/.
 
 ## Этап 1 · независимая проверка FORM I
 
@@ -49,9 +49,15 @@
 
 ## Итоговая контрольная точка · v0.14.1
 
-Полная разработка сохраняется локальным коммитом. Публикации нет. Дельту и полный список файлов показывает `git diff --stat 59a16f7 HEAD`. Помимо перечисленных выше модулей изменены cl_schultz.lua, schultz/sv_blood.lua, schultz/sv_hawk.lua, sv_debt.lua, sv_erasure.lua, sv_evade.lua, sv_mandom.lua, sv_mirror.lua, sv_puppet.lua, sv_rage.lua, sv_voice.lua, sv_wou.lua и wou/sv_{engine,sense}.lua.
+Промежуточный коммит разработки — 073daec. Дельту и полный список файлов показывает `git diff --stat 59a16f7 HEAD`. Помимо перечисленных выше модулей изменены cl_schultz.lua, schultz/sv_blood.lua, schultz/sv_hawk.lua, sv_debt.lua, sv_erasure.lua, sv_evade.lua, sv_mandom.lua, sv_mirror.lua, sv_puppet.lua, sv_rage.lua, sv_voice.lua, sv_wou.lua и wou/sv_{engine,sense}.lua.
 
 - Полный прогон прошёл. Синтаксис 124 игровых и 24 тестовых Lua-файлов. 19 из 19 наборов, 10 повторов WOU с разными seed, 335 проверок FORM I с историческим сравнением, 156 проверок REVENANT. Для клиента проверены 513 и 135 вариантов HUD на 9 размерах. В тесте очистки преднамеренно возбуждается ошибка injected cleanup failure. Остальные этапы очистки выполняются.
 - Серверный ZIP собран скриптом tools/build_server.py из 143 файлов. После распаковки проверены 105 игровых Lua-файлов, 19 из 19 наборов в режиме BZ_FORM_I_ONLY=1, отсутствие ссылок на вторую форму и наличие статических зависимостей. Проверена декодируемость 5 файлов WOU и 3 файлов SCHULTZ.
 - Для повторного прогона из bizarre_anomalies запустите texlua для каждого tests/*.lua. Чтобы подключить исходники, используйте tests/zc_native_fixture.py с каталогом Z-City и путями WFA, затем tests/tb_native_fixture.py с каталогом Compound V и выходным Lua-файлом. Передайте пути к результатам в BZ_ZCITY_FIXTURE и BZ_TB_FIXTURE для texlua tests/schultz.lua. BZ_SIX_BASELINE указывает на schultz/sv_six.lua из 0146ce9.
 - Не проверено на живом сервере. Следующая проверка по SCHULTZ_II.md должна охватить чёрный экран и переход в наблюдение у первой формы, обе камеры, сетевую задержку и выдачу ролей, отложенные взрывы, физику, реальную физиологию, хитбоксы, синхронизацию, совмещение обоих модов и очистку раунда. Особое внимание порядку таймеров OOSD и слышимости их звуков. До одобрения автора не выпускать вторую форму на сервер.
+
+## Завершение полной версии
+
+- В revenant/sv_souls.lua, revenant/sv_life.lua и sv_revenant.lua захват FIVE SOULS привязан к текущей жизни цели. Использованы существующие события без нового таймера. Обновлены README обоих уровней, PROJECT_CONTEXT и CHANGELOG.
+- В tests/fixtures/revenant.lua воспроизведён перенос захвата через смерть до следующего тика. После исправления локальный прогон дал 128 проверок REVENANT, включая обычный Spawn и OverrideSpawn. Остаётся проверить реальную сеть и смену жизни на сервере.
+- Финальный прогон 19/19 наборов полной версии и 19/19 серверной без II. В расширенном сценарии 335 проверок формы I и 161 формы II на имитации движка с подключением методов Z-City и WFA. git diff --check чист. Полный OOSD и живой Garry’s Mod не запускались.

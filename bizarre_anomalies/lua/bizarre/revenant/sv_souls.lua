@@ -56,6 +56,13 @@ local function take(s,w,t)
     w:SetNextPrimaryFire(w.Primary.Next)
     return true
 end
+-- A target can die and respawn between two ticks.
+function R.ForgetLocks(p)
+    for _,s in pairs(R.owners) do
+        if s.souls and s.souls.target==p then R.Abort(s) end
+    end
+end
+
 function R.SoulsTick(s,t)
     local x=s.souls
     local q,p,w=x.target,s.p,s.gun

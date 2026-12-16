@@ -118,6 +118,7 @@ net.Receive('bz_rev_return',function(_,p)
     if s then R.Return(s) end
 end)
 function R.Died(p)
+    R.ForgetLocks(p)
     local denied=BZ.Suppressed(p)
     R.DropTarget(p,'death')
     local s=R.owners[p]

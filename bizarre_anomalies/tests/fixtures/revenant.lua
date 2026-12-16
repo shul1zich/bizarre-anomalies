@@ -404,6 +404,14 @@ function victim:DispatchTraceAttack(d,tr)
     self.hits=self.hits+1
 end
 owner.pressing=true
+check(R.Use(one,'souls',CurTime()),'lock before lifecycle transitions')
+OverrideSpawn=true; hook.Run('PlayerSpawn',victim); OverrideSpawn=nil
+check(one.souls,'technical spawn keeps lock')
+hook.Run('PlayerDeath',victim)
+check(not one.souls and gun:Clip1()==5 and not one.cd.souls,'death cancels lock even before next Tick')
+check(R.Use(one,'souls',CurTime()),'lock before real spawn')
+hook.Run('PlayerSpawn',victim)
+check(not one.souls,'real spawn cancels lock')
 check(R.Use(one,'souls',CurTime()),'lock starts with five live rounds')
 step(2); owner.pressing=false; step(.01)
 check(not one.souls and gun:Clip1()==5 and not one.cd.souls,'release before deadline')
