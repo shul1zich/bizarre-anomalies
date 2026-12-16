@@ -85,6 +85,9 @@ end
 local function drop(s,a,held,t)
     if not IsValid(held) or held:GetOwner()~=a then return end
     local hand=detach(a,held)
+    if s.reflection and hand and a.organism.larmamputated~=true and a.organism.rarmamputated then
+        hand=bonePoint(BZ.Body(a),'L_Hand') or hand
+    end
     if held.ReadyToThrow and held.Throw and held.ENT then
         local fuse=held.SpoonTime or t
         held.ReadyToThrow=false
@@ -231,6 +234,9 @@ local function nearest(s,forced)
         if shot then return c.a,c.w,shot end
     end
 end
+-- Both forms share target selection and the native, deferred item release.
+S.DisarmTarget=nearest
+S.ReleaseItem=drop
 S.active.disarm=function(s,t,forced)
     local a,w,shot=nearest(s,forced)
     if not a then return S.Reject(s,'no eligible weapon') end

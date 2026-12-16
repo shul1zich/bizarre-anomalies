@@ -75,7 +75,7 @@ function SWEP:FireBullet()
         if SERVER then
             local R=BZ.Revenant
             local s=R.owners[self:GetOwner()]
-            if s and BZ.Schultz.FireSpecial(s,self.BZRPose,R.C.ammo) then R.Confirmed(s) end
+            if s and BZ.Schultz.FireSpecial(s,self.BZRPose,R.C.ammo) then R.Confirmed(s,nil,true) end
         end
         return
     end

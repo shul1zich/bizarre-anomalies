@@ -6,7 +6,10 @@ local function stop()
     assist=nil
     hook.Remove('CreateMove',id)
 end
-local wheel=S.NewWheel(id..'.Wheel','bz_rev_cycle',stop)
+local wheel=S.NewWheel(id..'.Wheel','bz_rev_cycle',stop,function()
+    local p=LocalPlayer()
+    return BZ.Body(p)~=p
+end)
 local function track(cmd)
     local p=LocalPlayer()
     local a=assist.target
@@ -68,11 +71,11 @@ function R.Reset()
     state=nil
     stop()
     wheel(false)
-    for event in pairs({HUDPaint=true,radialOptions=true,OnScreenSizeChanged=true,OnReloaded=true,PreCleanupMap=true}) do hook.Remove(event,id) end
+    for event in pairs({HG_MovementCalc_2=true,HUDPaint=true,radialOptions=true,OnScreenSizeChanged=true,OnReloaded=true,PreCleanupMap=true}) do hook.Remove(event,id) end
 end
 net.Receive('bz_rev_state',function()
     if not net.ReadBool() then return R.Reset() end
-    local s={choice=net.ReadUInt(3),quick=net.ReadBool(),ends=net.ReadFloat(),mask=net.ReadUInt(5),drum={}}
+    local s={choice=net.ReadUInt(4),quick=net.ReadBool(),ends=net.ReadFloat(),mask=net.ReadUInt(5),drum={}}
     s.cd={}
     for i=2,#C.order do s.cd[C.order[i]]=net.ReadFloat() end
     s.cloneEnd=net.ReadFloat()
@@ -89,6 +92,7 @@ net.Receive('bz_rev_state',function()
     if first then
         hook.Add('OnScreenSizeChanged',id,aspect)
         hook.Add('HUDPaint',id,hud)
+        hook.Add('HG_MovementCalc_2',id,R.GroundSpeed)
         hook.Add('radialOptions',id,option)
         hook.Add('OnReloaded',id,R.Reset)
         hook.Add('PreCleanupMap',id,R.Reset)

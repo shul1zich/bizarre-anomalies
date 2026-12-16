@@ -5,10 +5,11 @@ local R={owners={}}
 BZ.Revenant=R
 R.C={
     class='weapon_bz_schultz_ii',base='weapon_revolverequiem',ammo='12.7x55 mm',
-    order={'quick','pipe','ricochet','scapegoat','coin','souls','final'},
+    order={'quick','pipe','ricochet','scapegoat','coin','souls','final','disarm'},
     names={quick='QUICK DRAW II',pipe='TRIPLE PIPE BOMB',ricochet='RICOCHET II',
-        scapegoat='SCAPEGOAT',coin='HEADS OR TAILS',souls='FIVE SOULS',final='FINAL REQUIEM'},
-    cooldown={quick=0,pipe=40,ricochet=10,scapegoat=25,coin=10,souls=45,final=90},
+        scapegoat='SCAPEGOAT',coin='HEADS OR TAILS',souls='FIVE SOULS',final='FINAL REQUIEM',disarm='NOT SO FAST II'},
+    cooldown={quick=0,pipe=40,ricochet=10,scapegoat=25,coin=10,souls=45,final=90,disarm=BZ.Schultz.Forms[1].cooldown.disarm},
+    coinRadius=10,
     reflection={lifetime=10,contacts=192,keep=.99},
     cloneTime=10,cloneHP=100,offset=190,coinTime=5,lockTime=5,shotInterval=.25,silence=30,
     cues={toss='physics/metal/metal_solid_impact_bullet1.wav',strike='physics/metal/metal_grenade_impact_hard1.wav',
@@ -27,6 +28,15 @@ R.C={
         AFacemap='Default',face=''}
 }
 
+function R.GroundSpeed(mul,p)
+    if SERVER then
+        local s=R.owners[p]
+        if not s or s.death or BZ.Suppressed(p) then return end
+    elseif p~=LocalPlayer() or R.silenced then return end
+    if p:Alive() and p:OnGround() and p:GetMoveType()==MOVETYPE_WALK and BZ.Body(p)==p and not p:InVehicle() then
+        mul[1]=mul[1]*1.5
+    end
+end
 -- Tint a private descriptor without recolouring ordinary stetsons.
 local function hat()
     if not hg or not hg.Accessories or not hg.Accessories.stetson then return end

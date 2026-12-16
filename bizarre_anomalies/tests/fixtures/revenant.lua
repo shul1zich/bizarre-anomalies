@@ -19,6 +19,7 @@ local function step(dt) t.tick(dt); hook.Run('Tick') end
 function math.Round(x) return math.floor(x+.5) end
 vector_origin=Vector()
 local mt=getmetatable(Vector())
+function math.ApproachAngle(a,b,d) return a+math.Clamp(b-a,-d,d) end
 function mt:Forward() local a=math.rad(self.y); return Vector(math.cos(a),math.sin(a),0) end
 function mt:Right() return Vector(0,1,0) end
 function mt:Up() return Vector(0,0,1) end
@@ -168,6 +169,38 @@ ents.FindByClass=function() error('no standard spawn fallback') end
 check(S.Apply(f) and R.Apply(p) and R.Apply(b),'both forms and multiple owners')
 local s=R.owners[p]
 local w=s.gun
+if t.nativeCreate then
+    -- Exercise the extracted Z-City CreateBullet + Think loop. Only the map
+    -- contacts are scripted. The second segment must stay on the entry side.
+    local previous,original,name=hg.PhysBullet.CreateBullet,util.TraceLine,game.GetAmmoName
+    game.GetAmmoName=function() return C.ammo end
+    hg.PhysBullet.CreateBullet=t.nativeCreate
+    for _,kind in ipairs({'thin','ceiling','door','prop','corner'}) do
+        t.tick(.05)
+        local passes=0
+        local first=kind=='ceiling' and Vector(0,0,-1) or Vector(-1,0,0)
+        local dir=(Vector(1,1,1)):GetNormalized()
+        local surface={valid=true,IsPlayer=no,IsNPC=no,IsRagdoll=no,DispatchTraceAttack=noop}
+        util.TraceLine=function(q)
+            passes=passes+1
+            local v=(q.endpos-q.start):GetNormalized()
+            if passes==1 or kind=='corner' and passes==2 then
+                local normal=passes==1 and first or Vector(0,-1,0)
+                local obj=(kind=='door' or kind=='prop') and surface or nil
+                return {Hit=true,HitWorld=not obj,Entity=obj,Normal=v,HitNormal=normal,StartPos=q.start,
+                    HitPos=q.start+v*5,Fraction=.1,MatType=1}
+            end
+            return {Hit=false,HitPos=q.endpos,StartPos=q.start,Fraction=1}
+        end
+        check(S.FireSpecial(s,{src=p:EyePos(),dir=dir},C.ammo),'launch '..kind)
+        local bullet=next(s.bullets)
+        check(bullet and bullet.bzHits==(kind=='corner' and 2 or 1) and not bullet.PenetratingMaterial
+            and bullet.Vel:Dot(first)>0 and (kind~='corner' or bullet.Vel.y<0),'native reflection '..kind)
+        bullet:Die()
+        check(not next(s.bullets),'cleanup '..kind)
+    end
+    hg.PhysBullet.CreateBullet,util.TraceLine,game.GetAmmoName=previous,original,name
+end
 check(not S.Apply(p) and not R.Apply(f) and S.owners[f].gun~=w,'independent grants')
 check(p.organism.analgesia==1 and p.CurAppearance.AModel=='Male 07','physiology and appearance')
 check(#w.Drum==5 and w:Clip1()==5 and w.CooldownDeploy<.02 and w.PenetrationMultiplier==6 and not wfa.PenetrationMultiplier,'personal WFA')
@@ -176,11 +209,33 @@ p:SelectWeapon(C.class)
 t.commands.hg_insertbullet(p,'',{'1'})
 check(w:Clip1()==5 and t.commands.hg_insertbullet~=t.original,'shared chamber guard')
 check(S.Remove(f) and t.commands.hg_insertbullet~=t.original,'guard retained when I removed')
+do
+    local oldDoor=hgIsDoor
+    local door={valid=true}
+    hgIsDoor=function(e) return e==door end
+    p.organism.stamina={12,max=154}
+    local m={.8}
+    p.GetMoveType=function() return MOVETYPE_WALK end
+    hook.Run('HG_MovementCalc_2',m,p)
+    check(math.abs(m[1]-1.2)<.0001,'ground multiplier composes')
+    p.OnGround=no; hook.Run('HG_MovementCalc_2',m,p)
+    check(math.abs(m[1]-1.2)<.0001,'no air multiplier')
+    p.OnGround=yes
+    s.choice=3
+    hook.Run('KeyPress',p,IN_USE); hook.Run('PlayerUse',p,door); step(.02)
+    check(s.special==0 and not s.cd.ricochet,'actual door prevents use')
+    check(p.organism.stamina[1]==154,'native stamina maximum')
+    hook.Run('PlayerUse',p,door); hook.Run('KeyPress',p,IN_USE); step(.02)
+    check(s.special==0,'door before press')
+    s.choice=1; hgIsDoor=oldDoor
+end
 local function fire() t.tick(.5); w:Shoot() end
 fire()
 check(normal==1 and w:Clip1()==4 and w.Drum[5]==-1,'normal native REQUIEM')
 w:InsertAmmo()
-check(R.Use(s,'ricochet',CurTime()) and s.special==5 and s.mask==31,'five prepared')
+s.choice=3
+hook.Run('KeyPress',p,IN_USE); step(.02)
+check(s.special==5 and s.mask==31,'no door interaction allows five prepared')
 for i=1,5 do
     fire()
     check(s.special==5-i and w:Clip1()==5-i and (i==5 or not s.cd.ricochet),'five rotations '..i)
@@ -210,18 +265,18 @@ step(.08)
 check(s.quick,'medical ignored')
 equip('weapon_traitor_poison3')
 step(.08)
-check(not s.quick and shots==1 and w:Clip1()==4,'360 poison draw')
+check(not s.quick and shots+reflections-5==1 and w:Clip1()==4,'360 poison draw')
 local gun=equip('pistol','gun')
 stance()
 blocked=true; equip('knife','melee'); step(.1)
-check(s.quick and shots==1,'wall blocks')
+check(s.quick and shots+reflections-5==1,'wall blocks')
 blocked=nil; gun=equip('pistol2','gun'); step(.1)
-check(not s.quick and shots==2,'gun equip')
+check(not s.quick and shots+reflections-5==2,'gun equip')
 a.pos=Vector(145,0,0)
 stance()
 gun.aim=true
 step(.09)
-check(s.reaction=='aim' and s.assist and a.pos.x==145 and shots==2,'front assisted only')
+check(s.reaction=='aim' and s.assist and a.pos.x==145 and shots+reflections-5==2,'front assisted only')
 step(.61)
 check(not s.assist,'assist ends')
 a.pos=Vector(-140,0,0)
@@ -237,7 +292,7 @@ stance()
 hook.Run('PlayerCanLegAttack',a); a.InLegKick=CurTime()+1; step(.02)
 check(s.quick,'kick not directed')
 kicking=true; hook.Run('PlayerCanLegAttack',a); a.InLegKick=CurTime()+2; step(.02)
-check(not s.quick and shots==3,'directed H kick')
+check(not s.quick and shots+reflections-5==3,'directed H kick')
 kicking=nil
 w:InsertAmmo()
 p.FakeRagdoll={valid=true,GetVelocity=p.GetVelocity,vel=Vector(),GetBoneMatrix=p.GetBoneMatrix,LookupBone=p.LookupBone,pos=p.pos}
@@ -245,7 +300,7 @@ s.choice=2
 check(not R.Use(s,'quick',CurTime()),'no prone stance')
 hook.Run('KeyPress',p,IN_USE)
 check(#s.bombs==0,'one E ignored')
-step(.14); hook.Run('KeyPress',p,IN_USE)
+step(.14); hook.Run('KeyPress',p,IN_USE); step(.015)
 check(#s.bombs==3 and s.cd.pipe==CurTime()+40,'double E triple')
 check(bombs[1].velocity.y==0 and bombs[2].velocity.y<0 and bombs[3].velocity.y>0,'fan')
 local info={GetInflictor=function() return bombs[1] end,SetDamage=noop,SetDamageForce=noop}
@@ -306,13 +361,18 @@ hook.Run('KeyPress',c,IN_USE)
 step(.31)
 hook.Run('KeyPress',c,IN_USE)
 check(cs.special==0,'tap expired')
-step(.1); hook.Run('KeyPress',c,IN_USE)
+step(.1); hook.Run('KeyPress',c,IN_USE); step(.015)
 check(cs.special==5 and not cs.tap,'prone ricochet prepared')
+c.organism.canmove=false; c.HandsStun=CurTime()+5
+c.organism.otrub=true
+t.packets.bz_rev_cycle(1,c)
+check(cs.choice==3 and not R.Return(cs),'unconscious ragdoll cannot cycle or return')
+c.organism.otrub=false
 t.packets.bz_rev_cycle(1,c)
 check(cs.choice==4 and cs.special==5,'prone ALT cycle keeps rounds')
+check(R.Return(cs),'manual ragdoll return despite immobile hands')
 c.FakeRagdoll=nil
-step(.2)
-c:Kill(); d:Kill()
+d:Kill()
 hook.Run('PlayerDisconnected',d)
 unsafe=true
 step(3.1)
@@ -446,12 +506,33 @@ R.Contact(gun,{Attacker=owner,Trace={HitPos=point}})
 one.firing=nil
 R.Confirmed(one,one.confirmed); one.confirmed=nil
 check(#echo==before+1 and echo[#echo].Src.x==x.entity:GetPos().x and echo[#echo].Dir:Dot((point-echo[#echo].Src):GetNormalized())>.999,'one converging shot from clone')
+local reflectedBefore=reflections
+R.Confirmed(one,point,true)
+check(#echo==before+1 and reflections==reflectedBefore+1,'charged echo never uses ordinary x6 callback')
 R.HurtClone(x.entity,{GetAttacker=function() return victim end,GetDamage=function() return 200 end})
 local prior=blasts
 step(.99); check(x.dead and x.rag.valid and blasts==prior,'ragdoll waits')
 step(.02); check(not one.clone and not x.rag.valid and blasts==prior+1,'single double blast')
 step(26); check(R.Use(one,'scapegoat',CurTime()),'second clone')
 step(10.01); check(not one.clone and blasts==prior+1,'expiry does not explode')
+step(16)
+check(R.Use(one,'scapegoat',CurTime()),'command clone')
+local clone=one.clone.entity
+local ray=S.HawkRay
+S.HawkRay=function() return owner:EyePos(),{Entity=clone,HitPos=clone:WorldSpaceCenter()} end
+step(.08)
+check(one.clone.target and one.clone.target~=owner and not one.clone.command,'aim alone tracks without firing')
+S.HawkRay=ray
+local n=#echo
+one.firing=true
+R.Contact(gun,{Trace={Entity=clone,HitPos=clone:WorldSpaceCenter()},Attacker=owner})
+one.firing=nil
+R.Confirmed(one,one.confirmed); one.confirmed=nil
+check(one.clone.command and one.clone.target~=owner and not R.CommandClone(one,clone) and #echo==n,'one command and no mirror')
+step(.34)
+check(not one.clone and #echo==n+1 and blasts==prior+2,'one reply and immediate blast')
+step(.1)
+check(#echo==n+1 and blasts==prior+2,'no duplicate reply')
 check(R.Use(one,'coin',CurTime()),'coin starts')
 local e=one.coin.entity
 local saved=util.TraceLine
@@ -466,8 +547,48 @@ local otherGun=two.gun
 otherGun.IsWeapon=yes; otherGun.FireLuaBullets=gun.FireLuaBullets
 check(R.StrikeCoin(e,other,C.ammo,70,otherGun) and one.coin.pending.pos:DistToSqr(other:WorldSpaceCenter())==0,'other shooter return')
 step(.02)
+step(11); check(R.Use(one,'coin',CurTime()),'near coin')
+local center=one.coin.entity:GetPos()
+local delta=Vector(0,8,0)
+local trace={StartPos=center+delta-Vector(40,0,0),HitPos=center+delta-Vector(12,0,0)}
+local data={Trace=trace,Attacker=owner,AmmoType=C.ammo,Damage=130}
+check(R.Contact(gun,data)==nil and not one.coin.used,'wall stops before coin')
+trace.HitPos=center+delta+Vector(100,0,0)
+check(R.Contact(gun,data)==false and one.coin.pending,'eight unit near miss')
+step(.02)
+step(11); check(R.Use(one,'coin',CurTime()),'physical toss')
+local physical={Shooter=owner,AmmoID=5,Inflictor=owner,Damage=120,Hit=function() return 'native' end,
+    Die=function(b) b.dead=true end}
+local prev=#echo
+hook.Run('HG.Plugin.List[PhysBullet].Hooks[BulletPostSetup]',physical)
+check(physical:Hit({HitWorld=true})=='native','ordinary physical impact unchanged')
+physical:Hit({Entity=one.coin.entity})
+check(physical.dead and one.coin.pending,'stop physical projectile on redirect')
+step(.02); check(#echo==prev+1 and not one.coin,'exactly one physical redirect')
 util.TraceLine=saved
 target=victim
+do
+    local oldDrop=hg.drop
+    local count=0
+    hg.drop=function(q,item)
+        count=count+1; q:DropWeapon(item); hook.Run('PlayerDroppedWeapon',q,item)
+    end
+    victim.FakeRagdoll=nil
+    victim.pos=owner.pos+Vector(180,0,0)
+    victim.organism.rarmamputated=false; victim.organism.larmamputated=false
+    for _,limb in ipairs({'rarm','larm'}) do
+        local item=victim:Give('test_'..limb)
+        item.GetParent=no; item.GetPhysicsObject=no
+        item.ismelee2=true
+        victim:SelectWeapon(item:GetClass())
+        local rounds=gun:Clip1()
+        check(R.Use(one,'disarm',CurTime()) and victim.organism[limb..'amputated'],'disarm '..limb)
+        check(gun:Clip1()==rounds-1 and not item:GetOwner() and not R.Use(one,'disarm',CurTime()),'single cost and cooldown')
+        step(21)
+    end
+    check(count==2,'single native drop per hand')
+    hg.drop=oldDrop
+end
 local began,ended=0,0
 R.RegisterSuppression('test',function()
     began=began+1; return {}
@@ -484,6 +605,10 @@ step(.02); check(not BZ.Suppressed(victim) and ended==1,'single release at expir
 step(61)
 check(R.Apply(victim) and R.Use(two,'final',CurTime()),'suppress second form')
 local life=R.owners[victim]
+victim.organism.stamina={21,max=180}
+local m={1}
+hook.Run('HG_MovementCalc_2',m,victim); step(.02)
+check(m[1]==1 and victim.organism.stamina[1]==21,'no suppressed movement bonuses')
 check(not R.Use(life,'ricochet',CurTime()) and not R.Return(life),'no activation while suppressed')
 local spawnCount=spawns
 victim:Kill(); step(31)

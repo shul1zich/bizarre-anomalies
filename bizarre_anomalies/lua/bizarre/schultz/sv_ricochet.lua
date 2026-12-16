@@ -77,6 +77,7 @@ local function reflect(b,tr,remaining,speed)
     local t=CurTime()
     if t>=s.bullets[b] then return finish(b,'time') end
     local e=tr.Entity
+    if s.reflection and IsValid(e) and e.BZDouble==s and BZ.Revenant.CommandClone(s,e) then return finish(b,"double") end
     -- Physical damage is dispatched before Hit. A successful coin redirect
     -- has already consumed this segment and queued its single continuation.
     if IsValid(e) and e.BZRedirected==true then return finish(b,'redirect') end
@@ -133,8 +134,11 @@ function S.FireSpecial(s,pose,ammo)
         -- filter the actual live body even when it changes in mid-flight.
         b.NoNetwork=true -- native filter serializer only accepts entities
         b.Penetration=0
+        b.PhysPenetrationMul=0
+        b.TraceMask=CONTENTS_GRATE and bit.bor(MASK_SHOT,CONTENTS_GRATE) or MASK_SHOT
         b.TraceFilter=function(e)
             if e==p or e==w or e==BZ.Body(p) then return false end
+            if pose and pose.ignore and pose.ignore[e] then return false end
             if IsValid(w) and (e==w.fakeGun or e==w.worldModel) then return false end
             return not (IsValid(e) and e.GetOwner and e:GetOwner()==p and (e:IsWeapon() or e:IsRagdoll()))
         end

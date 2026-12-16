@@ -968,6 +968,7 @@ end
 print('SCHULTZ FORM I checks',count,fixture and '(Z-City Deploy, revolver, reload, drop, Throw, Arm, PhysBullet and medical methods / mocked engine)' or '(mock)')
 if os.getenv('BZ_FORM_I_ONLY')=='1' then return end
 dofile('tests/fixtures/revenant.lua')({
+    nativeCreate=fixture and plugin.CreateBullet,
     person=person,weapon=weapon,base=base,packets=packets,commands=cmds,original=nativeInsert,
     tick=function(dt) now=now+dt end
 })

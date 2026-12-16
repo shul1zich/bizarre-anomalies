@@ -38,6 +38,8 @@ end
 function R.Pain(s)
     local org=s.p.organism
     if s.org~=org then s.org=org; s.oldPain=org.analgesia or 0 end
+    local st=org.stamina
+    if st and st.max then st[1]=st.max end
     org.analgesia=math.max(org.analgesia or 0,1)
 end
 function R.Undress(s)
@@ -107,7 +109,7 @@ function R.VerifySpawn(s,t)
     elseif t>=v.ends then s.verify=nil end
 end
 function R.Return(s)
-    if BZ.Suppressed(s.p) or s.death or s.killing or not S.Live(s.p) or not S.Control(s.p,CurTime()) then return false end
+    if s.killing or not R.Conscious(s,CurTime()) then return false end
     s.killing=true
     s.p:Kill()
     s.killing=nil
@@ -123,6 +125,7 @@ function R.Died(p)
     R.DropTarget(p,'death')
     local s=R.owners[p]
     if not s or s.death then return end
+    s.useTick,s.useBody,s.tap,s.kick=nil,nil,nil,nil
     R.Abort(s); R.ClearActors(s); R.ClearBombs(s)
     serial=serial+1
     local body=p.RagdollDeath or p:GetNWEntity('RagdollDeath')

@@ -103,12 +103,13 @@ local function swap(p,q)
     p:SetLocalVelocity(vector_origin); q:SetLocalVelocity(vector_origin)
     return true
 end
-local function shoot(s,shot,t)
+local function spend(s,t)
     local p,w=s.p,s.gun
     for i=1,C.chambers do
         if w.Drum[1]==1 then break end
         w:ShiftDrum(1)
     end
+    local charged=S.Charged(s.mask,1)
     w.Drum[1]=-1
     w:ShiftDrum(1)
     w.BZRRound=nil
@@ -116,7 +117,59 @@ local function shoot(s,shot,t)
     w:SetLastShootTime(t)
     w.Primary.Next=t+w.Primary.Wait
     w:SetNextPrimaryFire(w.Primary.Next)
+    return charged
+end
+function R.Disarm(s,t)
+    local p,w=s.p,s.gun
+    if w.reload or p.organism.rarmamputated or w:Clip1()<1 or S.Rounds(w)==0
+        or (w.Primary.Next or 0)>t or not hg.organism.AmputateLimb then return false end
+    local q,item,shot=S.DisarmTarget(s)
+    if not q then return false end
+    local org=q.organism
+    local left=org.rarmamputated
+    if left and org.larmamputated then return false end
+    if left then
+        local pos=S.BonePoint(BZ.Body(q),'L_Hand')
+        if pos then
+            local tr=util.TraceLine({start=shot.src,endpos=pos,filter={p,w,BZ.Body(p)},mask=MASK_SHOT})
+            if tr.Entity==BZ.Body(q) and not tr.StartSolid then
+                shot.pos,shot.dir,shot.tr=pos,(pos-shot.src):GetNormalized(),tr
+            end
+        end
+    end
+    local v=BZ.WOU.victims[p]
+    if v and v.jam and v.jam.weapon==w and v.jam.ends>t then return false end
+    if BZ.WOU.owners[q] and BZ.WOU.BeforeShot(p,w,t,true,shot.dir,q) then return false end
+    if not R.Personal(p,w) or w:Clip1()<1 or S.Held(q)~=item then return false end
+    R.Cancel(s)
+    p:SelectWeapon(C.class)
+    if S.Held(p)~=w then return false end
+    S.FinishDraw(w)
+    if BZ.Body(p)~=p then
+        local hand=S.BonePoint(BZ.Body(p),'R_Hand')
+        if not hand then return false end
+        local tr=util.TraceLine({start=hand,endpos=shot.pos,filter={p,w,BZ.Body(p),w.fakeGun},mask=MASK_SHOT})
+        if tr.StartSolid or tr.Entity~=BZ.Body(q) then return false end
+        shot.src,shot.tr,shot.dir=hand,tr,(shot.pos-hand):GetNormalized()
+    end
+    spend(s,t)
+    p:SetEyeAngles(shot.dir:Angle())
+    net.Start('bz_rev_cut'); net.WriteAngle(shot.dir:Angle()); net.Send(p)
     S.ShotFlash(s,shot)
+    S.ReleaseItem(s,q,item,t)
+    local limb=left and 'larm' or 'rarm'
+    if S.Live(q) and not org[limb..'amputated'] then hg.organism.AmputateLimb(org,limb) end
+    R.Confirmed(s,shot.pos)
+    return true
+end
+local function shoot(s,shot,t)
+    local charged=spend(s,t)
+    S.ShotFlash(s,shot)
+    if charged then
+        if S.FireSpecial(s,{src=shot.src,dir=shot.dir},C.ammo) then R.Confirmed(s,shot.pos,true) end
+        return
+    end
+    local p,w=s.p,s.gun
     local ammo=hg.ammotypeshuy[C.ammo].BulletSettings
     local b={Attacker=p,Inflictor=w,AmmoType=C.ammo,Src=shot.src,Dir=shot.dir,
         Filter={w,p},Num=1,Spread=vector_origin,Force=ammo.Force/1.5,Damage=ammo.Damage,

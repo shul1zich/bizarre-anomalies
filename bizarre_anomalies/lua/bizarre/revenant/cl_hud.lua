@@ -20,9 +20,9 @@ local function circle(n)
 end
 local function create()
     local w,h=ScrW(),ScrH()
-    local k=math.min(w/1040,h/682,1.65)
-    local l={w=w,h=h,k=k,x=24*k,y=h-328*k,disk=circle(40),socket=circle(20),drum={},marks={},fonts={}}
-    for f,size in pairs({brand=25,num=57,sub=15,skill=24,small=16,subnum=23,cap=37}) do
+    local k=math.min(w/1150,h/950,1.38)
+    local l={w=w,h=h,k=k,x=16*k,y=h*.04+130*k,disk=circle(40),socket=circle(20),drum={},marks={},fonts={}}
+    for f,size in pairs({brand=25,num=48,sub=15,skill=22,small=16,subnum=23,cap=37}) do
         l.fonts[f]='BZ.Rev.'..f
         surface.CreateFont(l.fonts[f],{font=(f=='num' or f=='cap' or f=='skill') and 'Impact' or 'Roboto Condensed',
             size=math.max(9,math.Round(size*k)),weight=900,italic=f=='skill' or f=='num',antialias=true})
@@ -141,24 +141,24 @@ function R.HUD(s)
     local status=key=='quick' and (prone and 'RAGDOLL LOCKED' or s.quick and 'ACTIVE' or 'INACTIVE')
         or rem>0 and ('%.1f s'):format(rem) or key=='ricochet' and s.mask~=0 and 'CHARGED'
         or key=='souls' and S.Count(s.drum)<5 and 'FULL DRUM REQUIRED' or 'READY'
-    local dx=math.max(0,1-(t-s.slide)/.11)^2*21
+    local dx=48+math.max(0,1-(t-s.slide)/.11)^2*21
     plate(l.id); plate(l.idBar); plate(l.tag)
     label('SCHULTZ / II','brand',9,26,bone)
     label('THE REVENANT','sub',213,55,black)
-    plate(l.prev); plate(l.next)
-    label(C.names[C.order[(i-2)%7+1]],'sub',236,84,light)
-    label(C.names[C.order[i%7+1]],'sub',214,195,light)
+    plate(l.prev); plate(l.next,34*l.k)
+    label(C.names[C.order[(i-2)%#C.order+1]],'sub',236,84,light)
+    label(C.names[C.order[i%#C.order+1]],'sub',248,195,light)
     plate(l.trim,dx*l.k); plate(l.sel,dx*l.k); plate(l.num,dx*l.k)
     label(('0%d'):format(i),'num',153+dx,139,black)
     label(C.names[key],'skill',245+dx,127,bone)
     label(status,'small',237+dx,158,rem>0 and light or bone)
     rect(222+dx,151,5,14,rem>0 and wine or red)
-    plate(l.count); plate(l.countTag)
-    label(('0%d'):format(S.Count(s.drum)),'num',176,242,bone)
-    label('/ 05','subnum',260,252,light)
-    label('REQUIEM','sub',182,284,black)
+    plate(l.count,36*l.k); plate(l.countTag,36*l.k)
+    label(('0%d'):format(S.Count(s.drum)),'num',212,242,bone)
+    label('/ 05','subnum',296,252,light)
+    label('REQUIEM','sub',218,284,black)
     cylinder(l,s,t)
     label('ALT + ↕    /    '..(prone and 'E ×2' or 'E')..(key=='souls' and '  УДЕРЖАТЬ' or '  ПРИМЕНИТЬ'),'small',8,309,bone)
-    if s.cloneEnd>t then plate(l.info); label(('COPY   %.1f s'):format(s.cloneEnd-t),'sub',347,253,bone) end
+    if s.cloneEnd>t then plate(l.info,45*l.k); label(('COPY   %.1f s'):format(s.cloneEnd-t),'sub',392,253,bone) end
     if s.lockEnd>0 then lock(l,s,t) end
 end

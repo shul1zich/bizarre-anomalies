@@ -56,8 +56,8 @@ net.Receive('bz_schultz_assist',function()
     end)
 end)
 
-function S.NewWheel(id,channel,cleanup)
-    local active
+function S.NewWheel(id,channel,cleanup,recover)
+    local active,edge
     local function alt()
         return active and IsValid(LocalPlayer()) and LocalPlayer():Alive() and input.IsKeyDown(KEY_LALT)
             and not gui.IsGameUIVisible() and not vgui.CursorVisible()
@@ -68,6 +68,10 @@ function S.NewWheel(id,channel,cleanup)
         if pressed~=false then
             -- Respect physical wheel direction even with reversed inventory binds.
             local up=code==MOUSE_WHEEL_UP or (code~=MOUSE_WHEEL_DOWN and bind=='invprev')
+            if recover then
+                if edge and CurTime()-edge<.035 then return true end
+                edge=CurTime()
+            end
             net.Start(channel)
             net.WriteBool(up)
             net.SendToServer()
@@ -75,7 +79,14 @@ function S.NewWheel(id,channel,cleanup)
         return true
     end
     local function consume(cmd)
-        if cmd:GetMouseWheel()~=0 and alt() then cmd:SetMouseWheel(0) end
+        local delta=cmd:GetMouseWheel()
+        if delta~=0 and alt() then
+            -- A fake-body bind handler may have already consumed PlayerBindPress.
+            if recover and recover() then
+                selectSlot(LocalPlayer(),delta>0 and 'invprev' or 'invnext',true)
+            end
+            cmd:SetMouseWheel(0)
+        end
     end
     -- Z-City's selector can consume the bind before another hook sees it,
     -- and optics reads raw wheel edges even when the bind returned true.

@@ -6,7 +6,7 @@ R.RegisterSuppression('bizarre',function(p)
     local s=R.owners[p]
     if s then
         R.Cancel(s); R.Abort(s); R.ClearActors(s); R.ClearBombs(s); S.ClearBullets(s)
-        s.tap=nil; s.reloadRequest=nil
+        s.useTick,s.useBody,s.tap,s.kick=nil,nil,nil,nil; s.reloadRequest=nil
         if s.special>0 then s.mask=0; R.Align(s) end
         local org=p.organism
         if org and s.org==org and org.analgesia==1 and (org.analgesiaAdd or 0)<=0 then org.analgesia=s.oldPain end

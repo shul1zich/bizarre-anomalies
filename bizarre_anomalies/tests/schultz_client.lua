@@ -221,7 +221,7 @@ local body={IsDormant=no}
 local current=victim
 function Entity(id) assert(id==7); return victim end
 function GetViewEntity() return p end
-BZ.Body=function(q) if q==victim then return current end return q end
+BZ.Body=function(q) if q==victim then return current end return rag or q end
 function Material() return {} end
 cam={IgnoreZ=function(v) ignore=v end}
 render={GetColorModulation=function() return 1,1,1 end,GetBlend=function() return blend end,
@@ -286,21 +286,35 @@ Vector=Vector or function() return {} end
 include('bizarre/sh_revenant.lua')
 include('bizarre/cl_revenant.lua')
 local function revenant(slot,death,active,mask,cd)
-    data={true,slot,active,death,mask,cd,cd,cd,cd,cd,cd,now+4,slot==6 and now+3 or 0,0,slot,1,1,-1,0,1}
+    data={true,slot,active,death,mask,cd,cd,cd,cd,cd,cd,cd,now+4,slot==6 and now+3 or 0,0,slot,1,1,-1,0,1}
     receive.bz_rev_state()
     assert(#data==0)
 end
 local seen=0
 for _,pair in ipairs(sizes) do
     width,height=pair[1],pair[2]
-    for slot=1,7 do
-        for _,cd in ipairs({0,now+30}) do
-            revenant(slot,0,cd==0,cd==0 and 1 or 0,cd)
-            hud()
-            assert(labels['SCHULTZ / II'] and labels[BZ.Revenant.C.names[BZ.Revenant.C.order[slot]]])
-            seen=seen+1
+    for stance=1,2 do
+        rag=stance==2 and {} or nil
+        for slot=1,#BZ.Revenant.C.order do
+            for _,cd in ipairs({0,now+30}) do
+                revenant(slot,0,cd==0,cd==0 and 1 or 0,cd)
+                hud()
+                for _,box in ipairs(boxes) do
+                    assert(box.y+box.h<height*.72,'overlaps native notification band')
+                end
+                now=now+.2
+                hud()
+                for _,box in ipairs(boxes) do
+                    if box.s==('0%d'):format(slot) then
+                        assert(box.x>(16+168)*math.min(width/1150,height/950,1.38),'drum covers slot')
+                    end
+                end
+                assert(labels['SCHULTZ / II'] and labels[BZ.Revenant.C.names[BZ.Revenant.C.order[slot]]])
+                seen=seen+1
+            end
         end
     end
+    rag=nil
     revenant(2,now+2,false,0,0)
     hud()
     assert(labels['REINCARNATION'] and labels['2.0'])
@@ -315,6 +329,16 @@ hg.radialOptions[1][1]()
 assert(sent=='bz_rev_return')
 alt=true
 assert(events.PlayerBindPress(p,'invnext',true,MOUSE_WHEEL_DOWN) and sent=='bz_rev_cycle')
+rag={}
+now=now+.1
+sent=nil
+local turn={GetMouseWheel=function() return 1 end,SetMouseWheel=function(self,x) self.delta=x end}
+all.CreateMove['BZ.Revenant.Wheel.Wheel'](turn)
+assert(turn.delta==0 and sent=='bz_rev_cycle')
+sent=nil
+events.PlayerBindPress(p,'invprev',true,MOUSE_WHEEL_UP)
+assert(not sent,'duplicate wheel command')
+rag=nil
 data={true,victim,false,{p=0,y=0},now+.6}
 receive.bz_rev_assist()
 assert(triggered==3 and events['BZ.Revenant'])
@@ -332,16 +356,24 @@ local stopped=0
 function CreateSound()
     return {PlayEx=noop,ChangeVolume=noop,ChangePitch=noop,Stop=function() stopped=stopped+1 end}
 end
-data={now+30}; receive.bz_rev_visions()
+data={now+30,p}; receive.bz_rev_visions()
 assert(R.silenced and all.Think[id] and all.PostDrawTranslucentRenderables[id])
 data={1,now+5}; receive.bz_rev_warn()
 all.Think[id]()
+local gradients=0
+surface.SetMaterial=noop
+surface.DrawTexturedRectRotated=function() gradients=gradients+1 end
+all.HUDPaint[id]()
+now=now+.18; all.HUDPaint[id]()
+assert(gradients==4)
+now=now+1.5; all.HUDPaint[id]()
+assert(not all.HUDPaint[id])
 data={0}; receive.bz_rev_visions()
 assert(not R.silenced and not all.PostDrawTranslucentRenderables[id] and all.Think[id])
 data={1,0}; receive.bz_rev_warn()
 all.Think[id]()
 assert(stopped==1 and not all.Think[id])
-data={now+30}; receive.bz_rev_visions()
+data={now+30,p}; receive.bz_rev_visions()
 now=now+30
 all.Think[id]()
 assert(not R.silenced and not all.Think[id] and not all.PostDrawTranslucentRenderables[id])

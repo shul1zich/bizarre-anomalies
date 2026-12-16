@@ -17,7 +17,7 @@ function R.Sync(s)
     net.Start('bz_rev_state')
     net.WriteBool(not s.removed)
     if not s.removed then
-        net.WriteUInt(s.choice,3)
+        net.WriteUInt(s.choice,4)
         net.WriteBool(s.quick)
         net.WriteFloat(s.death and not s.death.blocked and s.death.ends or 0)
         net.WriteUInt(s.mask,5)
@@ -91,6 +91,9 @@ function R.Use(s,key,t)
             or not hg.PhysBullet or not hg.PhysBullet.CreateBullet then return false end
         s.mask=31
         R.Align(s)
+    elseif key=='disarm' then
+        if not R.Disarm(s,t) then return false end
+        s.cd.disarm=t+C.cooldown.disarm
     elseif key=='souls' then
         if not R.Lock(s,t) then return false end
     elseif key=='scapegoat' or key=='coin' or key=='final' then
@@ -104,6 +107,15 @@ function R.Use(s,key,t)
 end
 for _,file in ipairs({'life','reaction','triple','actors','souls','suppression'}) do include('bizarre/revenant/sv_'..file..'.lua') end
 
+-- Selecting a slot and willing a return need consciousness, not working hands.
+function R.Conscious(s,t)
+    local p=s.p
+    if s.death or not S.Live(p) or BZ.Suppressed(p) then return false end
+    if BZ.Body(p)==p then return S.Control(p,t) end
+    local o=p.organism
+    return o.alive and not o.otrub and not o.incapacitated and not p:InVehicle()
+        and not BZ.WOU.Forced(p,t) and not BZ.WOU.FateLocked(p)
+end
 local function control(s,t)
     if s.death then return false end
     local b=BZ.Body(s.p)
@@ -120,7 +132,7 @@ end)
 net.Receive('bz_rev_cycle',function(bits,p)
     local s=R.owners[p]
     local t=CurTime()
-    if not s or bits~=1 or t<(s.nextCycle or 0) or not control(s,t) then return end
+    if not s or bits~=1 or t<(s.nextCycle or 0) or not R.Conscious(s,t) then return end
     if s.souls then
         if s.souls.index then return end
         R.Abort(s)
@@ -146,7 +158,7 @@ local function keypress(p,key)
     s.lastKey=engine.TickCount()
     if s.body~=p and not s.tap then s.tap=t; return end
     s.tap=nil
-    R.Use(s,C.order[s.choice],t)
+    if s.usedTick~=s.lastKey then s.useTick=s.lastKey; s.useBody=s.body; s.useChoice=s.choice end
 end
 local function tick()
     local t=CurTime()
@@ -165,7 +177,13 @@ local function tick()
                 if not BZ.Suppressed(p) then R.Pain(s) end
                 if s.souls then R.SoulsTick(s,t) end
                 if s.coin or s.clone then R.Actors(s,t) end
-                control(s,t)
+                local ready=control(s,t)
+                if s.useTick and engine.TickCount()>s.useTick then
+                    local valid=ready and s.useBody==s.body and s.choice==s.useChoice
+                    s.useTick,s.useBody=nil,nil
+                    if valid then R.Use(s,C.order[s.choice],t) end
+                end
+                if s.kick then S.ShotTick(s,t) end
                 local w=s.gun
                 if not R.Personal(p,w) and S.Free(p,t) then
                     local drum=IsValid(w) and w.Drum and table.Copy(w.Drum) or {0,0,0,0,0}
@@ -187,6 +205,19 @@ end
 local function enable()
     add('Tick',tick)
     add('KeyPress',keypress)
+    add('HG_MovementCalc_2',R.GroundSpeed)
+    add('PlayerUse',function(p,e)
+        local s=R.owners[p]
+        if s and IsValid(e) and hgIsDoor(e) then
+            s.usedTick=engine.TickCount()
+            s.useTick,s.useBody,s.tap=nil,nil,nil
+        end
+    end,HOOK_HIGH or -1)
+    add('PlayerDroppedWeapon',function(p,w)
+        for _,s in pairs(R.owners) do
+            if s.kick and s.kick.p==p and s.kick.w==w then s.kick.released=true end
+        end
+    end)
     add('PlayerCanPickupWeapon',function(p,w)
         if w:GetClass()==C.class and not (R.owners[p] and R.owners[p].giving) then return false end
     end)
@@ -198,6 +229,7 @@ local function enable()
         if s and s.quick and not s.drawing and IsValid(w) and w:GetClass()~=S.C.hands then return true end
     end)
     add('PostEntityFireBullets',R.Contact,HOOK_HIGH or -1)
+    add('HG.Plugin.List[PhysBullet].Hooks[BulletPostSetup]',R.PhysicalSetup)
     add('HomigradDamage',R.Wound)
     add('PostEntityTakeDamage',R.SoulsDamage)
     add('KeyRelease',function(p,k)

@@ -14,8 +14,9 @@ if SERVER then
     end
     function coin:Initialize()
         self:SetModel('models/props_junk/garbage_metalcan001a.mdl')
-        self:PhysicsInitSphere(6,'metal')
-        self:SetCollisionBounds(Vector(-6,-6,-6),Vector(6,6,6))
+        self:PhysicsInitSphere(R.C.coinRadius,'metal')
+        local box=Vector(R.C.coinRadius,R.C.coinRadius,R.C.coinRadius)
+        self:SetCollisionBounds(-box,box)
         self:SetMoveType(MOVETYPE_VPHYSICS)
         self:SetSolid(SOLID_VPHYSICS)
         self:SetCollisionGroup(COLLISION_GROUP_WEAPON)
@@ -44,7 +45,7 @@ else
         local ang=self:GetAngles()
         for i=1,2 do
             if i==2 then ang:RotateAroundAxis(ang:Right(),180) end
-            cam.Start3D2D(pos+ang:Up()*.14,ang,.092)
+            cam.Start3D2D(pos+ang:Up()*.14,ang,.14)
             draw.NoTexture()
             surface.SetDrawColor(rim); surface.DrawPoly(outer)
             surface.SetDrawColor(face); surface.DrawPoly(inner)
@@ -57,9 +58,11 @@ else
         if self.rising and not rising and not self.glint then self.glint=CurTime() end
         self.rising=rising
         local dt=self.glint and CurTime()-self.glint
-        if dt and dt<.16 then
-            render.SetMaterial(shine); render.DrawSprite(pos,38*(1-dt/.16),12,accent)
-        end
+        local flash=dt and math.sin(math.pi*math.Clamp(dt/.26,0,1)) or 0
+        local gleam=math.abs(ang:Up():Dot((EyePos()-pos):GetNormalized()))^5
+        render.SetMaterial(shine)
+        render.DrawSprite(pos,13+flash*21,10+gleam*7,Color(255,191,82,92+flash*130))
+        render.DrawSprite(pos,18+flash*34,1.6+flash*2,Color(255,246,209,75+gleam*70+flash*108))
     end
 end
 scripted_ents.Register(clone,'bz_rev_double')

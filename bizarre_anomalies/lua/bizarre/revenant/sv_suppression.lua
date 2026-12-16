@@ -17,10 +17,11 @@ function R.RegisterSuppression(name,begin,finish,update)
     assert(type(name)=='string' and type(begin)=='function' and type(finish)=='function')
     adapters[name]={begin=begin,finish=finish,update=update}
 end
-local function message(p,ends)
+local function message(p,ends,source)
     if not IsValid(p) then return end
     net.Start('bz_rev_visions')
     net.WriteFloat(ends)
+    if ends>0 then net.WriteEntity(source or NULL) end
     net.Send(p)
 end
 local function invoke(fn,...)
@@ -85,7 +86,7 @@ function R.Final(s,t)
             if a.update and not x.review then x.review=t+.1 end
         end
     end
-    message(q,x.ends)
+    message(q,x.ends,s.p)
     hook.Run('BZSuppressionChanged',q,true,x.ends,'begin')
     return true
 end
