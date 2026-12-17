@@ -1,6 +1,6 @@
-# Bizarre Anomalies v0.15.0 — MEMENTO MORI
+# Bizarre Anomalies v0.15.1 — FINAL REQUIEM
 
-**SCHULTZ II после v0.15.0.** Перерождение при потере сознания, восстановление оружия и HUD, облик ШУЛЬЦ из form2.json и пятисекундная сцена FINAL REQUIEM. Для облика смонтируйте `models/skum/player/scurvy.mdl` на сервере и клиентах. [Интерактивный просмотр](preview/Final_Requiem.html) · [Проверка в игре](bizarre_anomalies/SCHULTZ_II.md)
+**SCHULTZ II v0.15.1.** Перерождение при потере сознания, восстановление оружия и HUD, облик ШУЛЬЦ из form2.json и пятисекундная сцена FINAL REQUIEM. Для облика смонтируйте `models/skum/player/scurvy.mdl` на сервере и клиентах. [Интерактивный просмотр](preview/Final_Requiem.html) · [Проверка в игре](bizarre_anomalies/SCHULTZ_II.md)
 
 **Новый HUD SCHULTZ II.** Пять камор показывают реальное состояние REQUIEM. При перерождении барабан становится карманными часами. Состав способностей, их стоимость и время действия сохранены.
 
