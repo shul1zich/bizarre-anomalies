@@ -28,7 +28,8 @@ function game.GetMap() return 'mock' end
 net.Start=noop; net.Send=noop; net.WriteUInt=noop; net.WriteInt=noop; net.WriteBool=noop
 net.ReadBool=no
 timer.Exists=no
-util.IsValidModel=no
+local scurvy='models/skum/player/scurvy.mdl'
+util.IsValidModel=function(path) return path==scurvy end
 local old=SWEP
 SWEP={}
 include('weapons/weapon_bz_schultz_ii/shared.lua')
@@ -54,14 +55,36 @@ hg.ammotypeshuy[C.ammo]={BulletSettings=ammo}
 local roster={}
 player.GetAll=function() return roster end
 local blasts,spawns,shots,normal,reflections=0,0,0,0,0
-hg.OverrideSpawn=noop; hg.CreateInv=noop; net.Broadcast=noop
-hg.organism={list={},Clear=function(o) o.alive=true; o.analgesia=0 end}
-hg.Appearance={ForceApplyAppearance=function(p,app) p.CurAppearance=app end}
+hg.OverrideSpawn=function() error("must not suppress client Player Spawn") end; hg.CreateInv=noop; net.Broadcast=noop
+hg.organism={list={},Clear=function(o) o.alive=true; o.otrub=false; o.analgesia=0 end,
+    Add=function(p) p.organism={owner=p,alive=true}; return p.organism end}
+hg.Appearance={ForceApplyAppearance=function(p,app)
+    p.CurAppearance=table.Copy(app)
+    p:SetNWString('PlayerName',app.AName)
+    p:SetModel(app.AModel)
+    p:SetSubMaterial()
+end}
 local function actor(x)
     local p=t.person(x)
     p.EyeAngles=function() local v=Angle(); v.p=0; return v end
     p.HandsStun=0; p.InLegKick=0; p.organism.lightstun=0
     p.organism.alive=true; p.OnGround=yes; p.Crouching=no
+    local look={name='prior',model='native',skin=3,tint=Vector(.22,.35,.8),slots={[0]='scar'},groups={[0]=2}}
+    p.look=look
+    function p:GetNWString(k) if k=='PlayerName' then return look.name end end
+    function p:SetNWString(k,v) if k=='PlayerName' then look.name=v end end
+    function p:GetSkin() return look.skin end
+    function p:SetSkin(v) look.skin=v end
+    function p:GetModel() return look.model end
+    function p:SetModel(v) look.model=v; look.groups={} end
+    function p:GetPlayerColor() return look.tint end
+    function p:SetPlayerColor(v) look.tint=v end
+    function p:GetBodyGroups() return {{id=0,name='head'}} end
+    function p:GetBodygroup(i) return look.groups[i] end
+    function p:SetBodygroup(i,v) look.groups[i]=v end
+    function p:GetMaterials() return {'face'} end
+    function p:GetSubMaterial(i) return look.slots[i] end
+    function p:SetSubMaterial(i,v) if i then look.slots[i]=v else look.slots={} end end
     p.held=nil; p.CurAppearance={AModel='Male 03',AName='test'}
     function p:SetPos(v) self.pos=v end
     function p:SetLocalVelocity(v) self.vel=v end
@@ -202,7 +225,7 @@ if t.nativeCreate then
     hg.PhysBullet.CreateBullet,util.TraceLine,game.GetAmmoName=previous,original,name
 end
 check(not S.Apply(p) and not R.Apply(f) and S.owners[f].gun~=w,'independent grants')
-check(p.organism.analgesia==1 and p.CurAppearance.AModel=='Male 07','physiology and appearance')
+check(p.organism.analgesia==1 and p.CurAppearance.AModel==scurvy,'physiology and appearance')
 check(#w.Drum==5 and w:Clip1()==5 and w.CooldownDeploy<.02 and w.PenetrationMultiplier==6 and not wfa.PenetrationMultiplier,'personal WFA')
 check(hook.Run('PlayerCanPickupWeapon',a,w)==false,'nontransferable')
 p:SelectWeapon(C.class)
@@ -426,6 +449,80 @@ e:Kill(); e.live=true
 step(.2); step(4)
 check(spawns==count and blasts==2 and R.owners[e].gun:Clip1()==5,'external return cancels explosion')
 R.Reset()
+do
+    local hero=actor(320)
+    local prior=hook.GetTable
+    local resets=0
+    local replay,slots,originalOrg
+    if BZLifeFixture then
+        local native
+        replay,slots,native=BZLifeFixture(hero)
+        originalOrg=hg.organism
+        hg.organism=native
+        hero.EntIndex=function() return 320 end
+        hero.GetNWEntity=function() return nil end
+        hero.SetNWVarProxy=noop
+        hero.weaponInv={[9]='obsolete'}
+        local calls,delay,follow=replay(true)
+        check(calls=='Player Getup' and not delay and follow,'FakeUp clears timer but skips spectator cleanup')
+    end
+    hook.GetTable=function() return {['Player Spawn']={['homigrad-weapons-inv2']=function(q)
+        assert(q==hero and q:Alive() and not OverrideSpawn)
+        if slots then
+            slots(q)
+            check(not q.weaponInv[9] and q.weaponInv[2].limit==2,'native weapon slot reset')
+        end
+        resets=resets+1
+    end}} end
+    check(R.Apply(hero) and hero.CurAppearance.AName=='ШУЛЬЦ','temporary identity')
+    local look=hero.look
+    check(look.name=='ШУЛЬЦ' and look.model==scurvy and look.skin==15 and not next(look.slots) and
+        not next(hero.CurAppearance.AAttachments),'scurvy, skin, zero submaterials and no duplicate hat')
+    for i,n in ipairs({1,4,18,15,0,0,0,0,0,2}) do check(look.groups[i-1]==n,'form2 group '..i) end
+    check(math.abs(look.tint.z-8/255)<1e-6 and math.abs(look.tint.x-7/255)<1e-6,'form2 tint')
+    local state=R.owners[hero]
+    local revives=spawns
+    function hero:Spawn()
+        assert(OverrideSpawn and not self:Alive())
+        spawns=spawns+1; self.live=true
+        self.inv={}; self.held=nil
+    end
+    hero.FakeRagdoll={valid=true}
+    hero.organism.needotrub=true
+    step(.12)
+    check(hero:Alive() and not state.death,'conscious rag and tentative needotrub')
+    hero.organism.otrub=true
+    step(.02)
+    local first=state.death
+    check(first and not hero:Alive() and not R.Return(state),'committed blackout single death')
+    step(.5);check(state.death==first,'duplicate prevention')
+    hero.organism.owner=nil
+    step(1.51)
+    check(hero:Alive() and hero.organism.owner==hero and not hero.organism.otrub and not state.death,'ragdoll organism recovery')
+    if replay then
+        local calls,delay,follow=replay(false)
+        check(calls=='Player Getup/Player Spawn' and not delay and not follow,'native client return clears follow and timer')
+        check(hero.organism.consciousness==1 and hero.fullsend,'native clear requests full snapshot')
+    end
+    check(hero.held==hero.inv[S.C.hands] and hero:HasWeapon(C.class) and resets==1,'slots, hands and gun after return')
+    step(.12)
+    check(not state.death and hero.CurAppearance.AName=='ШУЛЬЦ','no return loop')
+    hero:Kill();step(2.1)
+    check(hero:Alive() and spawns==revives+2 and resets==2 and hero.held==hero.inv[S.C.hands],'immediate second life')
+    hero.FakeRagdoll={valid=true}
+    hero.ActiveWeapon=hero.held
+    hero:Kill(); step(2.1)
+    check(resets==3 and hero:Alive() and rawget(hero,'FakeRagdoll')==nil and rawget(hero,'ActiveWeapon')==nil and
+        hero:GetActiveWeapon()==hero.inv[S.C.hands] and state.gun==hero.inv[C.class],'ordinary death while prone')
+    check(R.Return(state) and not R.Return(state),'single manual death while upright')
+    step(2.1)
+    check(spawns==revives+4 and resets==4 and not state.death and state.gun:Clip1()==5,'manual return after consecutive deaths')
+    R.Remove(hero)
+    check(hero.CurAppearance.AName=='test' and look.name=='prior','restore runtime identity')
+    check(look.model=='native' and look.groups[0]==2 and look.slots[0]=='scar' and look.skin==3 and look.tint.x==.22,'restore pre-form slots and tint')
+    if originalOrg then hg.organism=originalOrg end
+    hook.GetTable=prior
+end
 -- New abilities use real server entry points. Actors, geometry and native
 -- damage delivery are test doubles. These checks do not certify a live map.
 do
@@ -646,6 +743,9 @@ hook.Run('HG_MovementCalc_2',m,victim); step(.02)
 check(m[1]==1 and victim.organism.stamina[1]==21,'no suppressed movement bonuses')
 check(not R.Use(life,'ricochet',CurTime()) and not R.Return(life),'no activation while suppressed')
 local spawnCount=spawns
+victim.organism.otrub=true; step(.11)
+check(victim:Alive() and not life.death,'suppression denies automatic return')
+victim.organism.otrub=false
 victim:Kill(); step(31)
 check(not victim:Alive() and spawns==spawnCount and not BZ.Suppressed(victim) and hook.Run('PlayerDeathThink',victim)==nil,'suppressed death never auto-revives or blocks native respawn')
 victim.live=true; step(.1)

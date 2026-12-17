@@ -57,7 +57,35 @@ end
 
 include('bizarre/revenant/cl_hud.lua')
 include('bizarre/revenant/cl_visions.lua')
-local function hud() R.HUD(state) end
+-- HUDShouldDraw in Z-City deliberately vetoes the ordinary HUD on death.
+-- Keep the private clock on the late overlay until a live snapshot AND
+-- engine Alive agree. A reliable state packet can precede entity replication.
+local returning,overlayEnd
+local function hud()
+    if not overlayEnd and not returning and state and not state.dead then R.HUD(state) end
+end
+local function overlay()
+    local p=LocalPlayer()
+    if not state or not IsValid(p) then return end
+    if returning and p:Alive() then
+        local packet=returning
+        returning=nil
+        state=packet.state
+        R.HUDState(state,packet.cue,packet.shift)
+        overlayEnd=CurTime()+.62 -- the existing Memento Mori rebuild
+        -- Only clear our own completed death, never a new medical blackout.
+        fakeTimer=nil
+        if hg and hg.override then hg.override[p]=nil end
+        if not (p.organism and p.organism.otrub) and not (p.new_organism and p.new_organism.otrub) then
+            if p.ConCommand then p:ConCommand('soundfade 0 1') end
+        end
+    end
+    R.HUD(state)
+    if overlayEnd and CurTime()>=overlayEnd then
+        hook.Remove('DrawOverlay',id)
+        overlayEnd=nil
+    end
+end
 net.Receive('bz_rev_cut',function()
     local a=net.ReadAngle()
     if state and not state.dead then LocalPlayer():SetEyeAngles(a) end
@@ -70,6 +98,8 @@ local function aspect()
 end
 function R.Reset()
     state=nil
+    returning,overlayEnd=nil,nil
+    hook.Remove('DrawOverlay',id)
     R.HUDClear()
     stop()
     wheel(false)
@@ -89,6 +119,14 @@ net.Receive('bz_rev_state',function()
     s.coinEnd,s.finalEnd=net.ReadFloat(),net.ReadFloat()
     s.aim,s.hp=net.ReadUInt(2),net.ReadUInt(7)
     s.dead=s.ends>0
+    if s.dead then
+        returning,overlayEnd=nil,nil
+        hook.Add('DrawOverlay',id,overlay)
+    elseif state and state.dead then
+        returning={state=s,cue=cue,shift=shift}
+        wheel(true)
+        return
+    end
     R.HUDState(s,cue,shift)
     local first=not state
     if first then

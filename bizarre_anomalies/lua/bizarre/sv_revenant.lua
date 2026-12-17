@@ -179,7 +179,7 @@ local function tick()
             R.BombTick(s,t)
             S.BulletTick(s,t)
             if s.death then R.LifeTick(s,t)
-            elseif S.Live(p) then
+            elseif S.Live(p) and not R.Blackout(s) then
                 if s.verify then R.VerifySpawn(s,t) end
                 if not BZ.Suppressed(p) then R.Pain(s) end
                 if s.souls then R.SoulsTick(s,t) end
@@ -329,10 +329,10 @@ admin('force',function(_,s,key)
     if key=='reincarnation' then return R.Return(s) end
     return R.Use(s,key,CurTime())
 end)
-admin('status',function(_,s)
+admin('status',function(p,s)
     if not s then return 'no SCHULTZ II' end
     local d=s.death
-    return ('cycle=%s remaining=%.2f slot=%s stance=%s reaction=%s drum=%s mask=%d bombs=%d pipe=%.2f ricochet=%.2f clone=%s coin=%s souls=%s final=%.2f suppressed=%s'):format(
+    return ('cycle=%s remaining=%.2f slot=%s stance=%s reaction=%s drum=%s mask=%d bombs=%d pipe=%.2f ricochet=%.2f clone=%s coin=%s souls=%s final=%.2f suppressed=%s alive=%s observer=%s organism=%s otrub=%s hands=%s requiem=%s form2=%s'):format(
         d and d.id or '-',d and math.max(0,d.ends-CurTime()) or 0,C.order[s.choice],tostring(s.quick),
         s.reaction or '-',s.drum,s.mask,#s.bombs,math.max(0,(s.cd.pipe or 0)-CurTime()),math.max(0,(s.cd.ricochet or 0)-CurTime()),
         tostring(s.clone~=nil),tostring(s.coin~=nil),s.souls and s.souls.index or (s.souls and 'lock' or '-'),

@@ -1,0 +1,52 @@
+{
+	"submaterials": [],
+	"skin": 15,
+	"model": "models/skum/player/scurvy.mdl",
+	"bodygroups": {
+		"bandanna": {
+			"value": 0,
+			"id": 4
+		},
+		"eyes": {
+			"value": 0,
+			"id": 8
+		},
+		"headgear": {
+			"value": 15,
+			"id": 3
+		},
+		"head": {
+			"value": 1,
+			"id": 0
+		},
+		"hat_mask": {
+			"value": 0,
+			"id": 6
+		},
+		"pants": {
+			"value": 4,
+			"id": 1
+		},
+		"torso": {
+			"value": 18,
+			"id": 2
+		},
+		"hands": {
+			"value": 2,
+			"id": 9
+		},
+		"fullmask": {
+			"value": 0,
+			"id": 7
+		},
+		"mask": {
+			"value": 0,
+			"id": 5
+		}
+	},
+	"playerColor": {
+		"y": 0.027450980618596077,
+		"x": 0.027450980618596077,
+		"z": 0.0313725508749485
+	}
+}

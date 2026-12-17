@@ -101,7 +101,7 @@ function R.Scapegoat(s,t)
     e.BZDouble=s
     s.clone=x
     local hat=hg.Accessories and hg.Accessories.bz_revenant_stetson
-    if hat and hat.malepos then
+    if not s.form2 and hat and hat.malepos then
         x.hat=attach(e,hat.model,'Head1',unpack(hat.malepos))
         if IsValid(x.hat) then x.hat:SetColor(C.appearance.AColor) end
     end

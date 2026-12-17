@@ -4,8 +4,7 @@ local serial=0
 local lower,upper=Vector(-16,-16,0),Vector(16,16,72)
 local up=Vector(0,0,1)
 
--- Keep the Z-City skeleton. Use a mounted corpse head material only if the
--- model exposes a separate usable slot. No new player or accessory models.
+-- Legacy fallback only for servers without the external Scurvy model.
 local function faceMaterial()
     if C.appearance.face~='' then return C.appearance.face end
     if R.face~=nil then return R.face end
@@ -21,14 +20,70 @@ local function faceMaterial()
     probe:Remove()
     return R.face
 end
+-- Only the runtime appearance is changed. The profile editor and the
+-- Steam name are never written. Reuse the same preset across lives.
+-- Export of tests/fixtures/form2.json. Ship the values as Lua because
+-- mounted addons may not expose arbitrary JSON in the GAME search path.
+local form={
+    model='models/skum/player/scurvy.mdl',skin=15,
+    tint=Vector(0.027450980618596077,0.027450980618596077,0.0313725508749485),
+    groups={
+        [0]=1, -- head
+        [1]=4, -- pants
+        [2]=18, -- torso
+        [3]=15, -- headgear
+        [4]=0, -- bandanna
+        [5]=0, -- mask
+        [6]=0, -- hat_mask
+        [7]=0, -- fullmask
+        [8]=0, -- eyes
+        [9]=2, -- hands
+    }
+}
+local warned=false
+local function capture(p)
+    local x={skin=p:GetSkin(),material=p:GetMaterial(),groups={},materials={},model=p:GetModel(),
+        color=p:GetColor(),tint=p:GetPlayerColor(),name=p:GetNWString('PlayerName','')}
+    for _,g in ipairs(p:GetBodyGroups() or {}) do x.groups[g.id]=p:GetBodygroup(g.id) end
+    for i=0,#(p:GetMaterials() or {})-1 do x.materials[i]=p:GetSubMaterial(i) end
+    return x
+end
+local function applySlots(p,x)
+    p:SetSkin(x.skin)
+    p:SetMaterial(x.material or '')
+    p:SetSubMaterial()
+    for i,v in pairs(x.groups) do p:SetBodygroup(i,v) end
+    if x.materials then
+        for i,v in pairs(x.materials) do p:SetSubMaterial(i,v) end
+    end
+    p:SetPlayerColor(x.tint)
+    p:SetNWVector('PlayerColor',x.tint)
+end
 function R.Dress(s)
     local p=s.p
-    if not hg.Appearance or not p.CurAppearance or not p.CurAppearance.AModel then return end
-    s.original=s.original or table.Copy(p.CurAppearance)
+    if not hg.Appearance then return end
+    if not s.look then
+        s.original=p.CurAppearance and table.Copy(p.CurAppearance)
+        s.look=capture(p)
+        local accessories=p:GetNetVar('Accessories')
+        s.look.accessories=type(accessories)=='table' and table.Copy(accessories) or accessories
+    end
     local preset=table.Copy(C.appearance)
-    preset.AName=s.original.AName or p:Nick()
+    s.form2=util.IsValidModel(form.model)
+    if s.form2 then
+        preset.AModel=form.model
+        preset.AAttachments={}
+    elseif not warned then
+        warned=true
+        ErrorNoHalt('[REVENANT] Missing '..form.model..' on server. Using native appearance.\n')
+    end
+    preset.AName='ШУЛЬЦ'
     hg.Appearance.ForceApplyAppearance(p,preset)
     s.applied=p.CurAppearance
+    if s.form2 then
+        applySlots(p,form)
+        return
+    end
     local face=faceMaterial()
     if face then
         local slot=hg.Appearance.FacemapsModels[p:GetModel()]
@@ -44,12 +99,24 @@ function R.Pain(s)
 end
 function R.Undress(s)
     local p=s.p
-    if not S.Live(p) then return end
+    if not IsValid(p) then return end
     local o=p.organism
-    if s.org==o and o.analgesia and o.analgesia<=1 and not ((o.analgesiaAdd or 0)>0) then
+    if o and s.org==o and o.analgesia and o.analgesia<=1 and not ((o.analgesiaAdd or 0)>0) then
         o.analgesia=math.min(o.analgesia,s.oldPain)
     end
-    if s.original and p.CurAppearance==s.applied then hg.Appearance.ForceApplyAppearance(p,s.original) end
+    if s.look and p.CurAppearance==s.applied then
+        local x=s.look
+        if s.original and s.original.AModel then
+            hg.Appearance.ForceApplyAppearance(p,table.Copy(s.original))
+        else
+            p.CurAppearance=s.original
+        end
+        p:SetNetVar('Accessories',x.accessories)
+        if x.model and x.model~=p:GetModel() then p:SetModel(x.model) end
+        if x.color then p:SetColor(x.color) end
+        if x.name then p:SetNWString('PlayerName',x.name) end
+        applySlots(p,x)
+    end
 end
 
 -- Map authors can veto destinations. A reachable hull path is required
@@ -108,12 +175,26 @@ function R.VerifySpawn(s,t)
         v.pos=pos
     elseif t>=v.ends then s.verify=nil end
 end
-function R.Return(s)
-    if s.killing or not R.Conscious(s,CurTime()) then return false end
+local function beginDeath(s)
+    if s.killing or s.death or not S.Live(s.p) or BZ.Suppressed(s.p) then return false end
     s.killing=true
     s.p:Kill()
     s.killing=nil
     return s.death~=nil
+end
+function R.Return(s)
+    if not R.Conscious(s,CurTime()) then return false end
+    return beginDeath(s)
+end
+-- HG_OnOtrub fires before Org Think writes org.otrub and can still be
+-- followed by native death. Observe the committed edge on the owner tick,
+-- outside the physiology callback, including direct unconsciousness writes.
+function R.Blackout(s)
+    local o=s.p.organism
+    if not o.otrub then s.unconscious=false; return false end
+    if s.unconscious or not o.alive then return false end
+    s.unconscious=true
+    return beginDeath(s)
 end
 net.Receive('bz_rev_return',function(_,p)
     local s=R.owners[p]
@@ -149,19 +230,20 @@ function R.Corpse(p,body)
 end
 local function revive(s,d,pos)
     local p=s.p
-    -- Same technical spawn used by Z-City Fake Up and MANDOM. This is
-    -- a new life, so explicitly reset the organism skipped by OverrideSpawn.
+    -- Bypass server round loadouts/team changes only. Do NOT broadcast
+    -- "Override Spawn": unlike FakeUp this is a new life. The client must
+    -- run both Player Getup and Player Spawn (camera, FX and inventory).
     local previous=OverrideSpawn
     OverrideSpawn=true
     local ok,err=pcall(function()
         p:UnSpectate()
         if p:Team()~=d.team then p:SetTeam(d.team) end
-        hg.OverrideSpawn(p)
         p:Spawn()
     end)
     OverrideSpawn=previous
     if not ok then ErrorNoHalt('[REVENANT] '..tostring(err)..'\n'); return end
-    if not S.Live(p) or s.death~=d or s.removed then return end
+    if not IsValid(p) or not p:Alive() or s.death~=d or s.removed then return end
+    if not p.organism or p.organism.owner~=p then hg.organism.Add(p) end
     if util.NetworkStringToID('Player Ragdoll')~=0 then
         net.Start('Player Ragdoll'); net.WriteEntity(p); net.WriteEntity(NULL); net.Broadcast()
     end
@@ -169,6 +251,10 @@ local function revive(s,d,pos)
     if hg.ragdollFake then hg.ragdollFake[p]=nil end
     for _,field in ipairs({'RagdollDeath','FakeRagdoll','FakeRagdollOld','spect'}) do p:SetNWEntity(field,NULL) end
     p.ragdoll_index=0; p.gottarespawn=nil; p.viewmode=3; p.chosenSpectEntity=nil
+    p.lastSpectTarget=nil; p.chosenspect=nil; p.suiciding=false; p.posture=0
+    p.ActiveWeapon=nil -- Fake caches the weapon of the previous body.
+    p:SetNWInt('viewmode',p.viewmode)
+    p:SetLocalVar('stun',0)
     p:SetViewEntity(p)
     p:SetNoDraw(false); p:SetRenderMode(RENDERMODE_NORMAL)
     p:DrawWorldModel(true); p:DrawShadow(true)
@@ -180,6 +266,11 @@ local function revive(s,d,pos)
     s.verify={id=d.id,center=d.center,pos=pos,ends=CurTime()+.32,next=CurTime()+.01,tries=0}
     hg.organism.list[p]=p.organism
     hg.organism.Clear(p.organism)
+    -- CreateInv covers the loot table only. Reset the independent native
+    -- weapon slots before Give, without replaying unrelated spawn hooks.
+    local spawn=hook.GetTable and hook.GetTable()['Player Spawn']
+    local resetSlots=spawn and spawn['homigrad-weapons-inv2']
+    if type(resetSlots)=='function' then resetSlots(p) end
     hg.CreateInv(p)
     p.armors={}; p.armors_health={}
     p:SyncArmor()
@@ -205,7 +296,11 @@ function R.LifeTick(s,t)
     -- An outside respawn (e.g. MANDOM) wins over the pending cycle.
     if s.removed or s.death~=d or not S.Live(p) then return end
     s.death=nil
+    s.unconscious=p.organism.otrub==true
     R.Dress(s)
     R.Pain(s)
-    if not R.Issue(s) then R.Remove(p) end
+    if not R.Issue(s) then R.Remove(p); return end
+    if not IsValid(p:GetActiveWeapon()) and p:HasWeapon(S.C.hands) then
+        p:SelectWeapon(S.C.hands)
+    end
 end

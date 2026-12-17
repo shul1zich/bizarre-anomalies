@@ -10,7 +10,7 @@ local glow=CreateMaterial('bz_revenant_iris','UnlitGeneric',{
     ['$basetexture']='sprites/light_glow02_add',['$additive']='1',['$vertexalpha']='1',
     ['$vertexcolor']='1',['$ignorez']='0'
 })
-local edge=Material('vgui/gradient-u')
+include('bizarre/revenant/cl_requiem.lua')
 local function ease(t)
     t=math.Clamp(t,0,1)
     return t*t*(3-2*t)
@@ -33,45 +33,29 @@ local function face(e,alpha)
     local fade=ease(dir:Dot((EyePos()-a.Pos):GetNormalized())*2)
     if fade>0 then eyes(a.Pos+dir*1.35,a.Ang:Right(),1,alpha*fade) end
 end
--- One closing shadow on loss of powers. No sustained colour grading.
-local function pulse()
-    if not vision then return end
-    local t=CurTime()-vision.start
-    local f=ease(t/.18)*ease((1.45-t)/1.27)*ease((vision.ends-CurTime())/.35)
-    if t<=0 then return end
-    if f<=0 then hook.Remove('HUDPaint',id); return end
-    local w,h=ScrW(),ScrH()
-    surface.SetMaterial(edge)
-    for sign=-1,1,2 do
-        local y=h*(.5+sign*(.5-.14*f))
-        local angle=sign<0 and 0 or 180
-        surface.SetDrawColor(79,2,20,120*f)
-        surface.DrawTexturedRectRotated(w/2,y,w,.54*h,angle)
-        surface.SetDrawColor(9,3,8,212*f)
-        surface.DrawTexturedRectRotated(w/2,y-sign*.08*h,w,.38*h,angle)
-    end
-end
 local function clear()
     if not vision then return end
     for _,m in pairs(vision.pool) do if IsValid(m) then m:Remove() end end
     vision=nil
     R.silenced=nil
     hook.Remove('PostDrawTranslucentRenderables',id)
-    hook.Remove('HUDPaint',id)
+    R.StopDescent()
 end
 local function reset()
     clear()
     warnings={}
+    R.nextPitch=nil
     if channel then channel:Stop(); channel=nil end
     if not hooks then return end
     hooks=false
-    for _,ev in ipairs({'Think','PreCleanupMap','OnReloaded','ShutDown'}) do hook.Remove(ev,id) end
+    for _,ev in ipairs({'Think','PreCleanupMap','ZB_EndRound','ZB_PreRoundStart','OnReloaded','ShutDown'}) do hook.Remove(ev,id) end
 end
 R.ClearVisions=reset
 local function drawVision(depth,sky)
     if depth or sky or not vision then return end
     local t=CurTime()
-    local dt=t-vision.start
+    local dt=t-vision.start-5
+    if dt<0 then return end
     local tail=ease((vision.ends-t)/.55)
     local q=vision.caster
     if IsValid(q) and q:Alive() and not S.Hidden(q) then
@@ -120,6 +104,11 @@ local function place(p,v,t)
         m=ClientsideModel(model,RENDERGROUP_OPAQUE)
         if not IsValid(m) then return end
         m:SetNoDraw(true); m:DrawShadow(false)
+        if IsValid(v.caster) and model==v.caster:GetModel() then
+            m:SetSkin(v.caster:GetSkin())
+            for _,g in ipairs(v.caster:GetBodyGroups()) do m:SetBodygroup(g.id,v.caster:GetBodygroup(g.id)) end
+            for i=0,#v.caster:GetMaterials()-1 do m:SetSubMaterial(i,v.caster:GetSubMaterial(i)) end
+        end
         v.pool[k]=m
     end
     m:SetPos(pos); m:SetAngles(Angle(0,theta+180,0))
@@ -151,6 +140,11 @@ local function think()
     if vision and t>=vision.ends then clear() end
     if not vision then if not earliest then reset() end; return end
     local v=vision
+    if v.film then
+        if t<v.start+5 then return end
+        R.StopDescent()
+        v.film=nil
+    end
     if t<v.next then return end
     v.next=t+.12
     local x=v.actor
@@ -170,15 +164,16 @@ local function enable()
     if hooks then return end
     hooks=true
     hook.Add('Think',id,think)
-    for _,ev in ipairs({'PreCleanupMap','OnReloaded','ShutDown'}) do hook.Add(ev,id,reset) end
+    for _,ev in ipairs({'PreCleanupMap','ZB_EndRound','ZB_PreRoundStart','OnReloaded','ShutDown'}) do hook.Add(ev,id,reset) end
 end
 net.Receive('bz_rev_visions',function()
     local ends=net.ReadFloat()
     if ends<=CurTime() then clear(); return end
     local caster=net.ReadEntity()
     if not vision then
-        vision={pool={},next=0,start=CurTime(),spawn=CurTime()+.3}
-        hook.Add('HUDPaint',id,pulse)
+        local t=CurTime()
+        vision={pool={},next=0,start=t,spawn=t+5,film=true}
+        R.StartDescent(t)
     end
     if IsValid(caster) then vision.caster=caster end
     vision.ends=ends

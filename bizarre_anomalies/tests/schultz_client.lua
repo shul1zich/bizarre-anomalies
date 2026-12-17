@@ -7,7 +7,9 @@ local function noop() end
 local events,receive,actions,labels={},{},{},{}
 local now=100
 function include(n) return dofile('lua/'..n) end
-function CreateMaterial(_,_,values) assert(values['$ignorez']=='0'); return {} end
+function CreateMaterial(name,_,values)
+    if name=='bz_requiem_warp' then return {SetTexture=noop} end
+    assert(values['$ignorez']=='0'); return {} end
 function CurTime() return now end
 function IsValid(x) return type(x)=='table' end
 function Color(r,g,b,a) return {r,g,b,a or 255} end
@@ -86,6 +88,7 @@ dofile('lua/bizarre/cl_schultz.lua')
 local function hud()
     labels={}; boxes={}
     events.HUDPaint()
+    if all.DrawOverlay and all.DrawOverlay['BZ.Revenant'] then all.DrawOverlay['BZ.Revenant']() end
 end
 local sizes={{640,480},{800,600},{1024,768},{1280,720},{1366,768},{1920,1080},{2560,1440},{3440,1440},{3840,2160}}
 local f=BZ.Schultz.Forms[1]
@@ -342,15 +345,34 @@ for _,pair in ipairs(sizes) do
         end
     end
     rag=nil
+    local released=0
+    function p:ConCommand(k) assert(k=='soundfade 0 1'); released=released+1 end
     revenant(2,now+2,false,0,0)
-    now=now+.7; hud()
+    p.Alive=no
+    now=now+.7
+    labels={}; boxes={}
+    all.DrawOverlay['BZ.Revenant']() -- no HUDPaint during Z-City death veto
     assert(labels['!REINCARNATION'] and labels.dial and labels.minute and not labels.socket)
     now=now+1.6; hud(); assert(labels.RETURNING)
     events.radialOptions()
     assert(#hg.radialOptions==0)
-    revenant(1,0,false,0,0); now=now+.7; hud(); assert(labels.socket and not labels.dial)
+    p.Alive=no
+    fakeTimer=now+30
+    revenant(1,0,false,0,0); hud()
+    assert(labels.RETURNING and fakeTimer and released==0,'early packet must not beat engine spawn')
+    p.Alive=yes; hud()
+    assert(not fakeTimer and labels.dial and released==1,'live return starts closing clock')
+    now=now+.7; hud(); assert(labels.socket and not labels.dial and not all.DrawOverlay['BZ.Revenant'])
+    assert(released==1)
     seen=seen+1
 end
+p.ConCommand=function() error('cannot unmute a fresh blackout') end
+p.new_organism={otrub=true}
+revenant(1,now+2,false,0,0)
+now=now+2; revenant(1,0,false,0,0); hud()
+p.new_organism=nil
+p.ConCommand=nil
+now=now+.7; hud()
 revenant(1,0,true,0,0)
 events.radialOptions()
 assert(#hg.radialOptions==1 and hg.radialOptions[1][2]:find('REINCARNATION'))
@@ -381,32 +403,114 @@ assert(all.PlayerBindPress.WeaponSelector_PlayerBindPress==selector and all['HG.
 print('REVENANT HUD + countdown',seen,'mock layouts, private Q action, ALT wheel, camera and cleanup')
 local id='BZ.Revenant.Vision'
 local R=BZ.Revenant
-local stopped=0
-function CreateSound()
+local stopped,plays,cuts=0,0,0
+local score='schultz/requiem/descent.wav'
+local exists=file.Exists
+function file.Exists(path,where)
+    return path=='sound/'..score or exists(path,where)
+end
+function CreateSound(q,name)
+    if name==score then
+        assert(q==p)
+        return {SetSoundLevel=noop,PlayEx=function() plays=plays+1 end,Stop=function() cuts=cuts+1 end}
+    end
     return {PlayEx=noop,ChangeVolume=noop,ChangePitch=noop,Stop=function() stopped=stopped+1 end}
 end
 data={now+30,p}; receive.bz_rev_visions()
 assert(R.silenced and all.Think[id] and all.PostDrawTranslucentRenderables[id])
 data={1,now+5}; receive.bz_rev_warn()
 all.Think[id]()
-local gradients=0
-surface.SetMaterial=noop
-surface.DrawTexturedRectRotated=function() gradients=gradients+1 end
-all.HUDPaint[id]()
-now=now+.18; all.HUDPaint[id]()
-assert(gradients==4)
-now=now+1.5; all.HUDPaint[id]()
-assert(not all.HUDPaint[id])
+local film='BZ.Revenant.Descent'
+local warps,painted=0,{}
+render=render or {}
+render.GetScreenEffectTexture=noop
+render.UpdateScreenEffectTexture=function() warps=warps+1 end
+surface.DrawTexturedRectUV=noop
+surface.DrawTexturedRectRotated=function(x,y,w,h,ang)
+    assert(x==x and y==y and ang==ang and w>0 and h>0)
+    painted[texture]=true
+end
+function DrawColorModify(t) assert(t['$pp_colour_colour']>=0 and t['$pp_colour_colour']<=1) end
+local start=now
+local function frame(sec)
+    now=start+sec
+    painted={}
+    all.RenderScreenspaceEffects[film]()
+    all.DrawOverlay[film]()
+end
+frame(.18); assert(warps==1)
+frame(.84); assert(painted.maw and painted.iris)
+local fx={SoundName='outside',Volume=1}
+assert(all.EntityEmitSound[film](fx) and fx.Volume<.22)
+assert(not all.EntityEmitSound[film]({SoundName=score}))
+data={now+30,p}; receive.bz_rev_visions()
+frame(2.42); assert(plays==1 and painted.stranger and painted.shell and painted.feather)
+frame(3.78); assert(not painted.iris)
+frame(4.3); assert(painted.iris and painted.pupil and painted.stranger)
+frame(4.62); assert(painted.fault and painted.shard)
 data={0}; receive.bz_rev_visions()
 assert(not R.silenced and not all.PostDrawTranslucentRenderables[id] and all.Think[id])
 data={1,0}; receive.bz_rev_warn()
 all.Think[id]()
-assert(stopped==1 and not all.Think[id])
+assert(stopped==1 and not all.Think[id] and cuts==1 and not all.DrawOverlay[film] and not all.EntityEmitSound[film])
+data={now+30,p}; receive.bz_rev_visions()
+now=now+5
+local orig=util.TraceLine
+local oldRand=math.Rand
+local oldAngle=Angle
+local vec={}; setmetatable(vec,{__add=function() return vec end,__mul=function() return vec end})
+function p:EyePos() return vec end
+function p:EyeAngles() return {y=0} end
+function p:GetAimVector() return vec end
+getmetatable(vec).__sub=getmetatable(vec).__add
+math.Rand=function(a,b) return a end
+Angle=function() return {Forward=function() return vec end} end
+util.TraceLine=function() return {StartSolid=true} end
+all.Think[id]()
+util.TraceLine=orig; math.Rand=oldRand; Angle=oldAngle
+assert(cuts==2 and not all.DrawOverlay[film] and R.silenced and all.PostDrawTranslucentRenderables[id])
+all.ZB_EndRound[id]()
+assert(not R.silenced and not all.Think[id])
+data={now+30,p}; receive.bz_rev_visions()
+p.Alive=no; all.Think[id](); p.Alive=yes
+assert(cuts==3 and not R.silenced and not all.Think[id] and not all.RenderScreenspaceEffects[film])
 data={now+30,p}; receive.bz_rev_visions()
 now=now+30
 all.Think[id]()
 assert(not R.silenced and not all.Think[id] and not all.PostDrawTranslucentRenderables[id])
 print('REVENANT victim warning, independent cancellation, exact expiry and cleanup')
+do
+    local sprites,warps,maxWidth=0,0,0
+    local project=include('bizarre/revenant/cl_descent.lua')
+    local drawScene=project({
+        sprite=function(k,x,y,w,h,ang,a)
+            assert(x==x and y==y and ang==ang and w>0 and h>0 and a>0 and a<=1)
+            assert(math.abs(x)+math.abs(y)+w+h<maxWidth*64)
+            sprites=sprites+1
+        end,
+        warp=function(t,w,h,f) assert(f>=0 and f<=1); warps=warps+1 end
+    })
+    local frames=0
+    for _,pair in ipairs(sizes) do
+        maxWidth=pair[1]
+        local count={}
+        for _,lite in ipairs({false,true}) do
+            sprites=0; warps=0
+            drawScene(-1,pair[1],pair[2],lite)
+            drawScene(5,pair[1],pair[2],lite)
+            assert(sprites==0 and warps==0)
+            for i=0,299 do
+                drawScene(i/60,pair[1],pair[2],lite)
+                frames=frames+1
+            end
+            count[lite]=sprites
+            assert((warps==0)==lite)
+        end
+        assert(count[true]>0 and count[true]<count[false]*.5)
+    end
+    print('FINAL REQUIEM projection',frames,'sampled frames, full/lite, bounded sprites, no lite framebuffer reads')
+end
+
 do
     local v,h,other={},{},{}
     local killed={}

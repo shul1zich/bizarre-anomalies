@@ -30,6 +30,56 @@ up=extract(fake,'hg.FakeUp')
 window=up[up.index('OverrideSpawn = true'):up.index('ply:Spawn()')+len('ply:Spawn()')]
 assert 'hg.OverrideSpawn(ply)' in window and 'OverrideSpawn = nil' in up[up.index('ply:Spawn()'):]
 chunks.append('function BZNativeFakeSpawn(ply)\nlocal hg={}\n'+extract(fake,'hg.OverrideSpawn')+'\n'+glua(window)+'\nOverrideSpawn = nil\nend')
+# Reincarnation is NOT FakeUp. Exercise the native split between Getup and
+# Spawn, including the actual slot initializer that normally runs at Spawn.
+utility=(z/'homigrad/sh_utility.lua').read_text(encoding='utf-8-sig')
+client=(z/'homigrad/fake/cl_fake.lua').read_text(encoding='utf-8-sig')
+inventory=(z/'weapons/homigrad_base/sh_weaponsInv.lua').read_text(encoding='utf-8-sig')
+org0=(z/'homigrad/organism/tier_0/sv_tier_0.lua').read_text(encoding='utf-8-sig')
+org1=(z/'homigrad/organism/tier_1/sv_organism.lua').read_text(encoding='utf-8-sig')
+
+def callback(src, signature):
+    start=src.index(signature)
+    pad=src[src.rfind('\n',0,start)+1:start]
+    assert not pad.strip()
+    end=src.index('\n'+pad+'end)',start)
+    return glua(src[src.index('function(',start):end])+'\nend'
+
+branch=utility[utility.index('hook.Run("Player Getup", ply)'):utility.index('hook.Run("Player Spawn", ply)')+len('hook.Run("Player Spawn", ply)')]
+chunks.append("""function BZLifeFixture(lply)
+local noop=function() end
+local weaponInv={Sync=noop}
+local hook={Run=noop}
+local hg={override={},organism={list={}},send_organism=function(o) assert(o.owner.fullsend) end}
+local module=setmetatable({},{__index=function() return {noop} end})
+local fakeTimer,follow
+local clear="""+callback(org1,'hook.Add("Org Clear", "Main"')+"""
+local hook_Run=function(k,o) assert(k=='Org Clear'); clear(o) end
+"""+glua(extract(org0,'hg.organism.Add'))+'\n'+glua(extract(org0,'hg.organism.Clear'))+"""
+local getup="""+callback(client,'hook.Add("Player Getup", "Fake"')+"""
+local spawn="""+callback(client,'hook.Add("Player Spawn", "fuckingremoveragdoll"')+"""
+local CLIENT,SERVER,eightbit=true,false,nil
+local function dispatch(ply)
+"""+glua(branch)+"""
+    end
+end
+local function run(override)
+    local calls={}
+    hg.override[lply]=override
+    fakeTimer=CurTime()+30
+    follow=true
+    hook.Run=function(name,p)
+        calls[#calls+1]=name
+        if name=='Player Getup' then getup(p) else spawn(p) end
+    end
+    dispatch(lply)
+    hook.Run=noop
+    return table.concat(calls,'/'),fakeTimer,follow
+end
+"""+inventory[inventory.index('function weaponInv.CreateLimit('):inventory.index('function weaponInv.CreateLimitAmmo(')]+"""
+local slots="""+callback(inventory,'hook.Add("Player Spawn", "homigrad-weapons-inv2"')+"""
+return run,slots,hg.organism
+end""")
 bullet=(z/'weapons/homigrad_base/sh_bullet.lua').read_text(encoding='utf-8-sig')
 trace=glua(extract(bullet,'SWEP:GetTrace')).replace('function SWEP:GetTrace(', 'function BZNativeTrace(self,')
 chunks.append('local tr = {}\nlocal util_TraceLine = util.TraceLine\n'+trace)
