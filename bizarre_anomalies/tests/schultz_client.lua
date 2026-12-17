@@ -6,7 +6,7 @@ local function yes() return true end
 local function noop() end
 local events,receive,actions,labels={},{},{},{}
 local now=100
-function include(n) dofile('lua/'..n) end
+function include(n) return dofile('lua/'..n) end
 function CreateMaterial(_,_,values) assert(values['$ignorez']=='0'); return {} end
 function CurTime() return now end
 function IsValid(x) return type(x)=='table' end
@@ -279,14 +279,39 @@ print('SCHULTZ HUD bounds, labels and non-overlap at 9 sizes / '..layouts..' moc
 
 if os.getenv('BZ_FORM_I_ONLY')=='1' then return end
 -- Separate reliable channel, wheel guards, native Q menu and funeral card.
-function math.Round(x) return math.floor(x+.5) end
+function math.Round(x,n) local f=10^(n or 0); return math.floor(x*f+.5)/f end
+function CreateClientConVar(_,value) return {GetFloat=function() return tonumber(value) end} end
+function p:GetActiveWeapon() return nil end
+local atlas=dofile('lua/bizarre/revenant/cl_lettering.lua')
+local lookup={}
+for name,g in pairs(atlas) do lookup[g[1]*1024+g[2]]=name end
+local texture
+function Material(path) return path:match('/([^/]+)%.png$') or {} end
+function file.Find(path,where)
+    assert(path=='materials/bizarre_anomalies/mori/*.png' and where=='GAME')
+    local out={}
+    for id in ('anatomy bezel bloom boss brass charged clasp cracks cross crown dial drum duel etch eye gleam heads hour icon1 icon2 icon3 icon4 icon5 icon6 icon7 icon8 iris lettering loader mark minute palm palm0 palm1 patina pointer pupil rimlight runes scroll shadow skull slash smoke socket spent star tails ticks tube'):gmatch('%S+') do
+        assert(io.open('materials/bizarre_anomalies/mori/'..id..'.png','rb')):close()
+        out[#out+1]=id..'.png'
+    end
+    return out,{}
+end
+function surface.SetMaterial(m) texture=m end
+function surface.DrawTexturedRectRotated(x,y,w,h,ang) labels[texture]=true end
+function surface.DrawTexturedRectUV(x,y,w,h,u,v)
+    assert(texture=='lettering')
+    local name=assert(lookup[u*2048*1024+v*1024])
+    labels[name]=true
+    boxes[#boxes+1]={s=name,x=x,y=y,w=w,h=h}
+end
 hg={radialOptions={}}
 TEXT_ALIGN_CENTER=1
 Vector=Vector or function() return {} end
 include('bizarre/sh_revenant.lua')
 include('bizarre/cl_revenant.lua')
+dofile('tests/fixtures/mori.lua')
 local function revenant(slot,death,active,mask,cd)
-    data={true,slot,active,death,mask,cd,cd,cd,cd,cd,cd,cd,now+4,slot==6 and now+3 or 0,0,slot,1,1,-1,0,1}
+    data={true,slot,active,death,mask,cd,cd,cd,cd,cd,cd,cd,now+4,slot==6 and now+3 or 0,0,slot,1,1,-1,0,1,0,0,0,0,0,100}
     receive.bz_rev_state()
     assert(#data==0)
 end
@@ -299,27 +324,31 @@ for _,pair in ipairs(sizes) do
             for _,cd in ipairs({0,now+30}) do
                 revenant(slot,0,cd==0,cd==0 and 1 or 0,cd)
                 hud()
-                for _,box in ipairs(boxes) do
-                    assert(box.y+box.h<height*.72,'overlaps native notification band')
-                end
-                now=now+.2
+                now=now+.25
                 hud()
+                local rev=BZ.Revenant.C
+                local active='!'..rev.names[rev.order[slot]]
+                assert(labels['THE REVENANT'] and labels[active] and labels.bezel and labels.socket,active)
+                if slot==1 and rag then assert(labels['RAGDOLL LOCKED']) end
                 for _,box in ipairs(boxes) do
-                    if box.s==('0%d'):format(slot) then
-                        assert(box.x>(16+168)*math.min(width/1150,height/950,1.38),'drum covers slot')
+                    assert(box.y+box.h<height*.82 and box.y>0,box.s..' leaves safe area')
+                    assert(box.x>=0 and box.x+box.w<=width,box.s..' clipped')
+                    if box.s==active then
+                        assert(box.x+box.w*.02>=width*.018+211*math.max(.59,math.min(width/1920,height/1080)),'title behind drum')
                     end
                 end
-                assert(labels['SCHULTZ / II'] and labels[BZ.Revenant.C.names[BZ.Revenant.C.order[slot]]])
                 seen=seen+1
             end
         end
     end
     rag=nil
     revenant(2,now+2,false,0,0)
-    hud()
-    assert(labels['REINCARNATION'] and labels['2.0'])
+    now=now+.7; hud()
+    assert(labels['!REINCARNATION'] and labels.dial and labels.minute and not labels.socket)
+    now=now+1.6; hud(); assert(labels.RETURNING)
     events.radialOptions()
     assert(#hg.radialOptions==0)
+    revenant(1,0,false,0,0); now=now+.7; hud(); assert(labels.socket and not labels.dial)
     seen=seen+1
 end
 revenant(1,0,true,0,0)

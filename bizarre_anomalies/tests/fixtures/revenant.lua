@@ -230,9 +230,44 @@ do
     s.choice=1; hgIsDoor=oldDoor
 end
 local function fire() t.tick(.5); w:Shoot() end
-fire()
-check(normal==1 and w:Clip1()==4 and w.Drum[5]==-1,'normal native REQUIEM')
-w:InsertAmmo()
+do
+    -- Record actual server packets, including packet order for ShiftDrum
+    -- and authoritative insert. Keep native WFA SendDrum traffic separate.
+    local saved,packet,packets={},{},{}
+    for _,k in ipairs({'Start','Send','WriteBool','WriteUInt','WriteInt','WriteFloat'}) do saved[k]=net[k] end
+    net.Start=function(name) packet=name=='bz_rev_state' and {} or nil end
+    local function record(v,bits)
+        if packet then packet[#packet+1]={v,bits} end
+    end
+    net.WriteUInt=record; net.WriteInt=record; net.WriteFloat=record; net.WriteBool=record
+    net.Send=function(recipient)
+        if packet then
+            assert(recipient==p and #packet==27)
+            packets[#packets+1]=packet
+        end
+        packet=nil
+    end
+    fire()
+    check(normal==1 and w:Clip1()==4 and w.Drum[5]==-1,'normal native REQUIEM')
+    local rotation=packets[#packets]
+    check(rotation[21][1]==-1 and rotation[23][1]==1 and rotation[23][2]==3,'real spent chamber and rotation')
+    w:InsertAmmo()
+    local reload=packets[#packets]
+    check(reload[22][1]==R.cue.seated and reload[22][2]==3 and reload[23][1]==0,'server insertion cue')
+    for i=17,21 do assert(reload[i][1]==1 and reload[i][2]==3) end
+    local actor={entity={valid=true,Health=function() return 67 end},ends=CurTime()+6,aim=2}
+    local target=CurTime()+22
+    local coin={ends=CurTime()+3}
+    local probe={p=p,choice=7,quick=false,mask=0,cd={},gun=w,clone=actor,coin=coin,finalEnd=target}
+    R.Sync(probe)
+    local details=packets[#packets]
+    check(details[24][1]==coin.ends and details[25][1]==target and details[26][1]==2 and details[27][1]==67,'active timers and copy')
+    actor.dead=true;coin.used=true
+    R.Sync(probe,R.cue.gold)
+    local ended=packets[#packets]
+    check(ended[13][1]==0 and ended[24][1]==0 and ended[27][1]==0 and ended[22][1]==R.cue.gold,'closed timers')
+    for k,f in pairs(saved) do net[k]=f end
+end
 s.choice=3
 hook.Run('KeyPress',p,IN_USE); step(.02)
 check(s.special==5 and s.mask==31,'no door interaction allows five prepared')

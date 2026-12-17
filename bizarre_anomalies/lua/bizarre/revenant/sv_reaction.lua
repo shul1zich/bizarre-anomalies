@@ -124,7 +124,7 @@ function R.Disarm(s,t)
     if w.reload or p.organism.rarmamputated or w:Clip1()<1 or S.Rounds(w)==0
         or (w.Primary.Next or 0)>t or not hg.organism.AmputateLimb then return false end
     local q,item,shot=S.DisarmTarget(s)
-    if not q then return false end
+    if not q then R.Sync(s,R.cue.miss); return false end
     local org=q.organism
     local left=org.rarmamputated
     if left and org.larmamputated then return false end

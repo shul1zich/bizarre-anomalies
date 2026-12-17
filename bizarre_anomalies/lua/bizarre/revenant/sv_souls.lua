@@ -39,7 +39,7 @@ end
 function R.Lock(s,t)
     if not armed(s,t) or S.Rounds(s.gun)~=5 or s.gun:Clip1()~=5 then return false end
     local q=R.Focus(s.p)
-    if not q then return false end
+    if not q then R.Sync(s,R.cue.miss); return false end
     local x={target=q,ends=t+C.lockTime,next=t}
     s.souls=x
     warn(s,x,x.ends)

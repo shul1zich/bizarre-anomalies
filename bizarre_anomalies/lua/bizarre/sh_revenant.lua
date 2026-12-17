@@ -3,6 +3,8 @@ if BZ.Revenant and BZ.Revenant.ClearVisions then BZ.Revenant.ClearVisions() end
 if BZ.Revenant and BZ.Revenant.Reset then BZ.Revenant.Reset() end
 local R={owners={}}
 BZ.Revenant=R
+-- One-shot presentation hints in the private state packet.
+R.cue={dry=1,seated=2,shatter=3,gold=4,miss=5,death=6}
 R.C={
     class='weapon_bz_schultz_ii',base='weapon_revolverequiem',ammo='12.7x55 mm',
     order={'quick','pipe','ricochet','scapegoat','coin','souls','final','disarm'},

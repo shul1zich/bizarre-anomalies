@@ -39,6 +39,7 @@ net.Receive('bz_rev_assist',function()
     local q,auto,ang,ends=net.ReadEntity(),net.ReadBool(),net.ReadAngle(),net.ReadFloat()
     local p=LocalPlayer()
     if not IsValid(p) or not p:Alive() then return end
+    R.HUDThreat()
     surface.PlaySound(S.C.triggerSound)
     p:SetEyeAngles(ang)
     if not auto and IsValid(q) and ends>CurTime() then
@@ -69,6 +70,7 @@ local function aspect()
 end
 function R.Reset()
     state=nil
+    R.HUDClear()
     stop()
     wheel(false)
     for event in pairs({HG_MovementCalc_2=true,HUDPaint=true,radialOptions=true,OnScreenSizeChanged=true,OnReloaded=true,PreCleanupMap=true}) do hook.Remove(event,id) end
@@ -82,12 +84,12 @@ net.Receive('bz_rev_state',function()
     s.lockEnd=net.ReadFloat()
     s.shot=net.ReadUInt(3)
     s.serial=net.ReadUInt(8)
-    local turns=state and (s.serial-state.serial)%256 or 0
-    s.turns=turns>0 and math.min(5,turns) or state and state.turns or 0
-    s.spin=turns>0 and CurTime() or state and state.spin or -1
-    s.slide=state and state.choice~=s.choice and CurTime() or state and state.slide or -1
     for i=1,5 do s.drum[i]=net.ReadInt(3) end
+    local cue,shift=net.ReadUInt(3),net.ReadUInt(3)
+    s.coinEnd,s.finalEnd=net.ReadFloat(),net.ReadFloat()
+    s.aim,s.hp=net.ReadUInt(2),net.ReadUInt(7)
     s.dead=s.ends>0
+    R.HUDState(s,cue,shift)
     local first=not state
     if first then
         hook.Add('OnScreenSizeChanged',id,aspect)

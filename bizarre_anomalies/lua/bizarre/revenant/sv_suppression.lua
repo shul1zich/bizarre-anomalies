@@ -32,6 +32,12 @@ end
 local function finish(q,x,reason)
     if targets[q]~=x then return end
     targets[q]=nil
+    for s in pairs(x.sources) do
+        if not s.removed then
+            s.finalEnd=nil
+            R.Sync(s,reason=='death' and R.cue.death or nil)
+        end
+    end
     if not next(targets) then BZ.SuppressionActive=nil end
     message(q,0)
     for _,v in pairs(x.sessions) do invoke(v.finish,q,v.state,reason) end
@@ -40,7 +46,7 @@ end
 local function refresh(q,x,now)
     local ends=0
     for src,endAt in pairs(x.sources) do
-        if endAt<=now or src.removed then x.sources[src]=nil
+        if endAt<=now or src.removed then x.sources[src]=nil; src.finalEnd=nil
         else ends=math.max(ends,endAt) end
     end
     if ends==0 then return finish(q,x,'end') end
@@ -68,9 +74,10 @@ function R.Expire(t)
 end
 function R.Final(s,t)
     local q=R.Focus(s.p)
-    if not q then return false end
+    if not q then R.Sync(s,R.cue.miss); return false end
     local x=targets[q]
     if x and x.ends<=t then finish(q,x,'end'); x=nil end
+    s.finalEnd=t+C.silence
     if x then
         x.sources[s]=t+C.silence
         refresh(q,x,t)

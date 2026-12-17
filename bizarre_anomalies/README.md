@@ -1,4 +1,11 @@
-# Bizarre Anomalies v0.14.2 — SCHULTZ II · NO REST FOR THE DEAD
+# Bizarre Anomalies v0.15.0 — MEMENTO MORI
+
+**Новый HUD SCHULTZ II.** Пять камор показывают реальное состояние REQUIEM. При перерождении барабан становится карманными часами. Состав способностей, их стоимость и время действия сохранены.
+
+[Скачать интерактивный HTML](https://github.com/shul1zich/bizarre-anomalies/raw/refs/heads/main/preview/Memento_Mori.html) · [Восемь приёмов](../preview/abilities.jpg) · [Перезарядка](../preview/cylinder.jpg) · [REINCARNATION](../preview/reincarnation.jpg) · [Настройки и ресурсы](MEMENTO_MORI.md)
+
+Откройте скачанный файл в браузере. В демонстрации выберите номер 1–8 и нажмите E. Пробел имитирует выстрел, R запускает перезарядку, Esc прерывает её. Кадры сняты в браузере. При установке обновите сервер и клиентские файлы вместе, так как изменился формат `bz_rev_state`.
+
 
 **Полная версия.** SCHULTZ II (№ 13) доступен через `bzr` при подключённых Z-City и WFA с `weapon_revolverequiem`. В серверной сборке до одобрения автора остаются первая форма и ранее выпущенные аномалии. Не устанавливайте обе сборки одновременно.
 

@@ -37,7 +37,7 @@ function SWEP:InsertAmmo()
     if SERVER then R.Align(R.owners[p]) end
     self.Drum={1,1,1,1,1}
     self:SetClip1(5)
-    if SERVER then R.Commit(R.owners[p]) end
+    if SERVER then R.Commit(R.owners[p],R.cue.seated) end
 end
 
 -- Keep WFA's rotation and animation, including an empty chamber advancing.
@@ -48,9 +48,10 @@ function SWEP:ShiftDrum(n)
     self.BZRRound=self.Drum[1]==-1 and BZ.Schultz.Charged(mask,1)
     weapons.GetStored(R.C.base).ShiftDrum(self,n)
     if s and s.gun==self then
-        R.Align(s,math.max(1,math.Round(n%5)))
+        local step=math.max(1,math.Round(n%5))
+        R.Align(s,step)
         self:SendDrum()
-        R.Sync(s)
+        R.Sync(s,self.LastPrimaryDryFire==CurTime() and R.cue.dry or nil,step)
     end
 end
 function SWEP:Shoot(override)

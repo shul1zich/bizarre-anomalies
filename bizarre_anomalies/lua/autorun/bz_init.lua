@@ -4,6 +4,8 @@ if SERVER then
     AddCSLuaFile('bizarre/revenant/sh_oosd_audio.lua')
     AddCSLuaFile('bizarre/revenant/sh_actors.lua')
     AddCSLuaFile('bizarre/revenant/cl_hud.lua')
+    AddCSLuaFile('bizarre/revenant/cl_lettering.lua')
+    AddCSLuaFile('bizarre/revenant/cl_mori.lua')
     AddCSLuaFile('bizarre/revenant/cl_visions.lua')
     AddCSLuaFile('bizarre/cl_schultz.lua')
     AddCSLuaFile('bizarre/cl_revenant.lua')
@@ -47,6 +49,11 @@ include('bizarre/sh_schultz.lua')
 include('bizarre/sh_revenant.lua')
 include('bizarre/revenant/sh_actors.lua')
 if SERVER then
+    for _,root in ipairs({'materials/bizarre_anomalies/mori/','sound/schultz/mori/'}) do
+        for _,asset in ipairs(file.Find(root..'*','GAME')) do
+            if asset:match('%.png$') or asset:match('%.wav$') then resource.AddFile(root..asset) end
+        end
+    end
     resource.AddFile(BZ.Schultz.C.grantSound)
     resource.AddFile(BZ.Schultz.C.cycleSound)
     resource.AddFile('sound/'..BZ.Schultz.C.triggerSound)

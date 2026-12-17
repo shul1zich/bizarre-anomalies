@@ -12,7 +12,7 @@ function R.Personal(p,w)
     local s=R.owners[p]
     return s and not s.death and IsValid(w) and s.gun==w and w:GetOwner()==p
 end
-function R.Sync(s)
+function R.Sync(s,cue,shift)
     if not IsValid(s.p) then return end
     net.Start('bz_rev_state')
     net.WriteBool(not s.removed)
@@ -28,6 +28,13 @@ function R.Sync(s)
         net.WriteUInt(s.serial or 0,8)
         local d=IsValid(s.gun) and s.gun.Drum or {}
         for i=1,C.chambers do net.WriteInt(d[i] or 0,3) end
+        local x=s.clone
+        net.WriteUInt(cue or 0,3)
+        net.WriteUInt(shift or 0,3)
+        net.WriteFloat(s.coin and not s.coin.used and s.coin.ends or 0)
+        net.WriteFloat(s.finalEnd or 0)
+        net.WriteUInt(x and x.aim or 0,2)
+        net.WriteUInt(x and not x.dead and IsValid(x.entity) and math.Clamp(x.entity:Health(),0,127) or 0,7)
         s.drum=table.concat(d,',')
     end
     net.Send(s.p)
@@ -39,7 +46,7 @@ function R.Align(s,step)
     if old>0 and s.special==0 then s.cd.ricochet=CurTime()+C.cooldown.ricochet end
     if IsValid(w) then w:SetNWInt('BZ.R.Mask',s.mask) end
 end
-function R.Commit(s)
+function R.Commit(s,cue)
     local w=s.gun
     local n=S.Count(w.Drum)
     w:SetClip1(n)
@@ -47,7 +54,7 @@ function R.Commit(s)
     w.drawBullet=n>0
     w:SendDrum()
     R.Align(s)
-    R.Sync(s)
+    R.Sync(s,cue)
 end
 function R.Clean(s)
     local w=s.gun

@@ -130,8 +130,12 @@ function R.HurtClone(e,d)
     local s=e.BZDouble
     local x=s and s.clone
     if not x or x.entity~=e or x.dead or d:GetAttacker()==s.p or d:GetDamage()<=0 then return end
-    e:SetHealth(e:Health()-d:GetDamage())
-    if e:Health()>0 then return end
+    local oldHP=e:Health()
+    e:SetHealth(oldHP-d:GetDamage())
+    if e:Health()>0 then
+        if oldHP~=e:Health() then R.Sync(s) end
+        return
+    end
     x.dead=true; x.ends=CurTime()+1; x.center=e:WorldSpaceCenter()
     local rag=ents.Create('prop_ragdoll')
     if IsValid(rag) then
@@ -146,7 +150,7 @@ function R.HurtClone(e,d)
     end
     e:SetNotSolid(true); e:SetNoDraw(true)
     kill(x.hat); kill(x.weapon)
-    R.Sync(s)
+    R.Sync(s,R.cue.shatter)
 end
 
 -- Share the registered ammo callback with Z-City. No global class changes.
@@ -278,6 +282,7 @@ function R.StrikeCoin(e,p,ammo,damage,w)
     end
     if not best then return false end
     x.used=true; e.BZRedirected=true; e:SetNotSolid(true); e:SetNoDraw(true)
+    R.Sync(s,R.cue.gold)
     sound.Play(C.cues.strike,origin,76,122,.86)
     local fx=EffectData()
     fx:SetOrigin(origin); fx:SetNormal(up); fx:SetScale(.5); fx:SetMagnitude(1); fx:SetRadius(2)
@@ -359,13 +364,16 @@ function R.Actors(s,t)
                 if t>=x.command or math.abs(math.AngleDifference(yaw,x.yaw or yaw))<6 then
                     local center=x.entity:WorldSpaceCenter()
                     echo(s,x,point,false)
-                    if s.clone==x then removeClone(s); R.CorpseBlast(s,center); R.Sync(s) end
+                    if s.clone==x then removeClone(s); R.CorpseBlast(s,center); R.Sync(s,R.cue.shatter) end
                 end
             else
+                local aim=0
                 if hit==x.entity and S.Held(s.p)==s.gun then
                     local q=choose(s,x,t)
+                    aim=q and 2 or 1
                     if q then point=torso(q) end
                 else x.target=nil; x.search=nil end
+                if (x.aim or 0)~=aim then x.aim=aim; R.Sync(s) end
                 pose(s,x,point)
             end
         end
@@ -388,5 +396,5 @@ function R.Actors(s,t)
             fx:SetStart(z.src); fx:SetOrigin(z.src+(z.pos-z.src):GetNormalized()*math.min(80,z.pos:Distance(z.src)))
             util.Effect('Tracer',fx,true,true)
         end
-    elseif t>=c.ends or not IsValid(c.entity) then removeCoin(s) end
+    elseif t>=c.ends or not IsValid(c.entity) then removeCoin(s); R.Sync(s) end
 end
