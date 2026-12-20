@@ -110,6 +110,7 @@ local function ragParts(b)
     end
     return out
 end
+E.RagParts=ragParts -- also used to preflight both ends of a PARALLEL PARADOX exchange
 local function returnTarget(v)
     local p=v.p
     if not alive(p) or (BZ.Mandom and BZ.Mandom.IsProtected(p)) then return false end

@@ -112,6 +112,7 @@ net.Receive('bz_ts_press',function(_,p)
     T.Start(p)
 end)
 function T.Apply(p)
+    if BZ.Mandom and BZ.Mandom.Has and BZ.Mandom.Has(p) then return false end
     if not T.Live(p) or T.owners[p] then return false end
     T.owners[p]={score=0,ready=0}
     BZ.SetAnomalyActive(p,'time_stop',true)

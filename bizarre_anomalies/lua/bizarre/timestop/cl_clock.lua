@@ -16,7 +16,7 @@ function T.Dial(api,s,t,lang)
     local angle=clock%360
     local hand=level*30
     local pulse=0
-    local key=s.key or 'H'
+    local key=s.key or 'J'
     local q=s.q
     if q and q.prep then
         local u=ease((t-q.start)/c.preparation)

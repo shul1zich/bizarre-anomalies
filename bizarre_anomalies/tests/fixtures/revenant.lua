@@ -189,6 +189,9 @@ ents.Create=function(class)
 end
 util.BlastDamage=function() error('must go through native grenade') end
 ents.FindByClass=function() error('no standard spawn fallback') end
+BZ.Paradox={owners={[p]=true}}
+check(not S.Apply(p) and not R.Apply(p),'PARALLEL PARADOX excludes both Schultz forms')
+BZ.Paradox=nil
 check(S.Apply(f) and R.Apply(p) and R.Apply(b),'both forms and multiple owners')
 local s=R.owners[p]
 local w=s.gun

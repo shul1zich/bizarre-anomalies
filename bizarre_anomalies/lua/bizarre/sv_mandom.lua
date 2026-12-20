@@ -249,7 +249,9 @@ local function start()
     add('PlayerCanPickupWeapon',function(p,w) if session and not session.restoring[p] and (session.players[p] or session.protected[w]) then return false end end)
     timer.Create(ID..'.Record',C.RecordStep,0,function() guard('record',record) end)
 end
+function M.Has(p) return owners[p]~=nil end
 function M.Apply(p)
+    if BZ.TimeStop and BZ.TimeStop.owners and BZ.TimeStop.owners[p] then return false end
     if not valid(p) or not p:Alive() or owners[p] or not p.organism or not hg or not hg.FakeUp then return false end
     local empty=not next(owners); owners[p]={given=CurTime(),cooldown=0,center=S.Pos(S.Body(p))}
     if empty then start() end

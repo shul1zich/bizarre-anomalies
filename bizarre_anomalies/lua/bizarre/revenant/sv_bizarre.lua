@@ -4,6 +4,7 @@ local function cancel(module,p)
 end
 R.RegisterSuppression('bizarre',function(p)
     cancel(BZ.TimeStop,p)
+    cancel(BZ.Paradox,p)
     local s=R.owners[p]
     if s then
         R.EndSight(s); R.Cancel(s); R.Abort(s); R.ClearActors(s); R.ClearBombs(s); S.ClearBullets(s)

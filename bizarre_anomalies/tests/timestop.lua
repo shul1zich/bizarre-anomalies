@@ -98,6 +98,8 @@ include('bizarre/sh_config.lua')
 include('bizarre/sh_timestop.lua')
 include('bizarre/sv_timestop.lua')
 local T=BZ.TimeStop
+BZ.Mandom.Has=function(p) return p==c end
+check(not T.Apply(c) and not T.owners[c],'MANDOM blocks TIME STOP only for its owner')
 check(T.Apply(a) and T.Apply(b) and not T.Apply(a),'grant once')
 for i,v in ipairs(T.C.thresholds) do check(T.Level(v)==i and T.C.duration[i]==i+1 and T.C.cooldown[i]==40+i*5,'levels') end
 local function hurt(p,from,n,kind) hook.Run('HomigradDamage',p,dmg(n,from,kind or DMG_BULLET),1,p,n/100) end

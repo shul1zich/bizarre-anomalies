@@ -76,6 +76,9 @@ BZ.MandomState={Body=function(x) return x end,Pos=function() return pos end,Play
         pose={seq=42,cycle=14,128,128,128,128,128}}
 end,Pose=noop}
 dofile('lua/bizarre/sv_mandom.lua')
+BZ.TimeStop={owners={[p]=true}}
+assert(not BZ.Mandom.Apply(p) and not BZ.Mandom.Has(p))
+BZ.TimeStop=nil
 r.bz_mandom_request(0,p); commands.bz_mandom_status(p); assert(#lines==0)
 assert(BZ.Mandom.Apply(p)); r.bz_mandom_request(0,p); commands.bz_mandom_status(p); assert(lines[#lines]:find('last rejection=history',1,true))
 -- Same throttle for console bind; diagnostic stays on original rejection.

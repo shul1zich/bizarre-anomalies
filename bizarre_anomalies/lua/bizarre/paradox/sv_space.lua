@@ -1,0 +1,108 @@
+local P,S=BZ.Paradox,BZ.Schultz
+local up=Vector(0,0,1)
+local function solid(pos,mins,maxs,filter)
+    if not util.IsInWorld(pos) then return true end
+    local h=util.TraceHull({start=pos,endpos=pos,mins=mins,maxs=maxs,mask=MASK_PLAYERSOLID,filter=filter})
+    return h.StartSolid or h.AllSolid or h.Hit
+end
+-- Check support rather than snapping either participant to an arbitrary nearby point.
+local function ground(pos,filter,above,below)
+    local tr=util.TraceLine({start=pos+up*above,endpos=pos-up*below,filter=filter,mask=MASK_PLAYERSOLID})
+    if not tr.Hit or tr.StartSolid or tr.HitSky or tr.HitNormal.z<.68 then return end
+    if IsValid(tr.Entity) and (tr.Entity:IsPlayer() or tr.Entity:IsRagdoll() or tr.Entity.BZParallel) then return end
+    return tr.HitPos+up
+end
+function P.SpawnPoint(p)
+    local body=BZ.Body(p)
+    local origin=body:GetPos()
+    local filter={p,body}
+    for _,offset in ipairs({0,52,-52,98,-98,160}) do
+        local dir=Angle(0,p:EyeAngles().y+offset,0):Forward()
+        local pos=ground(origin+dir*72,filter,32,74)
+        if pos and not solid(pos,P.mins,P.maxs,filter) then
+            local tr=util.TraceHull({start=body:WorldSpaceCenter(),endpos=pos+up*35,filter=filter,
+                mins=Vector(-12,-12,-12),maxs=Vector(12,12,12),mask=MASK_PLAYERSOLID})
+            if not tr.Hit and not tr.StartSolid then return pos end
+        end
+    end
+end
+-- Z-City CreateFake uses a hidden, non-moving prop linked to the active SWEP.
+local function handProp(body)
+    local gun=body.fakeGun
+    if IsValid(gun) and IsValid(gun.fakeOwner) and gun.fakeOwner.fakeGun==gun then return gun end
+end
+function P.Aim(p)
+    local b=BZ.Body(p)
+    local src=S.Eyes(p)
+    local dir=p:EyeAngles():Forward()
+    local filter={p,b,S.Held(p)}
+    local gun=handProp(b)
+    if gun then filter[#filter+1]=gun end
+    local tr=util.TraceLine({start=src,endpos=src+dir*P.C.targetRange,filter=filter,mask=MASK_SHOT})
+    local target=BZ.PlayerOfBody(tr.Entity)
+    if target==p or not S.Live(target) then target=nil end
+    return target,P.Select(P.owners[p].slots,src,dir)
+end
+function P.SwapPlan(s,x)
+    local p=s.p
+    if not x or x.slot==3 or x.dead or not IsValid(x.e) or x.hp<=0 or x.ends<=CurTime() or BZ.TimeStop.world or BZ.Mandom.TemporalBusy() or p:InVehicle() then return end
+    local body=BZ.Body(p)
+    local filter={p,body,x.e}
+    local rag=body~=p
+    local gun=rag and handProp(body)
+    if gun then filter[#filter+1]=gun end
+    local from=body:GetPos()
+    local dest=x.e:GetPos()
+    local source=rag and ground(from,filter,8,66) or from
+    if not source or not ground(source,filter,3,14) or not ground(dest,filter,3,14)
+        or solid(source,P.mins,P.maxs,filter) or solid(dest,P.mins,P.maxs,filter) then return end
+    if source:DistToSqr(dest)<34^2 then return end
+    local plan={old=source,to=dest,view=p:EyeAngles(),seq=p:GetSequence(),cycle=p:GetCycle(),rag=rag}
+    if rag then
+        if constraint.HasConstraints(body) then return end
+        local delta=dest-source
+        plan.parts=BZ.Erasure.RagParts(body)
+        if #plan.parts==0 then return end
+        for _,part in ipairs(plan.parts) do
+            local ph=part.ph
+            if not ph:IsMotionEnabled() or solid(part.pos+delta,part.mins,part.maxs,filter) then return end
+            part.to=part.pos+delta
+        end
+        if gun and gun:GetMoveType()==MOVETYPE_NONE then
+            plan.gun=gun; plan.hand=gun:GetPos()+delta
+            if solid(plan.hand,gun:OBBMins(),gun:OBBMaxs(),filter) then return end
+        end
+        plan.to=from+delta
+    else
+        local lo,hi
+        if p:Crouching() then lo,hi=p:GetHullDuck() else lo,hi=p:GetHull() end
+        if solid(dest,lo,hi,filter) then return end
+    end
+    return plan
+end
+function P.Exchange(s,x,plan,t,save)
+    local p,e=s.p,x.e
+    if BZ.WOU then BZ.WOU.Displaced(p) end
+    -- No traces through the intervening wall. Both final hulls were checked above.
+    local previous=e:GetPos()
+    e:SetPos(plan.old)
+    if plan.parts then
+        for _,part in ipairs(plan.parts) do part.ph:SetPos(part.to); part.ph:Wake() end
+    end
+    if IsValid(plan.gun) then plan.gun:SetPos(plan.hand) end
+    p:SetPos(plan.to)
+    P.Retarget(x,x.target)
+    x.identity=t+P.C.swap.identity
+    x.base=plan.view.y; x.glance=0
+    e:SetAngles(Angle(0,plan.view.y,0))
+    e:SetPoseParameter('aim_pitch',-plan.view.p)
+    e:SetPoseParameter('head_pitch',-plan.view.p)
+    if not plan.rag then
+        for _,name in ipairs({'head_yaw','aim_yaw','move_x','move_y','body_yaw','duck'}) do
+            e:SetPoseParameter(name,p:GetPoseParameter(name) or 0)
+        end
+        e:ResetSequence(plan.seq); e:SetCycle(plan.cycle); e:SetPlaybackRate(p:GetPlaybackRate())
+    else P.Animate(x,'crouch',1) end
+    x.seq=nil
+    P.FX(save and 'save' or 'swap',x,previous)
+end

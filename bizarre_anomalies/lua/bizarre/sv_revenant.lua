@@ -310,6 +310,7 @@ function R.Reset()
     for p in pairs(R.owners) do R.Remove(p) end
 end
 function R.Apply(p)
+    if BZ.Paradox and BZ.Paradox.owners[p] then return false end
     if R.owners[p] or S.owners[p] or not S.Live(p) or not weapons.GetStored(C.base)
         or not hg.ammotypeshuy or not hg.ammotypeshuy[C.ammo] then return false end
     if not next(R.owners) then enable() end

@@ -2,13 +2,9 @@ local T=BZ.TimeStop
 include('bizarre/timestop/cl_clock.lua')
 include('bizarre/timestop/cl_wave.lua')
 local id='BZ.TS'
-local key=CreateClientConVar('bz_ts_key','0',true,false,'TIME STOP key code. 0 = free H / N / G / B')
+local key=CreateClientConVar('bz_ts_key','0',true,false,'TIME STOP key code. 0 = J')
 local function button()
-    if key:GetInt()>0 then return key:GetInt() end
-    for _,k in ipairs({KEY_H,KEY_N,KEY_G,KEY_B}) do
-        if not input.LookupKeyBinding or (input.LookupKeyBinding(k) or '')=='' then return k end
-    end
-    return KEY_NONE
+    return key:GetInt()>0 and key:GetInt() or KEY_J
 end
 local s,q
 local sounds={}

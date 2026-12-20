@@ -45,10 +45,15 @@ local function ensure()
     if wrapper and original==native then hook.Add('EntityTakeDamage',NativeID,wrapper); observed=currentHook(); waiting=false; return true end
     local previous=original
     original=singlePass(previous)
-    local function rage(e,d)
-        local fn=handlers.rage
+    local function trauma(e,d)
+        local fn=handlers.paradox
         if fn then return fn(original,e,d) end
         return original(e,d)
+    end
+    local function rage(e,d)
+        local fn=handlers.rage
+        if fn then return fn(trauma,e,d) end
+        return trauma(e,d)
     end
     local function debt(e,d)
         local fn=handlers.debt

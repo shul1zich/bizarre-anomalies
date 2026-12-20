@@ -27,11 +27,11 @@ net={Receive=function(id,fn) recv[id]=fn end,ReadBool=read,ReadUInt=read,ReadVec
     Start=function(k) assert(k=='bz_ts_press'); presses=presses+1 end,SendToServer=noop}
 local function send(k,...) pack={...}; recv['bz_ts_'..k](); assert(#pack==0) end
 function CreateClientConVar() return {GetInt=function() return 0 end} end
-KEY_H=1;KEY_N=2;KEY_NONE=0
+KEY_J=2;KEY_NONE=0
 concommand={Add=noop}
 local down=false
 input={LookupKeyBinding=function(k) if k==1 then return 'hg_kick' end end,
-    GetKeyName=function(k) return k==1 and 'h' or 'n' end,
+    GetKeyName=function(k) return k==KEY_J and 'j' or '?' end,
     IsKeyDown=function(k) return k==2 and down end}
 vgui={CursorVisible=no};gui={IsGameUIVisible=no}
 local vm={valid=true,rate=1,GetPlaybackRate=function(self) return self.rate end,SetPlaybackRate=function(self,r) self.rate=r end}
@@ -70,7 +70,7 @@ down=true
 local inputTick=hooks['ThinkBZ.TS.Input']
 inputTick();inputTick();inputTick()
 check(presses==1,'one rising edge')
-hud('N')
+hud('J')
 down=false;inputTick();down=true;inputTick()
 check(presses==2,'repress')
 send('state',true,45,0,0);send('state',true,47,0,0)

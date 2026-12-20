@@ -156,6 +156,7 @@ function S.Reset()
     for p in pairs(S.owners) do S.Remove(p) end
 end
 function S.Apply(p)
+    if BZ.Paradox and BZ.Paradox.owners[p] then return false end
     if S.owners[p] or BZ.Revenant and BZ.Revenant.owners[p] or not S.Live(p) or not weapons.GetStored(C.base) then return false end
     local s={p=p,form=1,choice=1,cd={},bullets={},special=0,mask=0,ricochets=0,
         reasons={},bounces=0,blind=0,quick=false}

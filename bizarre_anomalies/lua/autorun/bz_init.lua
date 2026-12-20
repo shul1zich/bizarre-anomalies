@@ -18,6 +18,11 @@ if SERVER then
     AddCSLuaFile('bizarre/cl_schultz_hawk.lua')
     AddCSLuaFile('bizarre/sh_config.lua')
     AddCSLuaFile('bizarre/sh_timestop.lua')
+    AddCSLuaFile('bizarre/sh_paradox.lua')
+    AddCSLuaFile('bizarre/cl_paradox.lua')
+    AddCSLuaFile('bizarre/paradox/cl_actor.lua')
+    AddCSLuaFile('bizarre/paradox/cl_effects.lua')
+    AddCSLuaFile('bizarre/paradox/cl_hud.lua')
     AddCSLuaFile('bizarre/cl_timestop.lua')
     AddCSLuaFile('bizarre/timestop/cl_clock.lua')
     AddCSLuaFile('bizarre/timestop/cl_wave.lua')
@@ -56,9 +61,11 @@ include('bizarre/sh_timestop.lua')
 include('bizarre/sh_wou.lua')
 include('bizarre/sh_schultz.lua')
 include('bizarre/sh_revenant.lua')
+include('bizarre/sh_paradox.lua')
 include('bizarre/revenant/sh_actors.lua')
 if SERVER then
-    for _,root in ipairs({'materials/bizarre_anomalies/timestop/','sound/bizarre_anomalies/timestop/',
+    for _,root in ipairs({'materials/bizarre_anomalies/paradox/','sound/bizarre_anomalies/paradox/',
+        'materials/bizarre_anomalies/timestop/','sound/bizarre_anomalies/timestop/',
         'materials/bizarre_anomalies/mori/','sound/schultz/mori/',
         'materials/bizarre_anomalies/requiem/','sound/schultz/requiem/'}) do
         for _,asset in ipairs(file.Find(root..'*','GAME')) do
@@ -103,6 +110,7 @@ if SERVER then
     include('bizarre/sv_schultz.lua')
     include('bizarre/sv_revenant.lua')
     include('bizarre/sv_timestop.lua')
+    include('bizarre/sv_paradox.lua')
     include('bizarre/sv_admin.lua')
 else
     include('bizarre/cl_feedback.lua')
@@ -116,6 +124,7 @@ else
     include('bizarre/cl_schultz.lua')
     include('bizarre/cl_revenant.lua')
     include('bizarre/cl_timestop.lua')
+    include('bizarre/cl_paradox.lua')
     include('bizarre/cl_voice.lua')
     include('bizarre/cl_doors.lua')
     include('bizarre/cl_hip.lua')
