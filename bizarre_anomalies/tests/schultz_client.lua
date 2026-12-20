@@ -293,7 +293,7 @@ function Material(path) return path:match('/([^/]+)%.png$') or {} end
 function file.Find(path,where)
     assert(path=='materials/bizarre_anomalies/mori/*.png' and where=='GAME')
     local out={}
-    for id in ('anatomy bezel bloom boss brass charged clasp cracks cross crown dial drum duel etch eye gleam heads hour icon1 icon2 icon3 icon4 icon5 icon6 icon7 icon8 iris lettering loader mark minute palm palm0 palm1 patina pointer pupil rimlight runes scroll shadow skull slash smoke socket spent star tails ticks tube'):gmatch('%S+') do
+    for id in ('anatomy bezel bloom boss brass charged clasp cracks cross crown dial drum duel etch eye gleam arc slit seal hour icon1 icon2 icon3 icon4 icon5 icon6 icon7 icon8 iris lettering loader mark minute palm palm0 palm1 patina pointer pupil rimlight runes scroll shadow skull slash smoke socket spent star ticks tube'):gmatch('%S+') do
         assert(io.open('materials/bizarre_anomalies/mori/'..id..'.png','rb')):close()
         out[#out+1]=id..'.png'
     end
@@ -314,7 +314,7 @@ include('bizarre/sh_revenant.lua')
 include('bizarre/cl_revenant.lua')
 dofile('tests/fixtures/mori.lua')
 local function revenant(slot,death,active,mask,cd)
-    data={true,slot,active,death,mask,cd,cd,cd,cd,cd,cd,cd,now+4,slot==6 and now+3 or 0,0,slot,1,1,-1,0,1,0,0,0,0,0,100}
+    data={true,slot,active,death,mask,cd,cd,cd,cd,cd,cd,cd,now+4,slot==6 and now+3 or 0,0,slot,1,1,-1,0,1,0,0,0,0,0,0,0,0,100}
     receive.bz_rev_state()
     assert(#data==0)
 end
@@ -416,13 +416,15 @@ function CreateSound(q,name)
     end
     return {PlayEx=noop,ChangeVolume=noop,ChangePitch=noop,Stop=function() stopped=stopped+1 end}
 end
-data={now+30,p}; receive.bz_rev_visions()
+data={now+30,p,now}; receive.bz_rev_visions()
 assert(R.silenced and all.Think[id] and all.PostDrawTranslucentRenderables[id])
-data={1,now+5}; receive.bz_rev_warn()
+data={true,p}; receive.bz_rev_shade()
 all.Think[id]()
 local film='BZ.Revenant.Descent'
 local warps,painted=0,{}
 render=render or {}
+render.SetMaterial=noop
+mesh={Begin=noop,End=noop,Position=noop,Color=noop,TexCoord=noop,AdvanceVertex=noop}
 render.GetScreenEffectTexture=noop
 render.UpdateScreenEffectTexture=function() warps=warps+1 end
 surface.DrawTexturedRectUV=noop
@@ -439,22 +441,22 @@ local function frame(sec)
     all.DrawOverlay[film]()
 end
 frame(.18); assert(warps==1)
-frame(.84); assert(painted.maw and painted.iris)
+frame(.84); assert(painted.chasm and painted.ember)
 local fx={SoundName='outside',Volume=1}
 assert(all.EntityEmitSound[film](fx) and fx.Volume<.22)
 assert(not all.EntityEmitSound[film]({SoundName=score}))
-data={now+30,p}; receive.bz_rev_visions()
-frame(2.42); assert(plays==1 and painted.stranger and painted.shell and painted.feather)
-frame(3.78); assert(not painted.iris)
-frame(4.3); assert(painted.iris and painted.pupil and painted.stranger)
-frame(4.62); assert(painted.fault and painted.shard)
+data={now+30,p,now}; receive.bz_rev_visions()
+frame(2.42); assert(plays==1 and painted.current and painted.honey and painted.glaze)
+frame(3.78); assert(painted.chasm)
+frame(4.3); assert(painted.ember and painted.pupil and painted.glaze)
+frame(4.58); assert(painted.rift and warps>1)
 data={0}; receive.bz_rev_visions()
 assert(not R.silenced and not all.PostDrawTranslucentRenderables[id] and all.Think[id])
-data={1,0}; receive.bz_rev_warn()
+data={false}; receive.bz_rev_shade()
 all.Think[id]()
-assert(stopped==1 and not all.Think[id] and cuts==1 and not all.DrawOverlay[film] and not all.EntityEmitSound[film])
-data={now+30,p}; receive.bz_rev_visions()
-now=now+5
+assert(not all.Think[id] and cuts==1 and not all.DrawOverlay[film] and not all.EntityEmitSound[film])
+data={now+30,p,now}; receive.bz_rev_visions()
+now=now+6.5
 local orig=util.TraceLine
 local oldRand=math.Rand
 local oldAngle=Angle
@@ -471,18 +473,18 @@ util.TraceLine=orig; math.Rand=oldRand; Angle=oldAngle
 assert(cuts==2 and not all.DrawOverlay[film] and R.silenced and all.PostDrawTranslucentRenderables[id])
 all.ZB_EndRound[id]()
 assert(not R.silenced and not all.Think[id])
-data={now+30,p}; receive.bz_rev_visions()
+data={now+30,p,now}; receive.bz_rev_visions()
 p.Alive=no; all.Think[id](); p.Alive=yes
 assert(cuts==3 and not R.silenced and not all.Think[id] and not all.RenderScreenspaceEffects[film])
-data={now+30,p}; receive.bz_rev_visions()
+data={now+30,p,now}; receive.bz_rev_visions()
 now=now+30
 all.Think[id]()
 assert(not R.silenced and not all.Think[id] and not all.PostDrawTranslucentRenderables[id])
-print('REVENANT victim warning, independent cancellation, exact expiry and cleanup')
+print('REVENANT victim shade, independent cancellation, exact expiry and cleanup')
 do
     local sprites,warps,maxWidth=0,0,0
     local project=include('bizarre/revenant/cl_descent.lua')
-    local drawScene=project({
+    local drawScene=project({capture=noop,edge=noop,unveil=noop,
         sprite=function(k,x,y,w,h,ang,a)
             assert(x==x and y==y and ang==ang and w>0 and h>0 and a>0 and a<=1)
             assert(math.abs(x)+math.abs(y)+w+h<maxWidth*64)
@@ -497,9 +499,9 @@ do
         for _,lite in ipairs({false,true}) do
             sprites=0; warps=0
             drawScene(-1,pair[1],pair[2],lite)
-            drawScene(5,pair[1],pair[2],lite)
+            drawScene(6.5,pair[1],pair[2],lite)
             assert(sprites==0 and warps==0)
-            for i=0,299 do
+            for i=0,389 do
                 drawScene(i/60,pair[1],pair[2],lite)
                 frames=frames+1
             end
@@ -508,7 +510,7 @@ do
         end
         assert(count[true]>0 and count[true]<count[false]*.5)
     end
-    print('FINAL REQUIEM projection',frames,'sampled frames, full/lite, bounded sprites, no lite framebuffer reads')
+    print('FINAL REQUIEM projection',frames,'sampled frames, full/lite, bounded sprites, no lite distortion')
 end
 
 do
@@ -528,3 +530,39 @@ do
     assert(original==OOSDSound.Play)
     print('OOSD client contract / matched CEvent and ritual sound only')
 end
+
+do
+    local sight='BZ.Revenant.Sight'
+    math.Rand=function(lo,hi) return (lo+hi)*.5 end
+    local q={IsPlayer=yes,Alive=yes,UserID=function() return 10 end,IsDormant=no}
+    local shown=0
+    Entity=function(i) assert(i==19);return q end
+    BZ.Body=function(a) return a end
+    halo={Add=function(group,_,_,_,_,_,through)
+        assert(group[1]==q and #group==1 and through)
+        shown=shown+1
+    end}
+    data={19,10,now+1}; receive.bz_rev_aura()
+    all.PreDrawHalos[sight](); now=now+1; all.PreDrawHalos[sight]()
+    assert(shown==1 and not all.PreDrawHalos[sight])
+    data={19,10,-1}; receive.bz_rev_aura()
+    now=now+2; all.PreDrawHalos[sight]()
+    data={19,10,0}; receive.bz_rev_aura()
+    all.PreDrawHalos[sight]()
+    assert(shown==2 and not all.PreDrawHalos[sight])
+    data={true,p}; receive.bz_rev_shade()
+    all.Think[id]()
+    assert(all.PostDrawTranslucentRenderables[id] and not R.silenced and not all.DrawOverlay[film])
+    data={false}; receive.bz_rev_shade()
+    assert(not all.Think[id])
+    data={77,now+4,2}; receive.bz_rev_grip()
+    data={78,now+3,1}; receive.bz_rev_grip()
+    data={77,0,0}; receive.bz_rev_grip()
+    local lines=0
+    draw.SimpleTextOutlined=function() lines=lines+1 end
+    surface.DrawTexturedRect=noop
+    all.HUDPaint[sight](); now=now+3; all.HUDPaint[sight]()
+    assert(lines==1 and not all.HUDPaint[sight])
+    print('REVENANT healing, barrel, passive vision and concurrent victim packets')
+end
+dofile('tests/fixtures/eye_mesh.lua')

@@ -2,8 +2,7 @@
 local R,S=BZ.Revenant,BZ.Schultz
 local C=R.C
 local id='BZ.Revenant.Vision'
-local vision,channel
-local warnings={}
+local vision,shade
 local hooks=false
 local up=Vector(0,0,1)
 local glow=CreateMaterial('bz_revenant_iris','UnlitGeneric',{
@@ -43,9 +42,7 @@ local function clear()
 end
 local function reset()
     clear()
-    warnings={}
-    R.nextPitch=nil
-    if channel then channel:Stop(); channel=nil end
+    shade=nil
     if not hooks then return end
     hooks=false
     for _,ev in ipairs({'Think','PreCleanupMap','ZB_EndRound','ZB_PreRoundStart','OnReloaded','ShutDown'}) do hook.Remove(ev,id) end
@@ -54,11 +51,11 @@ R.ClearVisions=reset
 local function drawVision(depth,sky)
     if depth or sky or not vision then return end
     local t=CurTime()
-    local dt=t-vision.start-5
+    local dt=t-vision.start-C.film
     if dt<0 then return end
     local tail=ease((vision.ends-t)/.55)
     local q=vision.caster
-    if IsValid(q) and q:Alive() and not S.Hidden(q) then
+    if not vision.passive and IsValid(q) and q:Alive() and not S.Hidden(q) then
         face(BZ.Body(q),ease(dt/.36)*ease((3.1-dt)/.85)*tail)
     end
     local x=vision.actor
@@ -121,27 +118,15 @@ local function think()
     local p=LocalPlayer()
     if not IsValid(p) or not p:Alive() then return reset() end
     local t=CurTime()
-    local earliest
-    for uid,ends in pairs(warnings) do
-        if t>=ends then warnings[uid]=nil
-        elseif not earliest or earliest>ends then earliest=ends end
-    end
-    if earliest then
-        if not channel then
-            channel=CreateSound(p,C.cues.lock)
-            if channel then channel:PlayEx(.1,75) end
-        end
-        if channel and t>=(R.nextPitch or 0) then
-            R.nextPitch=t+.09
-            local k=math.Clamp(1-(earliest-t)/C.lockTime,0,1)
-            channel:ChangeVolume(.12+k*.54,.1); channel:ChangePitch(75+60*k,.1)
-        end
-    elseif channel then channel:Stop(); channel=nil end
     if vision and t>=vision.ends then clear() end
-    if not vision then if not earliest then reset() end; return end
+    if not vision and shade then
+        vision={passive=true,pool={},next=0,start=t-C.film,caster=shade.caster,spawn=t+math.Rand(3,6),ends=math.huge}
+        hook.Add('PostDrawTranslucentRenderables',id,drawVision)
+    end
+    if not vision then return reset() end
     local v=vision
     if v.film then
-        if t<v.start+5 then return end
+        if t<v.start+C.film then return end
         R.StopDescent()
         v.film=nil
     end
@@ -155,7 +140,7 @@ local function think()
         elseif dot>.95 then x.seen=true
         elseif dot<.65 and x.seen then x.left=true end
     elseif t>=v.spawn then
-        v.spawn=t+math.Rand(2.6,4.4)
+        v.spawn=t+(v.passive and math.Rand(9,16) or math.Rand(2.6,4.4))
         place(p,v,t)
         if not v.actor then sound.Play(C.cues.whisper,p:EyePos()-p:GetAimVector()*85,58,87,.43) end
     end
@@ -169,11 +154,11 @@ end
 net.Receive('bz_rev_visions',function()
     local ends=net.ReadFloat()
     if ends<=CurTime() then clear(); return end
-    local caster=net.ReadEntity()
+    local caster,t=net.ReadEntity(),net.ReadFloat()
+    if vision and vision.passive then clear() end
     if not vision then
-        local t=CurTime()
-        vision={pool={},next=0,start=t,spawn=t+5,film=true}
-        R.StartDescent(t)
+        vision={pool={},next=0,start=t,spawn=t+C.film,film=true}
+        if CurTime()<t+C.film then R.StartDescent(t) end
     end
     if IsValid(caster) then vision.caster=caster end
     vision.ends=ends
@@ -182,7 +167,13 @@ net.Receive('bz_rev_visions',function()
     enable()
     hook.Add('PostDrawTranslucentRenderables',id,drawVision)
 end)
-net.Receive('bz_rev_warn',function()
-    local uid,ends=net.ReadUInt(32),net.ReadFloat()
-    if ends>CurTime() then warnings[uid]=ends; enable() else warnings[uid]=nil end
+net.Receive('bz_rev_shade',function()
+    if net.ReadBool() then
+        shade={caster=net.ReadEntity()}
+        if vision and vision.passive then vision.caster=shade.caster end
+        enable()
+    else
+        shade=nil
+        if vision and vision.passive then reset() end
+    end
 end)

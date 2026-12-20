@@ -15,7 +15,7 @@ assert not re.search(r'(?:src|href)=[\'"]https?://|url\(https?://', html)
 assets = json.loads(re.search(r",raw=(\{[^}]+\})", html)[1])
 assert base64.b64decode(assets.pop('horizon'), validate=True).startswith(b'\xff\xd8')
 paths = {p.stem: p for p in (addon / "materials/bizarre_anomalies/requiem").glob("*.png")}
-assert len(assets) == 16 and assets.keys() == paths.keys()
+assert len(assets) == 17 and assets.keys() == paths.keys()
 for name, path in paths.items():
     data = base64.b64decode(assets[name], validate=True)
     assert data == path.read_bytes() and data.startswith(b"\x89PNG"), name
@@ -23,9 +23,9 @@ sound = re.search("audio/wav;base64,([A-Za-z0-9+/=]+)", html)[1]
 pcm = base64.b64decode(sound, validate=True)
 assert pcm == (addon / "sound/schultz/requiem/descent.wav").read_bytes()
 with wave.open(io.BytesIO(pcm)) as f:
-    assert f.getparams()[:4] == (1, 2, 44100, 5*44100)
-    assert len(f.readframes(f.getnframes())) == 5*44100*2
-print("PASS standalone player embeds game Lua, 16 textures and 5 seconds of PCM")
+    assert f.getparams()[:4] == (1, 2, 44100, 6.5*44100)
+    assert len(f.readframes(f.getnframes())) == 6.5*44100*2
+print("PASS standalone player embeds game Lua, 17 textures and 6.5 seconds of PCM")
 
 preset = json.loads((addon / "tests/fixtures/form2.json").read_text(encoding="utf-8"))
 life = (src / "sv_life.lua").read_text(encoding="utf-8")

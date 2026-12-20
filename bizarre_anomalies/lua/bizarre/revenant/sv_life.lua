@@ -200,12 +200,14 @@ net.Receive('bz_rev_return',function(_,p)
     local s=R.owners[p]
     if s then R.Return(s) end
 end)
-function R.Died(p)
+function R.Died(p,_,killer)
     R.ForgetLocks(p)
     local denied=BZ.Suppressed(p)
     R.DropTarget(p,'death')
     local s=R.owners[p]
     if not s or s.death then return end
+    R.EndSight(s)
+    if not denied and not s.killing and killer~=p and S.Live(killer) then R.Mark(s,killer) end
     s.useTick,s.useBody,s.tap,s.kick=nil,nil,nil,nil
     R.Abort(s); R.ClearActors(s); R.ClearBombs(s)
     serial=serial+1

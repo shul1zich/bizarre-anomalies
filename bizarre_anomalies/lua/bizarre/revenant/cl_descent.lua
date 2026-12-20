@@ -1,5 +1,4 @@
--- Perspective projection in a private virtual camera. Both Source and the
--- offline viewer supply the same sprite / screen sampling adapter.
+-- Two backends, one trajectory. All distances are in the virtual tunnel.
 return function(api)
     local pi,sin,cos,min,max=math.pi,math.sin,math.cos,math.min,math.max
     local deg=180/pi
@@ -7,152 +6,162 @@ return function(api)
         local f=min(1,max(0,(t-a)/(b-a)))
         return f*f*(3-2*f)
     end
-    local function X(z) return 1.48*sin(z*.29)+.32*sin(z*.52) end
-    local function Y(z) return .68*cos(z*.37)+.15*cos(z*.6) end
-    local rings,broken={},{}
+    local function X(z) return 1.32*sin(z*.30)+.43*sin(z*.54) end
+    local function Y(z) return .68*cos(z*.37)+.19*cos(z*.6) end
     local function noise(i)
-        local x=sin(i*12.8321)*43758.54
-        return x-math.floor(x)
+        local v=sin(i*12.8321)*43758.54
+        return v-math.floor(v)
     end
-    local debris={'feather','shell','shard'}
-    for i=1,29 do
-        local z=1.19*i
-        local p={z=z,x=X(z),y=Y(z)}
-        for j=1,9 do
-            local k=i*10+j
-            local theta=2*pi*j/7+i*2.39+noise(k)*.25
-            local r=j<=7 and 2.45+noise(k+8)*.68 or 1.14+noise(k+8)*1.14
-            p[j]={x=cos(theta)*r,y=sin(theta)*r,tilt=theta*deg+90,
+    local irises={'ember','honey','blood','ember','blood'}
+    local bands,edge,ash={},{},{}
+    for i=1,38 do
+        local band={}
+        for j=1,6 do
+            local k=i*17+j
+            local z=i+noise(k)*.89
+            local a=j*pi/3+i*2.39+noise(k+77)*.51
+            local r=2.2+noise(k+9)*1.21
+            band[j]={z=z,x=X(z),y=Y(z),u=cos(a)*r,v=sin(a)*r,
+                tilt=31*sin(a*2)+noise(k+63)*37-18,
                 phase=noise(k+13)*6,rate=1.2+noise(k+20)*1.8,
-                w=j<=7 and 1.23+noise(k+3)*1.42 or .25+noise(k)*.29,
-                item=j>7 and debris[1+(k%3)] or nil}
+                w=.85+1.85*noise(k+62)^2,shape=.69+noise(k+16)*.44,iris=irises[1+k%5]}
         end
-        rings[i]=p
+        bands[i]=band
     end
-    for i=1,21 do
-        local a=2.4*i
-        broken[i]={x=cos(a),y=sin(a),z=noise(i)*.97+.16,angle=a*deg}
+    for i=1,192 do
+        local a=2*pi*i/192
+        edge[i]={u=cos(a),v=sin(a),bias=.13*sin(a*7)+.09*cos(a*13)+.061*sin(a*23)+.14*(noise(i)-.5)}
+        ash[i]={a=a*deg,u=cos(a),v=sin(a),size=noise(i+42),delay=noise(i)*.65,curve=noise(i+104)-.5}
     end
     local function image(name,x,y,w,h,ang,a)
         if a>.004 and w>0 and h>0 then api.sprite(name,x,y,w,h,ang,min(1,a)) end
     end
-
-    local function eye(x,y,w,angle,open,phase,t,alpha,hero,lite)
-        local h=w*.5
+    local function eye(x,y,w,angle,open,b,t,alpha,hero,lite,gaze)
+        local h=w*.5*b.shape
         image('socket',x,y,w,h,angle,alpha)
         if open<.98 then image('lids',x,y,w,h,angle,alpha*(1-open)) end
         if open<.025 then return end
         local a=alpha*step(0,.29,open)
-        local d=w*.28
+        local d=w*.28*min(1,b.shape)
         local q=angle/deg
-        local gaze=hero and 0 or w*.059*sin(phase*4+t*2.7)
-        local cx=x+cos(q)*gaze
-        local cy=y+sin(q)*gaze
-        image('sclera',x,y,w,h*open,angle,a)
-        image('iris',cx,cy,d,d*open,angle+open*4,a)
-        local focus=hero and step(4.53,4.27,t) or .5+.5*sin(t*4+phase)
-        local width=d*(hero and .76+.35*focus or .49+.41*focus)
-        image('pupil',cx,cy,width,d*.93*open,angle,a)
-        if hero then
-            local visible=a*step(4.02,4.24,t)
-            image('glow',cx,cy,d*.62,d*.96,0,visible*.45)
-            image('stranger',cx,cy,d*.61,d*.68,0,visible)
-            image('rift',cx,cy-d*.19,d*.21,d*.045,0,visible*.98)
+        local cx=x+cos(q)*gaze*w
+        local cy=y+sin(q)*gaze*w
+        image('sclera',x,y,w,h*open,angle,a*(hero and .94 or .79))
+        image(b.iris,cx,cy,d,d*open,angle+open*4+2*sin(t*4+b.phase),a)
+        local focus=step(3.39,3.55,t)
+        local width=hero and 1.25+.13*sin(t*14)-.99*step(4.14,4.25,t)+.7*step(4.32,4.54,t)
+            or .52+.25*sin(t*4+b.phase)-focus*.12
+        image('pupil',cx,cy,d*width,d*.97*open,angle,a)
+        if hero or not lite and w>150 then
+            image('glaze',cx+d*.03*sin(t*7),cy,d,d*open,angle+6*cos(t*5+b.phase),a*.78)
         end
-        if hero or not lite and w>95 then image('glaze',cx,cy,d,d*open,angle,a*.77) end
     end
-    -- Continuous velocity across the launch and the hard braking segment.
     local function travel(t)
-        if t<1.3 then return .18*t+3.82*max(0,t-.4)^2 end
-        local d=min(2.15,t-1.3)
-        local coast=max(0,t-3.45)
-        return 3.3282+7.056*d+.63*d*d+1.49*(1-math.exp(-coast*6.55))
+        local v=max(0,t-.18)
+        if v<.92 then return 4.7*v*v end
+        if t<3.36 then return 3.97808+8.648*(t-1.10)+.49*(t-1.10)^2 end
+        local coast=min(t-3.36,.22)
+        return 26.024884+10.8628*coast*(1-coast/.44)
     end
-    local function tunnel(w,h,t,z,lite,amount,cx,cy)
+    local function tunnel(w,h,t,z,lite,cx,cy)
+        local first=max(1,math.floor(z))
+        local focus=step(3.32,3.56,t)
+        local rot=.55*sin(z*.157)+z*.037
+        local f=h*.97
         local camX,camY=X(z),Y(z)
-        local near=max(1,math.floor(z/1.19)+1)
-        local far=min(#rings,near+(lite and 6 or 11))
-        local close=1-step(3.47,3.75,t)
-        local f=h*.94
-        for i=far,near,-1 do
-            local band=rings[i]
-            local depth=band.z-z
-            if depth>.45 and (not lite or i%2==1) then
-                local scale=f/depth
-                local rotation=z*.098+depth*.086+t*.14
-                local c,s=cos(rotation),sin(rotation)
-                local x=w*.5+(band.x-camX)*scale*.53
-                local y=h*.5+(band.y-camY)*scale*.66
-                local a=amount*step(lite and 8 or 14,3,depth)
-                if i%2==0 and not lite then
-                    image('current',x,y,scale*7,scale*7,rotation*deg+depth*23,a*.56)
-                end
-                for j=1,lite and 7 or 9 do
+        for i=min(#bands,first+(lite and 8 or 13)),first,-1 do
+            if not lite or i%2==1 then
+                local band=bands[i]
+                local angle=rot+.13*sin(i*8+t*.6)+.012*t
+                local c,s=cos(angle),sin(angle)
+                for j=1,6 do
                     local b=band[j]
-                    local size=b.w*scale
-                    local px=x+(b.x*c-b.y*s)*scale
-                    local py=y+(b.x*s+b.y*c)*scale
-                    if px>-size*.52 and py>-size*.52 and px<w+size*.52 and py<h+size*.52 then
-                        if b.item then
-                            local angle=b.tilt+t*b.rate*68
-                            image(b.item,px,py,size*(.21+.79*math.abs(sin(angle*.009))),size,angle,a)
-                        else
-                            local tilt=sin((b.tilt+rotation*deg)*2/deg)*77
-                            local blink=1-step(.937,1,sin(b.phase+t*b.rate))
-                            local born=step(.37+b.phase*.073,.83+b.phase*.07,t)
-                            eye(px,py,size,tilt*.62,blink*close*born,b.phase,t,a,false,lite)
+                    local depth=b.z-z
+                    if depth>.45 then
+                        local scale=f/depth
+                        local size=b.w*scale
+                        local px=w*.5+(b.u*c-b.v*s+(b.x-camX)*.53)*scale
+                        local py=h*.5+(b.u*s+b.v*c+(b.y-camY)*.66)*scale
+                        if px>-size*.55 and py>-size*.55 and px<w+size*.55 and py<h+size*.55 then
+                            local close=step(3.59+depth*.021,3.77+depth*.021,t)
+                            local blink=step(.921,1,sin(b.phase+t*b.rate))*(1-focus)
+                            local born=step(.14+b.phase*.066,.65+b.phase*.061,t)
+                            local gaze=.042*sin(b.phase*4+t*2.7)*(1-focus)+.049*min(1,max(-1,(w*.5-px)/h))
+                            local a=step(.12,.67,t)*step(lite and 9 or 14,2,depth)^1.42*step(4.04,3.86,t)
+                            local tilt=b.tilt+15*sin(angle+b.phase)*(1-focus)
+                            if not lite and size>96 then
+                                image('current',px,py,size*1.63,size*1.63,tilt+t*11,a*.58)
+                            end
+                            eye(px,py,size,tilt,(1-blink)*(1-close)*born,b,t,a,false,lite,gaze)
                         end
                     end
                 end
             end
         end
-        local farFigure=step(1.05,1.88,t)*step(3.71,3.42,t)*amount
-        local size=h*(.13+.14*step(1.18,3.48,t))
-        image('glow',cx,cy,size*2.6,size*3,0,farFigure*.69)
-        image('stranger',cx,cy,size*.85,size,0,farFigure)
-        image('rift',cx,cy-size*.29,size*.28,size*.08,0,farFigure)
+        image('void',cx,cy,h*.57,h*.53,rot*deg,step(.35,1.3,t)*.83)
+    end
+    local hero={shape=1,iris='ember',phase=1}
+    local function dissolve(q,w,h,cx,cy,lite)
+        -- Reveal the captured world from the pupil out. The same jagged
+        -- boundary drives the smoke, torn strands and outgoing ash.
+        local rad=math.sqrt(w*w+h*h)*.69*q^1.27
+        local n=lite and 64 or 192
+        for i=1,n do
+            local b=edge[i*(192/n)]
+            local r=rad*(1+(b.bias+.055*sin(i*2.73+q*19))*(1-step(.7,.99,q)))
+            api.edge(i,cx+b.u*r,cy+b.v*r)
+        end
+        api.unveil(cx,cy,n,w,h)
+        for i=1,lite and 42 or 192 do
+            local b=ash[i]
+            local u=(q-b.delay)*2.65
+            if u>0 and u<1 then
+                local life=sin(pi*u)*(1-q*q)
+                local size=h*(.003+.015*b.size)
+                local r=h*(.78*b.delay+.48*u)
+                local x=cx+b.u*r+b.curve*u*h*.35
+                local y=cy+b.v*r-h*u*u*.19
+                if i%4==0 then
+                    image('miasma',x,y,size*19,size*17,b.a+u*70,life*.87)
+                elseif i%5==1 then
+                    image('vessels',x,y,size*14,size*3,b.a-u*66,life)
+                else
+                    image(i%3==0 and 'glow' or 'tissue',x,y,size*1.8,size*.81,b.a+u*275,life)
+                end
+            end
+        end
     end
     return function(t,w,h,lite)
-        if t<0 or t>=5 then return end
-        local enter=step(.26,1.21,t)
-        local release=step(4.53,4.99,t)
-        local world=1-release
-        local flight=step(.4,1.28,t)*step(4,3.5,t)
+        if t<0 or t>=5.5 then return end
         local z=travel(t)
-        local cx=w*.5+flight*h*.072*(X(z+9)-X(z))
-        local cy=h*.5+flight*h*.086*(Y(z+9)-Y(z))
-        local diameter=math.sqrt(w*w+h*h)*1.35
-        local pull=step(.02,.85,t)*step(1.38,1.05,t)+step(4.48,4.58,t)*world
-        if pull>.001 and not lite then api.warp(t,w,h,pull) end
-        if enter>0 and enter<1 then
-            image('maw',cx,cy,diameter*(1.15-enter*.85),diameter*(1.15-enter*.85),z*17,step(.32,.68,t)*step(1,.92,enter))
+        local flight=step(.33,1.15,t)*step(3.99,3.42,t)
+        local cx=w*.5+flight*h*.072*(X(z+8)-X(z))
+        local cy=h*.5+flight*h*.09*(Y(z+8)-Y(z))
+        local diameter=math.sqrt(w*w+h*h)*1.32
+        if t>=4.5 then api.capture() end
+        local enter=step(.12,.68,t)
+        if t<.69 then
+            if not lite then api.warp(t,w,h,step(.01,.64,t)) end
+            image('vessels',cx,cy,w*1.34,h*1.4,0,step(0,.4,t))
+            image('maw',cx,cy,diameter,diameter,z*29,step(.07,.55,t))
         end
-        local rotation=14*z
-        image('chasm',cx,cy,diameter,diameter,rotation*.45,enter*world)
+        local rot=z*4+4*sin(t*3)
+        image('chasm',cx,cy,diameter,diameter,rot,enter)
         if not lite then
-            local swell=1+.14*sin(2.5*t)
-            image('current',cx,cy,diameter*swell,diameter*swell,-rotation*.88,enter*world*.75)
+            local size=diameter*(.93+.052*sin(5*t))
+            image('current',cx,cy,size,size,-rot*.61,enter*.58)
         end
-        if t>=.37 and t<3.96 then
-            tunnel(w,h,t,z,lite,step(.37,.84,t)*step(3.96,3.59,t),cx,cy)
-        end
-        if t>=3.58 then
-            local present=step(3.58,3.88,t)*step(4.78,4.50,t)
-            local size=min(1.55*h,1.18*w)*(.81+.19*step(3.65,4.48,t)+.45*release)
-            image('glow',cx,cy,size*1.4,size*.79,0,present*.45)
-            eye(cx,cy,size,0,step(3.84,4.19,t),0,t,present,true,lite)
+        image('void',cx,cy,diameter*1.25,diameter*1.25,0,enter*.51)
+        if t<4.04 then tunnel(w,h,t,z,lite,cx,cy) end
+        image('void',cx,cy,diameter*2,diameter*2,0,step(3.69,3.99,t)*step(4.42,4.04,t))
+        if t>=4 then
+            local show=step(4,4.16,t)
+            local size=min(1.76*h,1.24*w)*(.83+.17*step(4,4.48,t)+.012*sin(t*12)+.19*step(4.5,5.5,t))
+            eye(cx,cy,size,0,step(4.03,4.41,t),hero,t,show,true,lite,.008*sin(t*15))
         end
         if t>=4.5 then
-            local q=(t-4.5)*2
-            local pulse=step(.23,0,q)
-            image('rift',cx,cy,diameter*2,diameter,0,pulse*.8)
-            image('fault',cx,cy,diameter*(.45+q*.5),diameter*(.45+q*.5),0,step(0,.055,q)*world)
-            for i=1,lite and 7 or #broken do
-                local b=broken[i]
-                local d=h*(.05+q*1.7)*b.z
-                local sz=h*(.035+.16*q)*b.z
-                image('shard',cx+b.x*d,cy+b.y*d,sz,sz,b.angle+q*211,world)
-            end
+            image('rift',cx,cy,diameter*1.86,diameter,0,step(4.62,4.5,t)*.76)
+            dissolve(t-4.5,w,h,cx,cy,lite)
         end
     end
 end

@@ -21,7 +21,7 @@ local function message(p,ends,source)
     if not IsValid(p) then return end
     net.Start('bz_rev_visions')
     net.WriteFloat(ends)
-    if ends>0 then net.WriteEntity(source or NULL) end
+    if ends>0 then net.WriteEntity(source or NULL); net.WriteFloat(targets[p].start) end
     net.Send(p)
 end
 local function invoke(fn,...)
@@ -29,9 +29,26 @@ local function invoke(fn,...)
     if not ok then ErrorNoHalt('[REVENANT] adapter '..tostring(result)..'\n'); return end
     return result
 end
+function R.FilmLocked(p)
+    local x=targets[p]
+    return x and x.rag and x.rag==p.FakeRagdoll and CurTime()<x.start+C.film
+end
+local function release(q,x,reason)
+    local rag=x.rag
+    x.rag=nil
+    if reason~='end' or not x.created or not S.Live(q) or not IsValid(rag) or q.FakeRagdoll~=rag then return end
+    local org=q.organism
+    if org.alive and not org.otrub and not org.needotrub and not org.incapacitated and org.canmove~=false
+        and not q:InVehicle() and not org.llegamputated and not org.rlegamputated then
+        -- Never force. Z-City checks Should Fake Up (including other
+        -- owners' eyes), pelvis clearance, speed, stun and injuries.
+        hg.FakeUp(q)
+    end
+end
 local function finish(q,x,reason)
     if targets[q]~=x then return end
     targets[q]=nil
+    if x.rag then release(q,x,reason) end
     for s in pairs(x.sources) do
         if not s.removed then
             s.finalEnd=nil
@@ -66,6 +83,7 @@ function R.Expire(t)
         if not IsValid(q) then R.DropTarget(q,'disconnect')
         elseif not q:Alive() then R.DropTarget(q,'death')
         elseif t>=x.ends then refresh(q,x,t)
+        elseif x.rag and t>=x.start+C.film then release(q,x,'end')
         elseif x.review and t>=x.review then
             x.review=t+.1
             for _,a in pairs(x.sessions) do if a.update then invoke(a.update,q,a.state) end end
@@ -77,13 +95,18 @@ function R.Final(s,t)
     if not q then R.Sync(s,R.cue.miss); return false end
     local x=targets[q]
     if x and x.ends<=t then finish(q,x,'end'); x=nil end
-    s.finalEnd=t+C.silence
     if x then
+        s.finalEnd=t+C.silence
         x.sources[s]=t+C.silence
         refresh(q,x,t)
         return true
     end
-    x={sources={[s]=t+C.silence},ends=t+C.silence,sessions={}}
+    if q:InVehicle() or not hg.Fake or not hg.FakeUp then return false end
+    local created=not IsValid(q.FakeRagdoll)
+    if created then hg.Fake(q) end
+    if not IsValid(q.FakeRagdoll) or not S.Live(q) then return false end
+    s.finalEnd=t+C.silence
+    x={start=t,rag=q.FakeRagdoll,created=created,sources={[s]=t+C.silence},ends=t+C.silence,sessions={}}
     targets[q]=x
     BZ.SuppressionActive=true
     for name,a in pairs(adapters) do

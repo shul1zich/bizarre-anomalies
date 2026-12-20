@@ -90,11 +90,11 @@ local function actor(x)
     function p:SetLocalVelocity(v) self.vel=v end
     function p:Team() return 1 end
     function p:Spawn() spawns=spawns+1; self.live=true end
-    function p:Kill()
+    function p:Kill(killer)
         self.live=false
         self.RagdollDeath={valid=true,WorldSpaceCenter=function() return self.pos+Vector(0,0,28) end,
             Remove=function(e) e.valid=false end,inventory={Weapons={[C.class]=true}},SetNetVar=noop}
-        hook.Run('PlayerDeath',self)
+        hook.Run('PlayerDeath',self,nil,killer)
         hook.Run('PostPostPlayerDeath',self,self.RagdollDeath)
     end
     function p:Give(k)
@@ -143,8 +143,8 @@ hg.PhysBullet.CreateBullet=function(b)
     assert(speed==990 and b.Vel.x<0 and b.bzHits==1 and not b.PenetratingMaterial)
     reflections=reflections+1
     b.Die=function(self) self.Removed=true end
-    b:Hit({Entity={valid=true,BZRedirected=true}},1000,1000)
-    assert(b.Removed and b.bzReason=='redirect' and b.bzHits==1)
+    b:Hit({HitSky=true},1000,1000)
+    assert(b.Removed and b.bzReason=='surface' and b.bzHits==1)
     b:PostRemove()
 end
 local p,a,b,f=actor(0),actor(120),actor(350),actor(520)
@@ -265,7 +265,7 @@ do
     net.WriteUInt=record; net.WriteInt=record; net.WriteFloat=record; net.WriteBool=record
     net.Send=function(recipient)
         if packet then
-            assert(recipient==p and #packet==27)
+            assert(recipient==p and #packet==30)
             packets[#packets+1]=packet
         end
         packet=nil
@@ -280,15 +280,15 @@ do
     for i=17,21 do assert(reload[i][1]==1 and reload[i][2]==3) end
     local actor={entity={valid=true,Health=function() return 67 end},ends=CurTime()+6,aim=2}
     local target=CurTime()+22
-    local coin={ends=CurTime()+3}
-    local probe={p=p,choice=7,quick=false,mask=0,cd={},gun=w,clone=actor,coin=coin,finalEnd=target}
+    local eyes={ends=CurTime()+3,phase=2,{state=2},{state=4}}
+    local probe={p=p,choice=7,quick=false,mask=0,cd={},gun=w,clone=actor,eyes=eyes,finalEnd=target}
     R.Sync(probe)
     local details=packets[#packets]
-    check(details[24][1]==coin.ends and details[25][1]==target and details[26][1]==2 and details[27][1]==67,'active timers and copy')
-    actor.dead=true;coin.used=true
-    R.Sync(probe,R.cue.gold)
+    check(details[24][1]==eyes.ends and details[25][1]==2 and details[26][1]==2 and details[27][1]==4 and details[28][1]==target and details[29][1]==2 and details[30][1]==67,'active timers and copy')
+    actor.dead=true;probe.eyes=nil
+    R.Sync(probe,R.cue.shatter)
     local ended=packets[#packets]
-    check(ended[13][1]==0 and ended[24][1]==0 and ended[27][1]==0 and ended[22][1]==R.cue.gold,'closed timers')
+    check(ended[13][1]==0 and ended[24][1]==0 and ended[30][1]==0 and ended[22][1]==R.cue.shatter,'closed timers')
     for k,f in pairs(saved) do net[k]=f end
 end
 s.choice=3
@@ -414,7 +414,7 @@ local c,d=actor(910),actor(1400)
 check(R.Apply(c) and R.Apply(d),'second session')
 local cs,ds=R.owners[c],R.owners[d]
 cs.choice=3
-c.FakeRagdoll={valid=true}
+c.FakeRagdoll={valid=true,LookupBone=no,WorldSpaceCenter=function() return c:WorldSpaceCenter() end}
 hook.Run('KeyPress',c,IN_USE)
 step(.31)
 hook.Run('KeyPress',c,IN_USE)
@@ -487,7 +487,7 @@ do
         spawns=spawns+1; self.live=true
         self.inv={}; self.held=nil
     end
-    hero.FakeRagdoll={valid=true}
+    hero.FakeRagdoll={valid=true,LookupBone=no,WorldSpaceCenter=function() return hero:WorldSpaceCenter() end}
     hero.organism.needotrub=true
     step(.12)
     check(hero:Alive() and not state.death,'conscious rag and tentative needotrub')
@@ -509,7 +509,7 @@ do
     check(not state.death and hero.CurAppearance.AName=='ШУЛЬЦ','no return loop')
     hero:Kill();step(2.1)
     check(hero:Alive() and spawns==revives+2 and resets==2 and hero.held==hero.inv[S.C.hands],'immediate second life')
-    hero.FakeRagdoll={valid=true}
+    hero.FakeRagdoll={valid=true,LookupBone=no,WorldSpaceCenter=function() return hero:WorldSpaceCenter() end}
     hero.ActiveWeapon=hero.held
     hero:Kill(); step(2.1)
     check(resets==3 and hero:Alive() and rawget(hero,'FakeRagdoll')==nil and rawget(hero,'ActiveWeapon')==nil and
@@ -573,7 +573,7 @@ function victim:GetNoDraw() return false end
 function victim:GetNetVar() return false end
 victim.pos=Vector(790,0,0)
 target=victim
--- Hold failure, occlusion, correct use of changed body, then interruption.
+-- Personal seals, occlusion, changed body and interruption.
 local order={}
 local nativeDamage=DamageInfo
 DamageInfo=function()
@@ -596,23 +596,26 @@ function victim:DispatchTraceAttack(d,tr)
     self.hits=self.hits+1
 end
 owner.pressing=true
-check(R.Use(one,'souls',CurTime()),'lock before lifecycle transitions')
+dofile('tests/fixtures/seals.lua')(R,one,victim,step,check)
+check(R.Use(one,'souls',CurTime()) and one.marks[victim].n==1,'manual mark')
+check(not R.Use(one,'souls',CurTime()) and one.manual==CurTime()+20,'independent manual cooldown')
 OverrideSpawn=true; hook.Run('PlayerSpawn',victim); OverrideSpawn=nil
-check(one.souls,'technical spawn keeps lock')
+check(one.marks[victim],'technical spawn keeps marks')
 hook.Run('PlayerDeath',victim)
-check(not one.souls and gun:Clip1()==5 and not one.cd.souls,'death cancels lock even before next Tick')
-check(R.Use(one,'souls',CurTime()),'lock before real spawn')
+check(not one.marks[victim] and gun:Clip1()==5 and not one.cd.souls,'death clears seals')
+R.Mark(one,victim)
 hook.Run('PlayerSpawn',victim)
-check(not one.souls,'real spawn cancels lock')
-check(R.Use(one,'souls',CurTime()),'lock starts with five live rounds')
-step(2); owner.pressing=false; step(.01)
-check(not one.souls and gun:Clip1()==5 and not one.cd.souls,'release before deadline')
-owner.pressing=true; R.Use(one,'souls',CurTime())
-seen=false; step(.05)
-check(not one.souls and not one.cd.souls,'break LOS cancels lock')
-seen=true; R.Use(one,'souls',CurTime()); step(4.99)
-check(gun:Clip1()==5 and victim.hits==0,'no early consumption')
-step(.02)
+check(not one.marks[victim],'real spawn clears seals')
+step(20.1)
+for i=1,4 do R.Mark(one,victim) end
+check(R.Use(one,'souls',CurTime()) and one.marks[victim].n==5 and not one.souls and gun:Clip1()==5,'fifth manual seal does not fire')
+R.Mark(two,victim); R.Mark(one,victim)
+check(two.marks[victim].n==1 and one.marks[victim].n==5,'pair isolation and cap')
+seen=false
+check(not R.Use(one,'souls',CurTime()) and one.marks[victim].n==5,'no consumption on occlusion')
+seen=true
+check(R.Use(one,'souls',CurTime()) and not one.marks[victim] and two.marks[victim],'judgement instant despite manual cooldown')
+R.Unmark(two,victim)
 check(gun:Clip1()==4 and one.cd.souls==CurTime()+45 and #order==1,'one shot, one native limb callback')
 local rag=actorEntity()
 rag.pos=Vector(775,0,0); rag.LookupBone=victim.LookupBone; rag.GetBoneMatrix=victim.GetBoneMatrix
@@ -624,8 +627,9 @@ check(table.concat(order,',')=='rarm,larm,rleg,lleg' and rag.hits==4 and not one
 victim.FakeRagdoll=nil
 util.TraceLine=oldTrace
 target=victim; step(46); gun:InsertAmmo()
+for i=1,5 do R.Mark(one,victim) end
 check(R.Use(one,'souls',CurTime()),'repeat after cooldown')
-step(5.1); victim.live=false; step(.26)
+victim.live=false; step(.26)
 check(gun:Clip1()==4 and not one.souls,'no wasted rounds on dead target')
 victim.live=true; gun:InsertAmmo()
 check(R.Use(one,'scapegoat',CurTime()) and not R.Use(one,'scapegoat',CurTime()),'single double')
@@ -665,39 +669,16 @@ step(.34)
 check(not one.clone and #echo==n+1 and blasts==prior+2,'one reply and immediate blast')
 step(.1)
 check(#echo==n+1 and blasts==prior+2,'no duplicate reply')
-check(R.Use(one,'coin',CurTime()),'coin starts')
-local e=one.coin.entity
-local saved=util.TraceLine
-util.TraceLine=function(q) return {Hit=false,HitPos=q.endpos} end
-local info={Attacker=owner,AmmoType=C.ammo,Damage=130,Trace={Entity=e}}
-local nEcho=#echo
-check(R.Contact(gun,info)==false and one.coin.used and e.BZRedirected,'incoming segment stopped')
-R.Contact(gun,info); step(.02)
-check(not e.valid and not one.coin and #echo==nEcho+1,'no repeat')
-step(11); R.Use(one,'coin',CurTime()); e=one.coin.entity
-local otherGun=two.gun
-otherGun.IsWeapon=yes; otherGun.FireLuaBullets=gun.FireLuaBullets
-check(R.StrikeCoin(e,other,C.ammo,70,otherGun) and one.coin.pending.pos:DistToSqr(other:WorldSpaceCenter())==0,'other shooter return')
-step(.02)
-step(11); check(R.Use(one,'coin',CurTime()),'near coin')
-local center=one.coin.entity:GetPos()
-local delta=Vector(0,8,0)
-local trace={StartPos=center+delta-Vector(40,0,0),HitPos=center+delta-Vector(12,0,0)}
-local data={Trace=trace,Attacker=owner,AmmoType=C.ammo,Damage=130}
-check(R.Contact(gun,data)==nil and not one.coin.used,'wall stops before coin')
-trace.HitPos=center+delta+Vector(100,0,0)
-check(R.Contact(gun,data)==false and one.coin.pending,'eight unit near miss')
-step(.02)
-step(11); check(R.Use(one,'coin',CurTime()),'physical toss')
-local physical={Shooter=owner,AmmoID=5,Inflictor=owner,Damage=120,Hit=function() return 'native' end,
-    Die=function(b) b.dead=true end}
-local prev=#echo
-hook.Run('HG.Plugin.List[PhysBullet].Hooks[BulletPostSetup]',physical)
-check(physical:Hit({HitWorld=true})=='native','ordinary physical impact unchanged')
-physical:Hit({Entity=one.coin.entity})
-check(physical.dead and one.coin.pending,'stop physical projectile on redirect')
-step(.02); check(#echo==prev+1 and not one.coin,'exactly one physical redirect')
-util.TraceLine=saved
+function hg.Fake(q)
+    local b=actorEntity()
+    b.pos=q.pos; b.LookupBone=q.LookupBone; b.GetBoneMatrix=q.GetBoneMatrix
+    b.IsRagdoll=yes
+    b.owner=q; q.FakeRagdoll=b
+end
+function hg.FakeUp(q,force)
+    assert(not force)
+    q.FakeRagdoll=nil
+end
 target=victim
 do
     local oldDrop=hg.drop
@@ -721,18 +702,46 @@ do
     check(count==2,'single native drop per hand')
     hg.drop=oldDrop
 end
+dofile('tests/fixtures/abyss.lua')(R,one,victim,step,check)
+do
+    R.Mark(one,victim)
+    owner:Kill(other)
+    check(one.marks[other].n==1 and one.marks[victim].n==1,'actual killer distinct from old victim')
+    step(2.15)
+    check(one.marks[other].n==1 and one.marks[victim].n==1,'marks survive return')
+    check(R.Return(one),'manual test death')
+    step(2.1)
+    owner:Kill(owner); step(2.1)
+    owner:Kill(); step(2.1)
+    check(one.marks[other].n==1 and one.marks[victim].n==1,'manual, self and unknown deaths award no mark')
+    R.Unmark(one,other); R.Unmark(one,victim)
+    hg.Fake(victim)
+    local prior=victim.FakeRagdoll
+    check(R.Final(one,CurTime()),'existing body at hit')
+    step(6.51)
+    check(victim.FakeRagdoll==prior and not R.FilmLocked(victim),'never lift existing body')
+    R.DropTarget(victim); victim.FakeRagdoll=nil
+    check(R.Final(one,CurTime()),'injury during film')
+    victim.organism.otrub=true
+    step(6.51)
+    check(IsValid(victim.FakeRagdoll) and not R.FilmLocked(victim),'injured body remains on ground')
+    R.DropTarget(victim); victim.FakeRagdoll=nil; victim.organism.otrub=false
+end
 local began,ended=0,0
 R.RegisterSuppression('test',function()
     began=began+1; return {}
 end,function() ended=ended+1 end)
 check(R.Use(one,'final',CurTime()) and BZ.Suppressed(victim) and not BZ.Suppressed(owner),'target only')
 check(one.cd.final==CurTime()+90,'90s deadline')
+check(R.FilmLocked(victim) and hook.Run('Should Fake Up',victim)==false,'real body stand gate')
 owner:Kill(); step(2.2)
 check(BZ.Suppressed(victim) and owner:Alive(),'ordinary source death keeps final')
 check(R.Use(two,'final',CurTime()) and began==1,'second source shares one suspension')
 R.Remove(owner)
 check(BZ.Suppressed(victim) and ended==0,'other source remains')
-step(29.99); check(BZ.Suppressed(victim),'still suppressed before 30s')
+step(4.29); check(R.FilmLocked(victim),'still on ground before 6.5')
+step(.02); check(not R.FilmLocked(victim) and not IsValid(victim.FakeRagdoll) and BZ.Suppressed(victim),'one nonforced getup, second caster does not prolong film')
+step(25.68); check(BZ.Suppressed(victim),'still suppressed before 30s')
 step(.02); check(not BZ.Suppressed(victim) and ended==1,'single release at expiry')
 step(61)
 check(R.Apply(victim) and R.Use(two,'final',CurTime()),'suppress second form')

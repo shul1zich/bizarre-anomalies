@@ -4,18 +4,19 @@ if BZ.Revenant and BZ.Revenant.Reset then BZ.Revenant.Reset() end
 local R={owners={}}
 BZ.Revenant=R
 -- One-shot presentation hints in the private state packet.
-R.cue={dry=1,seated=2,shatter=3,gold=4,miss=5,death=6}
+R.cue={dry=1,seated=2,shatter=3,miss=5,death=6}
 R.C={
     class='weapon_bz_schultz_ii',base='weapon_revolverequiem',ammo='12.7x55 mm',
-    order={'quick','pipe','ricochet','scapegoat','coin','souls','final','disarm'},
+    order={'quick','pipe','ricochet','scapegoat','abyss','souls','final','disarm'},
     names={quick='QUICK DRAW II',pipe='TRIPLE PIPE BOMB',ricochet='RICOCHET II',
-        scapegoat='SCAPEGOAT',coin='HEADS OR TAILS',souls='FIVE SOULS',final='FINAL REQUIEM',disarm='NOT SO FAST II'},
-    cooldown={quick=0,pipe=40,ricochet=10,scapegoat=25,coin=10,souls=45,final=90,disarm=BZ.Schultz.Forms[1].cooldown.disarm},
-    coinRadius=10,
+        scapegoat='SCAPEGOAT',abyss='EYES OF THE ABYSS',souls='FIVE SOULS',final='FINAL REQUIEM',disarm='NOT SO FAST II'},
+    cooldown={quick=0,pipe=40,ricochet=10,scapegoat=25,souls=45,final=90,disarm=BZ.Schultz.Forms[1].cooldown.disarm},
+    abyss={lock=1.2,range=1800,speed=650,hunt=6,hp=15,pull=4,limit=280,cooldown=35,
+        grace=.15,radius=8,stop=86,accel=650,contact=19},
+    manual=20,film=6.5,
     reflection={lifetime=10,contacts=192,keep=.99},
-    cloneTime=10,cloneHP=100,offset=190,coinTime=5,lockTime=5,shotInterval=.25,silence=30,
-    cues={toss='physics/metal/metal_solid_impact_bullet1.wav',strike='physics/metal/metal_grenade_impact_hard1.wav',
-        redirect='weapons/fx/rics/ric1.wav',lock='ambient/levels/citadel/field_loop1.wav',
+    cloneTime=10,cloneHP=100,offset=190,shotInterval=.25,silence=30,
+    cues={approach='ambient/levels/citadel/field_loop1.wav',
         whisper='ambient/voices/citizen_beaten3.wav',step='player/footsteps/concrete3.wav',reload='weapons/pistol/pistol_reload1.wav'},
     chambers=5,assist=.6,scan=.065,scanBudget=24,drawBudget=24,range=BZ.Schultz.C.range,
     spreadAngle=40,contacts=6,candidates=18,
@@ -30,6 +31,7 @@ R.C={
         AFacemap='Default',face=''}
 }
 
+R.C.cooldown.abyss=R.C.abyss.cooldown
 function R.GroundSpeed(mul,p)
     if SERVER then
         local s=R.owners[p]

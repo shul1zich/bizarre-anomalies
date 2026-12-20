@@ -56,6 +56,7 @@ local function option()
 end
 
 include('bizarre/revenant/cl_hud.lua')
+include('bizarre/revenant/cl_marks.lua')
 include('bizarre/revenant/cl_visions.lua')
 -- HUDShouldDraw in Z-City deliberately vetoes the ordinary HUD on death.
 -- Keep the private clock on the late overlay until a live snapshot AND
@@ -101,6 +102,7 @@ function R.Reset()
     returning,overlayEnd=nil,nil
     hook.Remove('DrawOverlay',id)
     R.HUDClear()
+    R.ClearSight()
     stop()
     wheel(false)
     for event in pairs({HG_MovementCalc_2=true,HUDPaint=true,radialOptions=true,OnScreenSizeChanged=true,OnReloaded=true,PreCleanupMap=true}) do hook.Remove(event,id) end
@@ -111,15 +113,18 @@ net.Receive('bz_rev_state',function()
     s.cd={}
     for i=2,#C.order do s.cd[C.order[i]]=net.ReadFloat() end
     s.cloneEnd=net.ReadFloat()
-    s.lockEnd=net.ReadFloat()
+    s.manual=net.ReadFloat()
     s.shot=net.ReadUInt(3)
     s.serial=net.ReadUInt(8)
     for i=1,5 do s.drum[i]=net.ReadInt(3) end
     local cue,shift=net.ReadUInt(3),net.ReadUInt(3)
-    s.coinEnd,s.finalEnd=net.ReadFloat(),net.ReadFloat()
+    s.eyeEnd,s.phase=net.ReadFloat(),net.ReadUInt(2)
+    s.right,s.left=net.ReadUInt(3),net.ReadUInt(3)
+    s.finalEnd=net.ReadFloat()
     s.aim,s.hp=net.ReadUInt(2),net.ReadUInt(7)
     s.dead=s.ends>0
     if s.dead then
+        R.ClearSight()
         returning,overlayEnd=nil,nil
         hook.Add('DrawOverlay',id,overlay)
     elseif state and state.dead then

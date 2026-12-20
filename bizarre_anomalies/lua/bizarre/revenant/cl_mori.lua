@@ -20,20 +20,26 @@ return function(api,C,glyph,cue)
         for i=1,5 do if d[i]==1 then n=n+1 end end
         return n
     end
+    local s,v,ox,oy,k
+    local states={'ACQUIRING','HUNTING','DRAGGING'}
+    local function deadline(s,key)
+        if key=='souls' and s.shot==0 and (v.count or 0)<5 then return s.manual or 0,C.manual end
+        return s.cd[key] or 0,C.cooldown[key]
+    end
     local function status(s,key,t,rag,silent)
         if silent then return 'SILENCED' end
         if key=='quick' and rag then return 'RAGDOLL LOCKED' end
-        if key=='quick' and s.quick or key=='souls' and s.lockEnd>0
-            or key=='scapegoat' and s.cloneEnd>t or key=='coin' and s.coinEnd>t
+        if key=='quick' and s.quick or key=='souls' and s.shot>0
+            or key=='scapegoat' and s.cloneEnd>t
             or key=='final' and s.finalEnd>t then return 'ACTIVE' end
         if key=='ricochet' and s.mask~=0 then return 'CHARGED' end
-        if (s.cd[key] or 0)>t then return 'COOLDOWN' end
-        if key=='souls' and (s.live<5 or s.mask~=0) then return 'FULL DRUM REQUIRED' end
+        if key=='abyss' and states[s.phase] then return states[s.phase] end
+        if deadline(s,key)>t then return 'COOLDOWN' end
+        if key=='souls' and v.count==5 and (s.live<5 or s.mask~=0) then return 'FULL DRUM REQUIRED' end
         if s.live==0 and (key=='quick' or key=='disarm' or key=='ricochet') then return 'EMPTY' end
         return 'READY'
     end
 
-    local s,v,ox,oy,k
     local function sound(name,volume,t)
         if (v.quiet or -1)>t then return end
         v.quiet=t+(name=='select' and .056 or .105)
@@ -50,7 +56,7 @@ return function(api,C,glyph,cue)
         v={select=t-.5,ready={},effects={},quick=a.quick and t-1 or nil}
         if a.dead then v.died=t end
         if a.finalEnd>t then v.final=a.finalEnd-C.silence end
-        if a.coinEnd>t then v.coin=a.coinEnd-C.coinTime end
+        v.loss={}; v.count=0
         if a.cloneEnd>t then v.copy=a.cloneEnd-C.cloneTime end
         for i=2,#C.order do
             local key=C.order[i]
@@ -115,16 +121,14 @@ return function(api,C,glyph,cue)
         if a.cloneEnd==0 and old.cloneEnd>0 then
             v.gone=t; v.broken=event==cue.shatter
         end
-        if a.coinEnd>old.coinEnd then v.coin=t; v.tarnish=nil end
-        if a.coinEnd==0 and old.coinEnd>0 then
-            v.tarnish=t
-            if event==cue.gold then v.gold=t; sound('coin',.49,t) end
+        for _,id in ipairs({'left','right'}) do
+            if a[id]>=4 and old[id]~=a[id] then v.loss[id]={t=t,kind=a[id]}
+            elseif a[id]==1 then v.loss[id]=nil end
         end
-        if a.lockEnd>0 and old.lockEnd==0 then v.faded=nil; v.judge=nil; v.progress=nil; v.finish=nil end
-        if old.shot==0 and a.shot>0 then v.judge=t; sound('judgement',.65,t) end
-        if old.lockEnd>0 and a.lockEnd==0 then
+        if old.shot==0 and a.shot>0 then
+            v.faded=nil; v.finish=nil; v.judge=t; sound('judgement',.65,t)
+        elseif old.shot>0 and a.shot==0 then
             v.faded=t; v.spent=max(0,old.shot-1); v.finish=old.shot==6
-            v.progress=sat(1-(old.lockEnd-t)/C.lockTime)
         end
         if a.finalEnd>old.finalEnd then
             v.final=t; v.shut=nil
@@ -230,21 +234,24 @@ return function(api,C,glyph,cue)
         img('pupil',x,y+1,15*pupil,21*o,0,white,o)
         img('gleam',x-4,y-4,9,7,0,ivory,.85*o)
     end
-    local function center(t,x,y,reload,judge,final,coin,quick)
+    local function center(t,x,y,reload,judge,final,abyss,quick)
         img('boss',x,y,63)
-        local highest=max(judge,final,coin,quick)*(1-reload)
+        local highest=max(judge,final,abyss,quick)*(1-reload)
         img('cross',x,y,48*(1-highest*.49),51,0,white,1-highest)
         if reload>.99 then return end
         if judge>0 then
             img('skull',x,y,49,nil,0,white,judge*(1-reload))
-        elseif final>0 then
+        elseif final>0 and s.phase~=3 then
             eye(x,y,final*(1-reload),.75+.39*cos((t-v.final)*3.2))
             img('cracks',x,y,66,nil,0,red,fade(t,v.final,.72))
-        elseif coin>0 then
-            local turn=cos((t-v.coin)*5)
-            local w=max(4,51*abs(turn))
-            img(turn>0 and 'heads' or 'tails',x,y,w,51,0,v.tarnish and silver or white,coin*(1-reload))
-            img('gleam',x+w*.32,y-8,20,20,0,ivory,(1-abs(turn))*coin)
+        elseif abyss>0 then
+            if s.phase==3 then
+                img('dial',x,y,53,nil,0,white,1-reload)
+                img('shadow',x,y,52,nil,0,white,.87*(1-reload))
+                num(secs(s.eyeEnd-t),x,y,14,ivory,1-reload)
+            else
+                img('icon5',x,y,47,nil,0,ivory,abyss*(1-reload))
+            end
         elseif quick>0 then
             eye(x,y,quick*(1-reload),1-.88*fade(t,v.threat,.28))
         end
@@ -314,7 +321,7 @@ return function(api,C,glyph,cue)
         if s.ends>t then num(secs(s.ends-t),x,y+179,14,ivory,a)
         else text('RETURNING',x,y+179,11,silver,a) end
     end
-    local function mechanism(t,open,judge,final,coin,quick,progress,life,out)
+    local function mechanism(t,open,judge,final,abyss,quick,progress,life,out)
         local dt=t-(v.shot or -10)
         local recoil=dt>=.02 and fade(t,v.shot,.146) or 0
         local jolt=fade(t,v.dry,.1)+fade(t,v.effects.disarm,.18)+recoil
@@ -334,9 +341,9 @@ return function(api,C,glyph,cue)
         img('crown',x,y-108-life*4,50,45,0,white,.76+.24*life)
         img('bezel',x,y,size,nil,ring,dark and silver or white)
         img('ticks',x,y,size,nil,ring,white,(1-final)+final*sat((s.finalEnd-t)/C.silence))
-        local remain=s.coinEnd>t and (s.coinEnd-t)/C.coinTime or 0
+        local remain=s.phase==3 and sat((s.eyeEnd-t)/C.abyss.pull) or 0
         if remain>0 or final>0 then
-            local amount=final>0 and sat((s.finalEnd-t)/C.silence) or remain
+            local amount=remain>0 and remain or sat((s.finalEnd-t)/C.silence)
             for i=0,math.ceil(amount*60)-1 do
                 local theta=(i*6+ring)*rad
                 img('star',x+sin(theta)*size*.426,y-cos(theta)*size*.426,3.8,7.5,i*6+ring,final>0 and red or 0xffd17c,.96)
@@ -358,7 +365,7 @@ return function(api,C,glyph,cue)
                 local g=v.guide
                 img('loader',bx,by-(1-g)*12,169+12*(1-g),nil,r+9*(1-g),white,g*.94)
             end
-            center(t,bx,by,open,judge,final,coin,quick)
+            center(t,bx,by,open,judge,final,abyss,quick)
             if life>0 then img('cracks',x,y,180,nil,life*8,ivory,3*life*(1-life)) end
             img('pointer',x,y-85,30+quick*4,34,0,dark and 0xff4053 or white,1-life)
             local wave=fade(t,v.wave,.53)
@@ -367,20 +374,17 @@ return function(api,C,glyph,cue)
             local glint=max(fade(t,v.seated,.53),fade(t,v.glint,.39),fade(t,v.returned,.6))
             img('rimlight',x,y,size,nil,120-220*glint,white,glint)
             img('gleam',x-65+142*(1-glint),y-66,66,34,-25,white,glint)
-            local gold=fade(t,v.gold,.48)
-            img('bloom',x,y,180,nil,0,0xffb533,gold*.59)
-            img('gleam',x,y,137,53,0,ivory,gold)
             if final>0 then img('rimlight',x,y,size,nil,ring*2,red,final) end
         end
         if life>0 then watch(t,x,y,life,out) end
     end
     local marks={{25,47},{75,47},{42,78},{58,78},{50,13}}
     local function verdict(t,progress,judge)
-        local alpha=s.lockEnd>0 and 1 or fade(t,v.faded,v.finish and .64 or .32)
+        local alpha=s.shot>0 and 1 or fade(t,v.faded,v.finish and .64 or .32)
         if alpha<=0 then return end
         local x,y=106,-79
         local gone=1-alpha
-        local crossed=s.lockEnd>0 and max(0,s.shot-1) or v.spent
+        local crossed=s.shot>0 and max(0,s.shot-1) or v.spent
         img('shadow',x,y,180,185,0,white,.76*alpha)
         img('anatomy',x,y,158,nil,0,ivory,alpha)
         for i=1,5 do
@@ -397,11 +401,8 @@ return function(api,C,glyph,cue)
             img('bloom',x+136,y-14,125,nil,0,blood,alpha)
             img('skull',x+136,y-14,64,nil,0,ivory,alpha)
             text('!JUDGEMENT',x+136,y+32,15,ivory,alpha,147)
-        else
-            text('LOCK',x+88,y-15,11,ivory,alpha)
-            num(('%d%%'):format(floor(progress*100)),x+88,y+6,16,brass,alpha)
         end
-        if v.finish and s.lockEnd==0 then
+        if v.finish and s.shot==0 then
             for i=1,22 do
                 img('star',x+sin(i*4.9)*(23+gone*74),y+cos(i*3.1)*61-gone*(21+i*3),5,7,360*gone+i*10,
                     i%2==0 and silver or brass,alpha)
@@ -427,7 +428,8 @@ return function(api,C,glyph,cue)
         if a<.01 then return end
         local x=324
         local dy=travel(t)
-        local cd=max(0,(s.cd[key] or 0)-t)
+        local due,length=deadline(s,key)
+        local cd=max(0,due-t)
         local statusName=status(s,key,t,rag,silent)
         if not silent then
             if fade(t,v.miss,.8)>0 then statusName='NO TARGET'
@@ -466,7 +468,7 @@ return function(api,C,glyph,cue)
         a=a*rest*ease((t-v.select)/.085)
         if a<.01 then return end
         special(t,key,x,91,a)
-        local ratio=cd>0 and sat(1-cd/max(.01,C.cooldown[key])) or 1
+        local ratio=cd>0 and sat(1-cd/max(.01,length)) or 1
         box(x,143,156,2,black,a)
         box(x,143,156,1,silver,.44*a)
         box(x-78+78*ratio,143,156*ratio,1,cd>0 and red or brass,a)
@@ -495,7 +497,7 @@ return function(api,C,glyph,cue)
         text(s.live==0 and 'EMPTY' or 'REQUIEM',152,245,11,s.live==0 and 0xff7981 or brass,a,68)
         local y=219
         if s.finalEnd>t then y=row('icon7',0xf65067,s.finalEnd-t,y,a) end
-        if s.coinEnd>t then y=row('icon5',0xffd685,s.coinEnd-t,y,a) end
+        if s.phase>1 and s.eyeEnd>t then y=row('icon5',0xe8a68b,s.eyeEnd-t,y,a) end
         if s.cloneEnd>t then
             y=row(s.aim==0 and 'icon4' or 'duel',s.aim==2 and red or ivory,s.cloneEnd-t,y,a)
             num(tostring(s.hp),331,y-23,11,ivory,a)
@@ -509,6 +511,78 @@ return function(api,C,glyph,cue)
         if s.aim>0 and s.cloneEnd>t then
             img('shadow',41,59,48,nil,0,white,.94*a)
             img('duel',41,59,39,nil,0,s.aim==2 and 0xfa4053 or ivory,a)
+        end
+    end
+    local ids={'left','right'}
+    local function lids(x,y,r,f,squeeze,a)
+        local rise=r*.014*f
+        local h=r*(.06+.44*f)
+        for sign=-1,1,2 do
+            local angle=sign==1 and 180 or 0
+            img('arc',x,y+(rise+2)*sign,r+4,h,angle,black,a)
+            img('arc',x,y+rise*sign,r,h,angle,0xffbd8a,a)
+            img('arc',x,y+rise*sign,r,h,angle,0xffa66f,a*.55)
+        end
+        img('slit',x,y,r*.25*squeeze+3,r*.35*f+3,0,blood,f*a)
+        img('slit',x,y,r*.25*squeeze,r*.35*f,0,white,f*a)
+    end
+    local function eyes(t,a,judge)
+        for i,id in ipairs(ids) do
+            local x,y=110+(i==1 and -56 or 56),-15
+            if judge>0 then x=x+205; y=24 end
+            local mode=s[id]
+            local lost=v.loss[id]
+            if mode>0 and mode<4 then
+                local o=mode==1 and ease(1-(s.eyeEnd-t)/C.abyss.lock) or 1
+                img('shadow',x,y,83,52,0,white,a)
+                img('bloom',x,y,82,52,0,mode==3 and red or blood,a*(.36+.14*sin(t*6+i)))
+                lids(x,y,66,o,mode==2 and .53 or .98,a)
+                if mode==3 then img('gleam',x-4,y-5,16,nil,0,ivory,a) end
+            elseif lost then
+                local f=fade(t,lost.t,.61)
+                if f>0 then
+                    local col=lost.kind==5 and red or silver
+                    lids(x,y,66,fade(t,lost.t,.19),1,f*a)
+                    if lost.kind==5 then img('slash',x,y,52,nil,0,red,a*f) end
+                    for j=1,16 do
+                        img('star',x+sin(j*3.6)*(22+18*(1-f)),y-(1-f)*(8+j*2),3.7,5,j+t*234,col,a*f)
+                    end
+                else v.loss[id]=nil end
+            end
+        end
+    end
+    function M.seals(t,n,pulse)
+        if not v then return end
+        v.blank=n==6; v.count=v.blank and 0 or n
+        if pulse>0 then
+            v.struck=t; v.pulse=pulse
+            api.sound('latch',.29)
+        end
+    end
+    local function reticle(t,width,height)
+        local pulse=fade(t,v.struck,.66)
+        if s.phase~=1 and not v.blank and v.count==0 and pulse==0 then return end
+        ox,oy=width*.5,height*.5
+        if s.phase==1 then
+            local f=ease(1-(s.eyeEnd-t)/C.abyss.lock)
+            lids(0,0,99,f,1.2-.84*f,.82)
+        end
+        if not v.blank and v.count==0 and pulse==0 then return end
+        local n=v.count>0 and v.count or pulse>0 and v.pulse or 0
+        local a=(v.blank or v.count>0) and 1 or pulse
+        local ready=n==5 and pulse or 0
+        for i=1,5 do
+            local x,y=(i-3)*23,67-1.6*(i-3)^2
+            local glow=i==v.pulse and pulse or 0
+            local h=22+glow*10
+            img('shadow',x,y,35,nil,0,white,.75*a)
+            img('bloom',x,y,48,nil,0,red,(glow+.25*ready)*a)
+            img('seal',x,y,h,nil,glow*90,i<=n and (n==5 and 0xffcf78 or ivory) or silver,(i<=n and 1 or .35)*a)
+            if i<=n then img('slit',x,y,7,10,0,red,a) end
+        end
+        if ready>0 then
+            img('gleam',-60+120*(1-ready),63,75,31,0,ivory,ready)
+            text('!JUDGEMENT',0,91,12,ivory,ready,120)
         end
     end
     function M.draw(t,width,height,scale,left,top,rag,silent,phase,stamp,chatY,chatX,chatRight)
@@ -535,19 +609,20 @@ return function(api,C,glyph,cue)
         ox=mix(x,width*.5-110*k,life)
         oy=mix(y,height*.46-126*k,life)
         local final=v.final and ease((t-v.final)/.4)*(v.shut and fade(t,v.shut,v.snap and .105 or .55) or 1) or 0
-        local coin=v.coin and ease((t-v.coin)/.16)*(v.tarnish and fade(t,v.tarnish,.41) or fade(t,s.coinEnd,.22)) or 0
+        local abyss=s.phase>0 and 1 or 0
         local quick=v.quick and ease((t-v.quick)/.22) or fade(t,v.quickOff,.27)
         local judge=s.shot>0 and 1 or v.judge and fade(t,v.faded,.4) or 0
-        local progress=s.lockEnd>0 and sat(1-(s.lockEnd-t)/C.lockTime) or 0
+        local progress=s.shot>0 and 1 or 0
         local dim=(1-.48*open)*(1-.68*fade(t,v.final,1.35))
         if visible>0 then
             selector(t,C.order[s.choice],rag,silent,visible,dim,final)
             if not s.dead then strip(t,visible) end
         end
-        mechanism(t,open,judge,final,coin,quick,progress,life,s.dead and 1 or life)
+        mechanism(t,open,judge,final,abyss,quick,progress,life,s.dead and 1 or life)
         if visible>0 then
             aim(t,visible)
-            verdict(t,progress>0 and progress or v.progress or 0,judge)
+            verdict(t,1,judge)
+            eyes(t,visible,judge)
             local cut=fade(t,v.effects.disarm,.76)
             if cut>0 then
                 local dist=(1-cut)^2*37
@@ -559,6 +634,7 @@ return function(api,C,glyph,cue)
                 img('slash',311,-49,80,nil,0,red,min(1,cut*2)*(1-solid))
             end
         end
+        if not s.dead and not silent then reticle(t,width,height) end
     end
     return M
 end

@@ -13,13 +13,13 @@ local volume=setting('volume',.72,'Private HUD accents',0,1)
 local tracks={}
 local audio={}
 local fallback={select='buttons/lightswitch2.wav',latch='buttons/button17.wav',clock='buttons/button16.wav',
-    ready='buttons/button15.wav',whisper=C.cues.whisper,coin=C.cues.redirect,judgement='ambient/levels/citadel/weapon_disintegrate2.wav'}
+    ready='buttons/button15.wav',whisper=C.cues.whisper,judgement='ambient/levels/citadel/weapon_disintegrate2.wav'}
 local function preload()
     if art.bezel then return end
     for _,name in ipairs(file.Find('materials/'..folder..'*.png','GAME')) do
         art[name:sub(1,-5)]=Material(folder..name,'smooth mips')
     end
-    for _,key in ipairs({'select','latch','clock','ready','eye_open','eye_close','whisper','coin','judgement'}) do
+    for _,key in ipairs({'select','latch','clock','ready','eye_open','eye_close','whisper','judgement'}) do
         local path='schultz/mori/'..key..'.wav'
         if file.Exists('sound/'..path,'GAME') then audio[key]=path
         elseif fallback[key] and file.Exists('sound/'..fallback[key],'GAME') then audio[key]=fallback[key] end
@@ -62,6 +62,7 @@ function R.HUDState(s,event,shift)
     preload()
     renderer.push(CurTime(),s,event,shift)
 end
+function R.HUDMarks(n,pulse) renderer.seals(CurTime(),n,pulse) end
 function R.HUDThreat() renderer.threat(CurTime()) end
 function R.HUDClear()
     renderer.reset()

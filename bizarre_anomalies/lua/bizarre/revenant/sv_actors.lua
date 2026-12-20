@@ -1,7 +1,6 @@
 local S,R=BZ.Schultz,BZ.Revenant
 local C=R.C
 local up=Vector(0,0,1)
-local coins={}
 local function kill(e) if IsValid(e) then e:Remove() end end
 local function removeClone(s)
     local x=s.clone
@@ -9,14 +8,8 @@ local function removeClone(s)
     s.clone=nil
     kill(x.hat); kill(x.weapon); kill(x.entity); kill(x.rag)
 end
-local function removeCoin(s)
-    local x=s.coin
-    if not x then return end
-    s.coin=nil; coins[x.entity]=nil
-    kill(x.entity)
-end
 function R.ClearActors(s)
-    removeClone(s); removeCoin(s)
+    removeClone(s); R.StopEyes(s)
 end
 local function match(e,p)
     e:SetModel(p:GetModel())
@@ -238,93 +231,6 @@ function R.Confirmed(s,point,charged)
     echo(s,x,point,charged)
 end
 
-function R.Toss(s,t)
-    if s.coin then return false end
-    local p=s.p
-    local src,dir=S.Eyes(p),p:GetAimVector()
-    local dest=src+dir*50
-    local size=Vector(C.coinRadius,C.coinRadius,C.coinRadius)
-    local tr=util.TraceHull({start=src,endpos=dest,mins=-size,maxs=size,filter={p,s.gun,BZ.Body(p)},mask=MASK_SOLID})
-    if tr.Hit or tr.StartSolid then return false end
-    local e=ents.Create('bz_rev_coin')
-    if not IsValid(e) then return false end
-    e:SetPos(dest); e:Spawn()
-    local phys=e:GetPhysicsObject()
-    if not IsValid(phys) then kill(e); return false end
-    s.coin={entity=e,ends=t+C.coinTime}; coins[e]=s
-    phys:Wake(); phys:SetVelocity(dir*210+up*155+p:GetVelocity()); phys:AddAngleVelocity(Vector(390,65,125))
-    sound.Play(C.cues.toss,dest,68,124,.65)
-    return true
-end
-local redirecting=false
-function R.StrikeCoin(e,p,ammo,damage,w)
-    local s=coins[e]
-    if not s or redirecting or not S.Live(p) then return false end
-    local x=s.coin
-    if not x or x.used or CurTime()>=x.ends then return false end
-    if isnumber(ammo) then ammo=ammo>=0 and game.GetAmmoName(ammo) or nil end
-    if not hg.ammotypeshuy[ammo] and IsValid(w) and w:IsWeapon() and w.Primary then ammo=w.Primary.Ammo end
-    if not hg.ammotypeshuy[ammo] then return false end
-    local origin=e:GetPos()
-    local best
-    local list=p==s.p and player.GetAll() or {p}
-    local candidates={}
-    for _,q in ipairs(list) do
-        if q~=s.p and S.Live(q) and not S.Hidden(q) then
-            local pos=BZ.Body(q):WorldSpaceCenter()
-            candidates[#candidates+1]={q=q,pos=pos,d=pos:DistToSqr(origin)}
-        end
-    end
-    table.sort(candidates,function(a,b) return a.d<b.d end)
-    for _,v in ipairs(candidates) do
-        local tr=util.TraceLine({start=origin,endpos=v.pos,mask=MASK_SHOT,filter=e})
-        if not tr.StartSolid and (not tr.Hit or tr.Entity==BZ.Body(v.q)) then best=v.pos; break end
-    end
-    if not best then return false end
-    x.used=true; e.BZRedirected=true; e:SetNotSolid(true); e:SetNoDraw(true)
-    R.Sync(s,R.cue.gold)
-    sound.Play(C.cues.strike,origin,76,122,.86)
-    local fx=EffectData()
-    fx:SetOrigin(origin); fx:SetNormal(up); fx:SetScale(.5); fx:SetMagnitude(1); fx:SetRadius(2)
-    util.Effect('Sparks',fx,true,true)
-    -- Avoid nested lag compensation while the incoming trace is still active.
-    x.pending={p=p,w=IsValid(w) and w:IsWeapon() and w or S.Held(p),src=origin,pos=best,ammo=ammo,damage=damage}
-    return true
-end
-local function nearby(tr,p,w)
-    if not tr.StartPos or not tr.HitPos or tr.StartSolid then return end
-    local ray=tr.HitPos-tr.StartPos
-    local len=ray:LengthSqr()
-    if len<1 then return end
-    local best,fraction=nil,1
-    for e,s in pairs(coins) do
-        if IsValid(e) and not s.coin.used then
-            local offset=e:GetPos()-tr.StartPos
-            local f=offset:Dot(ray)/len
-            if f>0 and f<fraction and (offset-ray*f):LengthSqr()<=C.coinRadius^2 then
-                local test=util.TraceLine({start=tr.StartPos,endpos=e:GetPos(),filter={p,w,BZ.Body(p)},mask=MASK_SHOT})
-                if not test.StartSolid and (not test.Hit or test.Entity==e) then best,fraction=e,f end
-            end
-        end
-    end
-    return best
-end
--- Native PhysBullet deals damage before Hit, sometimes with the player as
--- inflictor and no ammo ID in DamageInfo. Retain the projectile metadata.
--- Only decorate live player shots while a coin exists. All other contacts
--- call the exact Hit implementation selected by the ammo profile.
-function R.PhysicalSetup(b)
-    if not next(coins) or not S.Live(b.Shooter) or not b.Hit then return end
-    local hit=b.Hit
-    b.Hit=function(obj,tr,...)
-        local e=tr.Entity
-        if coins[e] and (e.BZRedirected==true or R.StrikeCoin(e,obj.Shooter,obj.AmmoID,obj.Damage,obj.Inflictor)) then
-            obj:Die()
-            return
-        end
-        return hit(obj,tr,...)
-    end
-end
 function R.Contact(w,data)
     local tr=data.Trace
     local owner=R.owners[data.Attacker]
@@ -332,14 +238,6 @@ function R.Contact(w,data)
         owner.confirmed=tr.HitPos
     end
     if not tr then return end
-    local e=coins[tr.Entity] and tr.Entity or next(coins) and S.Live(data.Attacker) and nearby(tr,data.Attacker,w)
-    if e and not redirecting and R.StrikeCoin(e,data.Attacker,data.AmmoType,data.Damage,w) then
-        if owner and owner.firing and w==owner.gun then owner.confirmed=e:GetPos() end
-        -- sh_luabullets returns before its LagCompensation(false) on veto.
-        local p=data.Attacker
-        if IsValid(p) and p.LagCompensation and p:IsPlayer() then p:LagCompensation(false) end
-        return false
-    end
     if owner and owner.firing and w==owner.gun and owner.clone and tr.Entity==owner.clone.entity then
         R.CommandClone(owner,tr.Entity)
     end
@@ -378,23 +276,4 @@ function R.Actors(s,t)
             end
         end
     end
-    local c=s.coin
-    if not c then return end
-    if c.pending then
-        local z=c.pending
-        removeCoin(s)
-        if not S.Live(z.p) then return end
-        local filter={} -- the shooter must be hittable on a return
-        for other in pairs(coins) do filter[#filter+1]=other end
-        redirecting=true
-        local ok,err=pcall(R.Dispatch,z.p,IsValid(z.w) and z.w or z.p,z.src,z.pos,filter,z.ammo,z.damage)
-        redirecting=false
-        if not ok then ErrorNoHalt('[REVENANT] coin '..tostring(err)..'\n')
-        elseif err then
-            sound.Play(C.cues.redirect,z.src,75,105,.8)
-            local fx=EffectData()
-            fx:SetStart(z.src); fx:SetOrigin(z.src+(z.pos-z.src):GetNormalized()*math.min(80,z.pos:Distance(z.src)))
-            util.Effect('Tracer',fx,true,true)
-        end
-    elseif t>=c.ends or not IsValid(c.entity) then removeCoin(s); R.Sync(s) end
 end

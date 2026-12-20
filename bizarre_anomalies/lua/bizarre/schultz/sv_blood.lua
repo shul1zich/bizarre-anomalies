@@ -36,17 +36,33 @@ function S.ClearBlood(s)
     sight[s.p]=nil
     for q,m in pairs(marked) do
         m.owners[s.p]=nil
-        if not next(m.owners) then restore(m); marked[q]=nil end
+        if not next(m.owners) and not m.listener then restore(m); marked[q]=nil end
     end
     if not next(sight) then hook.Remove('SetupPlayerVisibility',visibility) end
 end
-local function treated(q,m)
+-- One hook per medical instance, shared with the persistent form II
+-- listener. The original form still spends its reveal exactly once.
+function S.TreatmentListener(q,callback)
+    local m=marked[q]
+    if not callback then
+        if not m then return end
+        m.listener=nil
+        if not next(m.owners) then restore(m); marked[q]=nil end
+        return
+    end
+    m=m or {owners={},watch=setmetatable({},{__mode='k'})}
+    marked[q]=m; m.listener=callback
+    S.ObserveMedicine(q,S.Held(q))
+end
+local function treated(q,m,continuous)
     if marked[q]~=m then return end
-    restore(m)
-    marked[q]=nil
+    if not m.listener then restore(m); marked[q]=nil end
     if not S.Live(q) then return end
+    if m.listener and not continuous then m.listener(q) end
     local untilTime=CurTime()+S.C.bloodTime
-    for p,s in pairs(m.owners) do
+    local owners=m.owners
+    m.owners={}
+    for p,s in pairs(owners) do
         if S.owners[p]==s and S.Live(p) then
             if not next(sight) then hook.Add('SetupPlayerVisibility',visibility,visible) end
             sight[p]=sight[p] or {}
@@ -82,7 +98,10 @@ function S.ObserveMedicine(q,w)
         if bag then
             local blood,amount=org.blood,values and values[1]
             local result=original(item)
-            if amount and values[1]<amount and org.blood>blood then treated(q,m) end
+            if amount and values[1]<amount and org.blood>blood then
+                treated(q,m,h.flowing)
+                h.flowing=true
+            elseif not amount or amount<=0 or not q:KeyDown(IN_ATTACK) then h.flowing=nil end
             return result
         end
         if target~=q and target~=BZ.Body(q) then return original(item,target,...) end

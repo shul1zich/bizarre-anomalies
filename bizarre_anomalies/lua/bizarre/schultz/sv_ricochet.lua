@@ -78,9 +78,6 @@ local function reflect(b,tr,remaining,speed)
     if t>=s.bullets[b] then return finish(b,'time') end
     local e=tr.Entity
     if s.reflection and IsValid(e) and e.BZDouble==s and BZ.Revenant.CommandClone(s,e) then return finish(b,"double") end
-    -- Physical damage is dispatched before Hit. A successful coin redirect
-    -- has already consumed this segment and queued its single continuation.
-    if IsValid(e) and e.BZRedirected==true then return finish(b,'redirect') end
     if IsValid(e) and (e.organism or e:IsPlayer() or e:IsNPC() or e:IsRagdoll()) then return finish(b,'organism') end
     if tr.HitSky or tr.AllSolid or tr.StartSolid or tr.MatType==MAT_SLOSH or tr.MatType==MAT_FLESH
         or not tr.HitWorld and not IsValid(e) then return finish(b,'surface') end

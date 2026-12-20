@@ -8,6 +8,8 @@ if SERVER then
     AddCSLuaFile('bizarre/revenant/cl_mori.lua')
     AddCSLuaFile('bizarre/revenant/cl_descent.lua')
     AddCSLuaFile('bizarre/revenant/cl_requiem.lua')
+    AddCSLuaFile('bizarre/revenant/cl_eyes.lua')
+    AddCSLuaFile('bizarre/revenant/cl_marks.lua')
     AddCSLuaFile('bizarre/revenant/cl_visions.lua')
     AddCSLuaFile('bizarre/cl_schultz.lua')
     AddCSLuaFile('bizarre/cl_revenant.lua')

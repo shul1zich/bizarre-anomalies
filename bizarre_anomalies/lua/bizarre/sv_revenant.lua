@@ -6,7 +6,7 @@ local function add(name,fn,priority)
     events[name]=true
     hook.Add(name,id,fn,priority)
 end
-for _,name in ipairs({'state','cycle','assist','return','aspect','warn','cut','visions'}) do util.AddNetworkString('bz_rev_'..name) end
+for _,name in ipairs({'state','cycle','assist','return','aspect','grip','cut','visions','marks','shade','aura','ash'}) do util.AddNetworkString('bz_rev_'..name) end
 
 function R.Personal(p,w)
     local s=R.owners[p]
@@ -23,7 +23,7 @@ function R.Sync(s,cue,shift)
         net.WriteUInt(s.mask,5)
         for i=2,#C.order do net.WriteFloat(s.cd[C.order[i]] or 0) end
         net.WriteFloat(s.clone and not s.clone.dead and s.clone.ends or 0)
-        net.WriteFloat(s.souls and s.souls.ends or 0)
+        net.WriteFloat(s.manual or 0)
         net.WriteUInt(s.souls and s.souls.index or 0,3)
         net.WriteUInt(s.serial or 0,8)
         local d=IsValid(s.gun) and s.gun.Drum or {}
@@ -31,7 +31,11 @@ function R.Sync(s,cue,shift)
         local x=s.clone
         net.WriteUInt(cue or 0,3)
         net.WriteUInt(shift or 0,3)
-        net.WriteFloat(s.coin and not s.coin.used and s.coin.ends or 0)
+        local a=s.eyes
+        net.WriteFloat(a and a.ends or 0)
+        net.WriteUInt(a and a.phase or 0,2)
+        net.WriteUInt(a and a[1] and a[1].state or 0,3)
+        net.WriteUInt(a and a[2] and a[2].state or 0,3)
         net.WriteFloat(s.finalEnd or 0)
         net.WriteUInt(x and x.aim or 0,2)
         net.WriteUInt(x and not x.dead and IsValid(x.entity) and math.Clamp(x.entity:Health(),0,127) or 0,7)
@@ -86,7 +90,7 @@ function R.Issue(s,drum)
     return true
 end
 function R.Use(s,key,t)
-    if s.death or s.souls or BZ.Suppressed(s.p) or not R.Personal(s.p,s.gun) or not S.Control(s.p,t) or t<(s.cd[key] or 0) then return false end
+    if s.death or s.souls or BZ.Suppressed(s.p) or not R.Personal(s.p,s.gun) or not S.Control(s.p,t) or key~='souls' and t<(s.cd[key] or 0) then return false end
     local org=s.p.organism
     if key=='quick' then
         if not R.Stance(s,t) then return false end
@@ -102,17 +106,18 @@ function R.Use(s,key,t)
         if not R.Disarm(s,t) then return false end
         s.cd.disarm=t+C.cooldown.disarm
     elseif key=='souls' then
-        if not R.Lock(s,t) then return false end
-    elseif key=='scapegoat' or key=='coin' or key=='final' then
+        return R.Judge(s,t)
+    elseif key=='abyss' then
+        return R.Seek(s,t)
+    elseif key=='scapegoat' or key=='final' then
         if key=='scapegoat' and not R.Scapegoat(s,t) then return false end
-        if key=='coin' and (org.rarmamputated and org.larmamputated or not R.Toss(s,t)) then return false end
         if key=='final' and not R.Final(s,t) then return false end
         s.cd[key]=t+C.cooldown[key]
     else return false end
     R.Sync(s)
     return true
 end
-for _,file in ipairs({'life','reaction','triple','actors','souls','suppression'}) do include('bizarre/revenant/sv_'..file..'.lua') end
+for _,file in ipairs({'life','reaction','triple','actors','eyes','marks','souls','suppression'}) do include('bizarre/revenant/sv_'..file..'.lua') end
 
 -- Selecting a slot and willing a return need consciousness, not working hands.
 function R.Conscious(s,t)
@@ -140,10 +145,8 @@ net.Receive('bz_rev_cycle',function(bits,p)
     local s=R.owners[p]
     local t=CurTime()
     if not s or bits~=1 or t<(s.nextCycle or 0) or not R.Conscious(s,t) then return end
-    if s.souls then
-        if s.souls.index then return end
-        R.Abort(s)
-    end
+    if s.souls then return end
+    if s.eyes and s.eyes.phase==1 then R.StopEyes(s) end
     s.nextCycle=t+.04
     s.choice=(s.choice-1+(net.ReadBool() and -1 or 1))%#C.order+1
     s.tap=nil
@@ -183,7 +186,9 @@ local function tick()
                 if s.verify then R.VerifySpawn(s,t) end
                 if not BZ.Suppressed(p) then R.Pain(s) end
                 if s.souls then R.SoulsTick(s,t) end
-                if s.coin or s.clone then R.Actors(s,t) end
+                if s.clone then R.Actors(s,t) end
+                if s.eyes then R.EyeTick(s,t) end
+                R.MarkTick(s,t)
                 local ready=control(s,t)
                 if s.useTick and engine.TickCount()>s.useTick then
                     local valid=ready and s.useBody==s.body and s.choice==s.useChoice
@@ -215,7 +220,8 @@ local function enable()
     add('HG_MovementCalc_2',R.GroundSpeed)
     add('PlayerUse',function(p,e)
         local s=R.owners[p]
-        if s and IsValid(e) and hgIsDoor(e) then
+        if s and IsValid(e) and (hgIsDoor(e) or s.choice==5 and not e:IsPlayer() and not e:IsRagdoll()) then
+            if s.eyes and s.eyes.phase==1 then R.StopEyes(s) end
             s.usedTick=engine.TickCount()
             s.useTick,s.useBody,s.tap=nil,nil,nil
         end
@@ -236,12 +242,13 @@ local function enable()
         if s and s.quick and not s.drawing and IsValid(w) and w:GetClass()~=S.C.hands then return true end
     end)
     add('PostEntityFireBullets',R.Contact,HOOK_HIGH or -1)
-    add('HG.Plugin.List[PhysBullet].Hooks[BulletPostSetup]',R.PhysicalSetup)
+    add('Should Fake Up',R.HoldBody,HOOK_HIGH or -1)
+    add('SetupPlayerVisibility',R.MarkPVS)
     add('HomigradDamage',R.Wound)
     add('PostEntityTakeDamage',R.SoulsDamage)
     add('KeyRelease',function(p,k)
         local s=R.owners[p]
-        if k==IN_USE and s and s.souls and not s.souls.index then R.Abort(s) end
+        if k==IN_USE and s and s.eyes and s.eyes.phase==1 then R.StopEyes(s) end
     end)
     add('PlayerDeath',R.Died)
     add('PlayerSilentDeath',R.Died)
@@ -282,6 +289,7 @@ function R.Remove(p)
     R.Abort(s)
     R.ClearActors(s)
     R.DropSource(s)
+    R.ClearMarks(s)
     R.ClearBombs(s)
     S.ClearBullets(s)
     R.Clean(s)
@@ -300,7 +308,7 @@ function R.Apply(p)
     if R.owners[p] or S.owners[p] or not S.Live(p) or not weapons.GetStored(C.base)
         or not hg.ammotypeshuy or not hg.ammotypeshuy[C.ammo] then return false end
     if not next(R.owners) then enable() end
-    local s={p=p,reflection=C.reflection,choice=1,mask=0,special=0,quick=false,cd={},bullets={},bombs={},ricochets=0,reasons={}}
+    local s={p=p,marks={},reflection=C.reflection,choice=1,mask=0,special=0,quick=false,cd={},bullets={},bombs={},ricochets=0,reasons={}}
     R.owners[p]=s
     if not R.Issue(s) then R.Remove(p); return false end
     R.Dress(s)
@@ -332,11 +340,14 @@ end)
 admin('status',function(p,s)
     if not s then return 'no SCHULTZ II' end
     local d=s.death
-    return ('cycle=%s remaining=%.2f slot=%s stance=%s reaction=%s drum=%s mask=%d bombs=%d pipe=%.2f ricochet=%.2f clone=%s coin=%s souls=%s final=%.2f suppressed=%s alive=%s observer=%s organism=%s otrub=%s hands=%s requiem=%s form2=%s'):format(
+    return ('cycle=%s remaining=%.2f slot=%s stance=%s reaction=%s drum=%s mask=%d bombs=%d pipe=%.2f ricochet=%.2f clone=%s eyes=%s souls=%s final=%.2f suppressed=%s alive=%s observer=%s organism=%s otrub=%s hands=%s requiem=%s form2=%s'):format(
         d and d.id or '-',d and math.max(0,d.ends-CurTime()) or 0,C.order[s.choice],tostring(s.quick),
         s.reaction or '-',s.drum,s.mask,#s.bombs,math.max(0,(s.cd.pipe or 0)-CurTime()),math.max(0,(s.cd.ricochet or 0)-CurTime()),
-        tostring(s.clone~=nil),tostring(s.coin~=nil),s.souls and s.souls.index or (s.souls and 'lock' or '-'),
-        math.max(0,(s.cd.final or 0)-CurTime()),tostring(BZ.Suppressed(s.p)))
+        tostring(s.clone~=nil),s.eyes and s.eyes.phase or '-',s.souls and s.souls.index or '-',
+        math.max(0,(s.cd.final or 0)-CurTime()),tostring(BZ.Suppressed(s.p)),
+        tostring(p:Alive()),tostring(p:GetObserverMode()),tostring(p.organism and p.organism.alive),
+        tostring(p.organism and p.organism.otrub),tostring(p:HasWeapon(S.C.hands)),tostring(R.Personal(p,s.gun)),
+        tostring(p:GetModel()=='models/skum/player/scurvy.mdl'))
 end)
 admin('compat',function(p)
     local classes=player.classList or {}
