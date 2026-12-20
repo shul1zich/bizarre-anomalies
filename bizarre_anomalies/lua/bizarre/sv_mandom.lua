@@ -561,7 +561,9 @@ end
 function M.Suppress(p)
     if session and session.owner==p then endSession(true) end
 end
+function M.TemporalBusy() return session~=nil end
 local function activate(p)
+    if BZ.TimeStop and BZ.TimeStop.Busy() then return false end
     if BZ.Suppressed and BZ.Suppressed(p) then return false end
     if BZ.Evade and BZ.Evade.IsCaptured and BZ.Evade.IsCaptured(p) then return false,'stylish evade capture' end
     local o=owners[p]; if not o then return false,'not owner' end

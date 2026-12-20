@@ -44,6 +44,7 @@ local function stopped(b,_,reason)
     b.bzReason=reason
 end
 function S.BulletTick(s,t)
+    if BZ.TimeStop and BZ.TimeStop.world then return end
     for b,deadline in pairs(s.bullets) do
         if b.Removed then removed(b)
         elseif t>=deadline then finish(b,'time') end

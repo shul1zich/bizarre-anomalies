@@ -21,6 +21,7 @@ function BZ.RegisterEvent(id,title,description,options,start,stop)
     if not isfunction(start) or not isfunction(stop) then return false end
     return register('event',id,title,{description=description,options=options,start=start,reset=stop})
 end
+if BZ.TimeStop then BZ.RegisterAnomaly('time_stop','14 — TIME STOP',BZ.TimeStop.Apply,BZ.TimeStop.Remove,BZ.TimeStop.Reset) end
 if BZ.Revenant then BZ.RegisterAnomaly('schultz_ii','13 — SCHULTZ II · THE REVENANT',BZ.Revenant.Apply,BZ.Revenant.Remove,BZ.Revenant.Reset) end
 if BZ.Schultz then BZ.RegisterAnomaly('schultz','12 — SCHULTZ',BZ.Schultz.Apply,BZ.Schultz.Remove,BZ.Schultz.Reset) end
 BZ.RegisterWeapon(BZ.ErasureConfig.Class,'10 — TIME ERASURE',BZ.Erasure.Give,BZ.Erasure.Reset)

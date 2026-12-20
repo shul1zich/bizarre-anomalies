@@ -389,6 +389,7 @@ local function update(r,now)
     return false
 end
 function W.PhysicsTick()
+    if BZ.TimeStop and BZ.TimeStop.world then return end
     if not next(W.throws) and #W.flights==0 then return end
     local now=CurTime()
     W.CheckThrows(now)

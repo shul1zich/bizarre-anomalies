@@ -97,7 +97,7 @@ local function tick()
     local reactive=false
     for p,s in pairs(S.owners) do
         if not S.Live(p) then S.Remove(p)
-        else
+        elseif not (BZ.TimeStop and BZ.TimeStop.Frozen(p)) then
             local org=p.organism
             if org.alive and not (BZ.Suppressed and BZ.Suppressed(p)) then org.analgesia=math.max(org.analgesia or 0,0.3) end
             S.InputTick(s,t)

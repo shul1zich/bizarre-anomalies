@@ -17,6 +17,10 @@ if SERVER then
     AddCSLuaFile('bizarre/schultz/cl_response.lua')
     AddCSLuaFile('bizarre/cl_schultz_hawk.lua')
     AddCSLuaFile('bizarre/sh_config.lua')
+    AddCSLuaFile('bizarre/sh_timestop.lua')
+    AddCSLuaFile('bizarre/cl_timestop.lua')
+    AddCSLuaFile('bizarre/timestop/cl_clock.lua')
+    AddCSLuaFile('bizarre/timestop/cl_wave.lua')
     AddCSLuaFile('bizarre/sh_wou.lua')
     AddCSLuaFile('bizarre/cl_wou.lua')
     AddCSLuaFile('bizarre/sh_evade.lua')
@@ -48,12 +52,14 @@ if SERVER then
     AddCSLuaFile('bizarre/cl_doors.lua')
 end
 include('bizarre/sh_config.lua')
+include('bizarre/sh_timestop.lua')
 include('bizarre/sh_wou.lua')
 include('bizarre/sh_schultz.lua')
 include('bizarre/sh_revenant.lua')
 include('bizarre/revenant/sh_actors.lua')
 if SERVER then
-    for _,root in ipairs({'materials/bizarre_anomalies/mori/','sound/schultz/mori/',
+    for _,root in ipairs({'materials/bizarre_anomalies/timestop/','sound/bizarre_anomalies/timestop/',
+        'materials/bizarre_anomalies/mori/','sound/schultz/mori/',
         'materials/bizarre_anomalies/requiem/','sound/schultz/requiem/'}) do
         for _,asset in ipairs(file.Find(root..'*','GAME')) do
             if asset:match('%.png$') or asset:match('%.wav$') then resource.AddFile(root..asset) end
@@ -96,6 +102,7 @@ if SERVER then
     include('bizarre/sv_wou.lua')
     include('bizarre/sv_schultz.lua')
     include('bizarre/sv_revenant.lua')
+    include('bizarre/sv_timestop.lua')
     include('bizarre/sv_admin.lua')
 else
     include('bizarre/cl_feedback.lua')
@@ -108,6 +115,7 @@ else
     include('bizarre/cl_wou.lua')
     include('bizarre/cl_schultz.lua')
     include('bizarre/cl_revenant.lua')
+    include('bizarre/cl_timestop.lua')
     include('bizarre/cl_voice.lua')
     include('bizarre/cl_doors.lua')
     include('bizarre/cl_hip.lua')

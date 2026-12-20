@@ -4,6 +4,7 @@ function W.Live(p)
 end
 
 function W.Forced(p,now)
+    if BZ.TimeStop and BZ.TimeStop.Frozen(p) then return true end
     return (W.displaced[p] or 0)>now or p:IsFrozen()
         or BZ.Mandom.IsProtected(p) or BZ.Mandom.IsProtected(BZ.Body(p))
         or BZ.Erasure.IsActive(p) or BZ.Erasure.IsAffected(p)

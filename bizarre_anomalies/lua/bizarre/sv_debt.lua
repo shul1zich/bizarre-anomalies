@@ -272,7 +272,9 @@ function D.Suppress(p)
         if #s.queue>0 then begin(p,s,p) else cooldown(p,s) end
     end
 end
+function D.TemporalBusy() for p in pairs(owners) do if locked(p) then return true end end; return false end
 function D.Activate(p)
+    if BZ.TimeStop and BZ.TimeStop.Busy() then return false end
     if BZ.Suppressed and BZ.Suppressed(p) then return false end
     if BZ.WOU and BZ.WOU.FateLocked and BZ.WOU.FateLocked(p) then return false end
     if BZ.Erasure and BZ.Erasure.IsActive(p) then return false end

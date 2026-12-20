@@ -381,7 +381,9 @@ finish=function(p,s,rewind,why)
     unbind()
     return true
 end
+function E.TemporalBusy() return next(sessions)~=nil or next(previews)~=nil end
 function E.Toggle(w)
+    if BZ.TimeStop and BZ.TimeStop.Busy() then return false end
     if not IsValid(w) then return false end
     if BZ.Suppressed and BZ.Suppressed(w:GetOwner()) then return false end
     local p=w:GetOwner(); if not IsValid(p) then return false end; local s=sessions[p]
@@ -461,6 +463,7 @@ local function startSkipCD(p)
     end)
 end
 local function canSkip(p,w)
+    if BZ.TimeStop and BZ.TimeStop.Busy() then return false end
     if BZ.Suppressed and BZ.Suppressed(p) then return false end
     return eligible(p) and grants[p]==w and p:GetActiveWeapon()==w and not affected[p]
         and not sessions[p] and (skipReady[p] or 0)<=CurTime()

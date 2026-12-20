@@ -178,10 +178,15 @@ local function tick()
     R.Expire(t)
     for p,s in pairs(R.owners) do
         if not IsValid(p) then R.Remove(p)
+        elseif not s.death and BZ.TimeStop and BZ.TimeStop.Frozen(p) then
+            if s.verify then R.VerifySpawn(s,t) end
         else
             R.BombTick(s,t)
             S.BulletTick(s,t)
-            if s.death then R.LifeTick(s,t)
+            if s.death then
+                R.LifeTick(s,t)
+                -- The technical Spawn hook can be vetoed by the gamemode.
+                if not s.death and BZ.TimeStop and BZ.TimeStop.world then BZ.TimeStop.world.fresh[p]=true end
             elseif S.Live(p) and not R.Blackout(s) then
                 if s.verify then R.VerifySpawn(s,t) end
                 if not BZ.Suppressed(p) then R.Pain(s) end

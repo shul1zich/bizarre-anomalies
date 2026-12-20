@@ -573,7 +573,9 @@ function E.Suppress(p)
     local s=running[p]
     if s then s.test=nil; finish(p,s) end
 end
+function E.TemporalBusy() return next(running)~=nil or next(captures)~=nil end
 function E.Activate(p)
+    if BZ.TimeStop and BZ.TimeStop.Busy() then return false end
     if BZ.Suppressed and BZ.Suppressed(p) then return false end
     local s=owners[p]; if not s or s.phase~=0 or not allowed(p) then return false end
     if not next(running) then if not startRunning() then return false end

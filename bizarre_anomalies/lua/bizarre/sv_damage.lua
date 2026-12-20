@@ -63,6 +63,7 @@ local function ensure()
     local mine
     mine=function(ent,dmg)
         if wrapper~=mine or not next(handlers) then return original(ent,dmg) end
+        if handlers.timestop and handlers.timestop(ent,dmg) then return true end
         if BZ.Revenant and next(BZ.Revenant.owners) and BZ.Revenant.OwnBlast(ent,dmg) then return true end
         if BZ.SuppressionActive and BZ.Suppressed(BZ.PlayerOfBody(ent)) then return original(ent,dmg) end
         if BZ.Mandom and BZ.Mandom.IsProtected(ent) then return true end

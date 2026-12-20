@@ -327,6 +327,7 @@ end
 
 local last
 function W.Tick()
+    if BZ.TimeStop and BZ.TimeStop.world then last=CurTime(); return end
     local now=CurTime()
     local dt=math.Clamp(now-last,0,C.Scan*2)
     last=now; W.scans=0

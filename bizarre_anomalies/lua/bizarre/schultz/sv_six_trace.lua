@@ -14,6 +14,7 @@ local function log(x,...)
 end
 
 local function expire()
+    if BZ.TimeStop and BZ.TimeStop.world then return end
     local t=CurTime()
     for w,x in pairs(pending) do
         if not IsValid(w) or t>=x.untilTime then S.EndSix(w,x.reason or 'no further segment observed') end

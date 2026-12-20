@@ -3,6 +3,7 @@ local function cancel(module,p)
     if module and module.Suppress then module.Suppress(p) end
 end
 R.RegisterSuppression('bizarre',function(p)
+    cancel(BZ.TimeStop,p)
     local s=R.owners[p]
     if s then
         R.EndSight(s); R.Cancel(s); R.Abort(s); R.ClearActors(s); R.ClearBombs(s); S.ClearBullets(s)
