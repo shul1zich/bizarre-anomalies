@@ -1,4 +1,4 @@
-# 15 · PARALLEL PARADOX
+# 15 · PARALLEL PARADOX REWORK · v0.16.0
 
 Сборка для плейтеста на основе main `699fa23`. Папку `bizarre_anomalies` поместите в `garrysmod/addons`. Обновите клиентские файлы и ресурсы вместе с сервером. Требуется Z-City. D4C из Z-Stands и SCAPEGOAT послужили ориентирами для движения, облика и обмена. Шесть коротких звуков и три текстуры созданы для PARALLEL PARADOX. Ставить Z-Stands не нужно.
 

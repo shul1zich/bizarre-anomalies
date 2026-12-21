@@ -1,4 +1,4 @@
-# Bizarre Anomalies · v0.15.0 — MEMENTO MORI
+# Bizarre Anomalies v0.16.0 — PARALLEL PARADOX REWORK
 
 Актуальные контрольные точки находятся в конце файла. Основа v0.15.0 — 794bcc0.
 
