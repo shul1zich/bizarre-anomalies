@@ -2,8 +2,8 @@ local P=BZ.Paradox
 local id='BZ.Parallel.FX'
 local fx={}
 local up=Vector(0,0,35)
-local spans={.65,P.C.fall,P.C.double.warning,P.C.invasion.fusion,.59,.32,.38}
-local lens,ink
+local spans={.65,P.C.fall,P.C.double.warning,P.C.invasion.fusion,.59,.32,.93,.8}
+local lens,ink,light
 local events=P.events
 local function smooth(v)
     v=math.Clamp(v,0,1)
@@ -36,8 +36,10 @@ end
 -- with opposing handedness and different phases along each articulated chain.
 local function bend(a,ent,side)
     if not IsValid(ent) or a.bones[ent] then return end
+    local count=math.min(ent:GetBoneCount() or 0,144)
+    if count==0 then return end
     local chain={}
-    for i=0,math.min(ent:GetBoneCount(),144)-1 do
+    for i=0,count-1 do
         local name=ent:GetBoneName(i) or ''
         local distal=name:find('Hand') or name:find('Finger') or name:find('Foot') or name:find('Toe')
         local joint=name:find('Arm') or name:find('Calf') or name:find('Thigh')
@@ -54,8 +56,8 @@ local function bend(a,ent,side)
             if m then
                 local v=m:GetTranslation()
                 local theta=(v.z-a.center.z)*.083+side*(4.9*t+c.phase*c.lead*4)
-                local k=smooth(t*(1+c.lead))
-                local r=side*(4+c.lead*19)*fold*(1-close)
+                local k=smooth((t*(1+c.lead)-.06)/.92)
+                local r=side*(2.5+c.lead*19)*fold*(1-close)
                 local drift=Vector(math.cos(theta)*r,math.sin(theta)*r,math.sin(theta*2)*r*.58)
                 m:SetTranslation(LerpVector(k,v,a.center)+drift)
                 local size=1-.96*close
@@ -100,11 +102,15 @@ local function finish()
         local done=age>=a.span or IsValid(a.owner) and not a.owner:Alive()
         if not a.e then
             local e=Entity(a.index)
-            if IsValid(e) and e:GetClass()==P.class then a.e=e end
+            if IsValid(e) and e:GetClass()==P.class and e:GetNWInt('BZ.PP.Serial')==a.serial then a.e=e end
         end
-        if not a.body then
+        if not a.body and a.bodyIndex>0 then
             local b=Entity(a.bodyIndex)
-            if IsValid(b) then a.body=b end
+            if IsValid(b) and (b:IsPlayer() or b:IsRagdoll()) then a.body=b end
+        end
+        if a.birth and IsValid(a.e) then
+            local pos=a.e:GetPos()
+            if a.pos:DistToSqr(pos)>64^2 then done=true else a.pos=pos end
         end
         if a.tied then
             local e=a.e
@@ -115,7 +121,7 @@ local function finish()
                     a.center=(e:WorldSpaceCenter()+a.body:WorldSpaceCenter())*.5
                     bend(a,e,1); bend(a,a.body,-1)
                 end
-            elseif age>.1 then done=true end
+            elseif age>.18 or a.center then done=true end
         end
         if done then free(table.remove(fx,i))
         elseif not a.tried and (IsValid(a.e) or age>.09 or a.model) then
@@ -130,11 +136,11 @@ local normal=Vector(.31,-.21,.927):GetNormalized()
 local function split(a,k)
     local e=a.ghost
     if not IsValid(e) then return end
-    local dispersal=a.birth and 1-k or a.fusion and math.sin(math.pi*k) or k
+    local dispersal=a.birth and (1-smooth(k)) or a.fusion and math.sin(math.pi*k) or smooth(k)
     local strength=math.sin(math.pi*k)
     local base=a.fusion and a.center and a.center-up or a.pos
     local dir=EyeAngles():Right()
-    local collapse=a.merge and (.74+.26*smooth(k)) or a.fusion and smooth((k-.55)/.45) or 0
+    local collapse=a.fusion and smooth((k-.43)/.5) or 0
     if collapse>0 then e:SetModelScale(math.max(.05,1-collapse),0) end
     local clipping=render.EnableClipping(true)
     local count=EyePos():DistToSqr(base)<520^2 and 8 or 4
@@ -158,6 +164,48 @@ local function split(a,k)
     end
     render.SetColorModulation(red,green,blue); render.SetBlend(blend)
     render.EnableClipping(clipping)
+end
+-- Two opposed folds thread the meshes together. Their projected widths
+-- die out at each end. The afterimage is only a thinning crease in space.
+local ivory=Color(255,249,245)
+local function seam(origin,k,after)
+    local axis=EyeAngles():Right()
+    local rise=after and (1-k)^2 or smooth((k-.09)/.73)
+    local aperture=after and .12+.65*smooth(k) or 1-smooth((k-.44)/.56)
+    if rise<=0 then return end
+    local width=after and 1.8 or 4.5
+    local near=EyePos():DistToSqr(origin)<660^2
+    local n=near and 18 or 9
+    render.SetMaterial(light)
+    for side=-1,1,2 do
+        render.StartBeam(n+1)
+        for i=0,n do
+            local u=i/n
+            local f=math.sin(u*math.pi)
+            local curl=math.sin(5.3*u+side*.51+k*3.1)
+            local offset=side*aperture*f*(13+5*curl)
+            local v=origin+up*((u-.5)*(2.25*aperture+.09))+axis*(offset+(u-.5)*aperture*17)
+            ivory.a=180*rise*f
+            render.AddBeam(v,.12+width*f*rise,u,ivory)
+        end
+        render.EndBeam()
+    end
+    -- Anamorphic glint at the intersection. No world light or screen flash.
+    ivory.a=206*rise
+    render.DrawSprite(origin,74*rise+7,7*rise+1,ivory)
+    render.DrawSprite(origin,8*rise+1,18+84*aperture,ivory)
+end
+local function whitening(a,k)
+    if not a.center then return end
+    local gain=smooth((k-.23)/.6)*(1-smooth((k-.91)/.09))
+    if gain<=0 then return end
+    local old=render.GetBlend()
+    render.MaterialOverride(ink)
+    render.SetBlend(.87*gain)
+    for ent in pairs(a.bones) do
+        if IsValid(ent) and (ent~=LocalPlayer() or ent:ShouldDrawLocalPlayer()) then ent:DrawModel() end
+    end
+    render.MaterialOverride(); render.SetBlend(old)
 end
 local function renderFX(depth,sky,sky3d)
     if depth or sky or sky3d then return end
@@ -184,27 +232,54 @@ local function renderFX(depth,sky,sky3d)
                     rag:DrawModel()
                     render.MaterialOverride(); render.SetBlend(blend)
                     render.PopCustomClipPlane(); render.PopCustomClipPlane(); render.EnableClipping(old)
-                else split(a,k) end
+                elseif a.merge then
+                    seam(origin,k,true)
+                elseif a.fusion then
+                    if k<.92 then split(a,k) end
+                    whitening(a,k)
+                    seam(origin,k,false)
+                else
+                    split(a,k)
+                end
             end
         end
     end
 end
-function P.Effect(kind,owner,index,body,pos,model)
+function P.Effect(kind,owner,index,body,pos,model,serial)
     local span=spans[kind]
     if not span or EyePos():DistToSqr(pos)>2400^2 then return end
-    if #fx>=10 then free(table.remove(fx,1)) end
+    -- Retire the matching birth or pull immediately, including when a
+    -- reused entity index already belongs to a different generation.
+    for i=#fx,1,-1 do
+        local old=fx[i]
+        if old.index==index and old.serial==serial and (old.tied or old.birth) then
+            free(table.remove(fx,i))
+        end
+    end
+    if #fx>=10 then
+        local oldest=1
+        for i,v in ipairs(fx) do if not v.fusion then oldest=i; break end end
+        free(table.remove(fx,oldest))
+    end
     lens=lens or Material('sprites/heatwave')
     ink=ink or Material('models/debug/debugwhite')
-    local a={owner=owner,index=index,bodyIndex=body,pos=pos,span=span,model=model,
+    if not light then
+        local base=Material('sprites/light_glow02_add'):GetTexture('$basetexture')
+        light=CreateMaterial('bz_parallel_seam','UnlitGeneric',{
+            ['$basetexture']=base and base:GetName() or 'sprites/physbeam',['$additive']='1',
+            ['$vertexalpha']='1',['$vertexcolor']='1',['$ignorez']='0',['$nocull']='1'
+        })
+    end
+    local a={owner=owner,index=index,serial=serial,bodyIndex=body,pos=pos,span=span,model=model,
         start=CurTime(),bones={},birth=kind==events.birth,warning=kind==events.warning,
         fusion=kind==events.fusion,merge=kind==events.merge,fall=kind==events.fall}
     a.tied=a.warning or a.fusion
-    a.tried=a.warning or a.fall
+    a.tried=a.warning or a.fall or a.merge
     local cue=P.sounds[kind]
     local e=Entity(index)
     if cue then
         local path='bizarre_anomalies/paradox/'..cue..'.wav'
-        if a.tied and IsValid(e) and e:GetClass()==P.class then a.patch=CreateSound(e,path) end
+        if a.tied and IsValid(e) and e:GetClass()==P.class and e:GetNWInt('BZ.PP.Serial')==serial then a.patch=CreateSound(e,path) end
         if a.patch then a.patch:PlayEx(.76,100) else sound.Play(path,pos+up,78,100,.66) end
     end
     if #fx==0 then

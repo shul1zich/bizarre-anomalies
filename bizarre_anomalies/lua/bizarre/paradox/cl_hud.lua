@@ -63,31 +63,42 @@ local function side(s,i,t,lang)
             selected and 255 or 217,selected and 235 or 187,255)
     end
     if a then
-        local left=a.left or a.ends-t
-        text(time(left)..'  ·  '..a.hp..' HP',label,-57,col)
+        local accent=a.inv and rose or col
+        local status=a.inv and lang.chase or P.orders[a.order] or lang.idle
+        if a.frozen then status=lang.paused
+        elseif a.warn>t then status=a.inv and lang.fusion or lang.warning
+        elseif a.blocked then status=lang.noPath
+        elseif a.echo then status=lang.echo end
+        text(a.inv and lang.immortal or a.hp..' HP',label,-57,accent)
         line(label-42,-45,84,ink,4)
-        line(label-42,-45,84*a.hp/P.C.double.hp,col,3)
-        text(a.frozen and lang.paused or a.warn>t and lang.warning or a.echo and lang.echo or P.orders[a.order] or lang.idle,label,-29,col)
-        if s.focus==i then text('◆',label,-77,rose) end
+        line(label-42,-45,a.inv and 84 or 84*a.hp/P.C.double.hp,accent,3)
+        text(status,label,-29,accent)
+        text(a.inv and '∞' or s.focus==i and '◆  0'..i or '0'..i,label,-79,accent,2)
     else
-        local cd=s.charges[i]-t
-        text(cd>0 and time(cd) or lang.ready,label,-43,cd>0 and violet or cream)
+        text('0'..i,label,-70,faint)
+        text(lang.free,label,-44,cream)
     end
 end
 function P.DrawHUD(s,lang,t)
     layout()
-    local spent=s.spent or not s.enabled
+    local spent=s.save>t or s.suppressed
     picture('dial',0,-76,164,spent and 56 or 205)
     side(s,1,t,lang)
     side(s,2,t,lang)
     picture('origin',0,-75,124,255,false,255,spent and 177 or 255,spent and 184 or 255)
-    local alive=s.slots[1] or s.slots[2]
-    local chance=not s.enabled and lang.none or s.spent and lang.spent or alive and lang.ready or lang.empty
-    text('SECOND CHANCE  ·  '..chance,0,-169,spent and rose or alive and cream or violet)
-    local a=s.slots[3]
-    if a then
-        local fuse=a.warn-t
-        local value=a.frozen and lang.paused or fuse>0 and lang.fusion..'  '..time(fuse) or time(a.ends-t)..'  ·  '..a.hp..' HP'
+    local hunter,alive,count=nil,false,0
+    for j=1,2 do
+        local x=s.slots[j]
+        if not x then count=count+1 elseif x.inv then hunter=x else alive=true end
+    end
+    local cd=math.max(0,math.ceil(s.save-t))
+    local chance=s.suppressed and lang.lock or cd>0 and string.format('%d:%02d',math.floor(cd/60),cd%60)
+        or alive and lang.ready or lang.empty
+    text('LAST CHANCE  ·  '..chance,0,-169,spent and rose or alive and cream or violet)
+    if hunter then
+        local fuse=hunter.warn-t
+        local value=hunter.frozen and lang.paused or fuse>0 and lang.fusion..'  '..time(fuse)
+            or hunter.blocked and lang.noPath or lang.immortal
         text('INVASION    '..value,0,-195,fuse>0 and cream or rose,2)
     end
     draw.NoTexture()
@@ -96,20 +107,19 @@ function P.DrawHUD(s,lang,t)
     line(-162,56,324,violet)
     local i=s.choice
     local rest=i==1 and s.invasion-t or i==3 and s.swap-t or 0
-    local count=0
-    for j=1,2 do if not s.slots[j] and s.charges[j]<=t then count=count+1 end end
-    local value=i==2 and (count..' / 2') or rest>0 and time(rest) or lang.ready
+    local value=i==2 and (lang.free..'  '..count..' / 2') or i==1 and hunter and lang.cancel
+        or rest>0 and time(rest) or i==3 and not alive and lang.empty or i==1 and count==0 and lang.busy or lang.ready
     local flash=math.Clamp(1-(t-s.changed)/.18,0,1)
     text(P.names[i],0,6+flash*4,flash>.5 and rose or cream,3)
     text(s.suppressed and lang.lock or (s.untilMsg or 0)>t and lang[s.msg] or value,0,36,rose,2)
-    for j=1,3 do
+    if (s.untilMsg or 0)<=t then for j=1,3 do
         local hue=j==i and cream or faint
         line(-135+(j-1)*21,35,16,hue,j==i and 3 or 1)
         line(119-(j-1)*21,35,16,hue,j==i and 3 or 1)
-    end
+    end end
     P.OrderHint(s,lang,k)
     local key=BZ.Body(LocalPlayer())==LocalPlayer() and 'E' or 'E ×2'
     text('ALT + ↕  '..lang.wheel,-131,75,cream)
-    text(key..'  '..lang.use,-14,75,cream)
+    text(key..'  '..(i==1 and hunter and lang.cancel or lang.use),-14,75,cream)
     text('ALT + '..key..'  '..lang.redirect,117,75,cream)
 end

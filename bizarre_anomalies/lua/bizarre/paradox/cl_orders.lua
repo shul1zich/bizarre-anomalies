@@ -4,14 +4,14 @@ local P=BZ.Paradox
 local ring,point,held,back
 local id='BZ.Parallel.Orders'
 local ink,edge,rose,cream=Color(22,14,35,244),Color(149,119,189),Color(242,164,193),Color(250,229,199)
-local function send(slot,index,action)
+local function send(item,action)
     net.Start('bz_pp_order')
-    net.WriteUInt(slot,2); net.WriteUInt(index,16); net.WriteUInt(action,3)
+    net.WriteUInt(item.slot,2); net.WriteUInt(item.index,16); net.WriteUInt(item.serial,16); net.WriteUInt(action,4)
     net.SendToServer()
 end
 local function current(s,item)
     local x=s.slots[item.slot]
-    return not s.suppressed and x and x.id==item.index and x.ends>CurTime()
+    return not s.suppressed and x and x.id==item.index and x.serial==item.serial
 end
 local function clear()
     if IsValid(ring) then ring:Remove() end
@@ -20,7 +20,8 @@ end
 local function open(s,slot,lang)
     local pane=vgui.Create('DPanel')
     ring=pane
-    local entry={slot=slot,index=s.slots[slot].id}
+    local entry={slot=slot,index=s.slots[slot].id,serial=s.slots[slot].serial}
+    local inv=s.slots[slot].inv
     local k=math.Clamp(math.min(ScrH()/960,ScrW()/1320),.64,1.35)
     local r=math.floor(227*k)
     local middle=TEXT_ALIGN_CENTER
@@ -46,8 +47,16 @@ local function open(s,slot,lang)
         end
         slices[i]=item
     end
+    local barY=inv and r*.14 or r*1.08
     local function hover()
         local x,y=gui.MouseX()-cx,gui.MouseY()-cy
+        if y>=barY and y<=barY+r*.22 then
+            if inv and math.abs(x)<r*.7 then return P.dismiss end
+            if not inv and math.abs(x)>.025*r and math.abs(x)<r*.91 then
+                return x<0 and P.replace or P.dismiss
+            end
+        end
+        if inv then return end
         local dist=x*x+y*y
         if dist<(r*.43)^2 or dist>(r*1.35)^2 then return end
         return math.floor((math.atan2(x,-y)+span*.5)/span)%6+1
@@ -58,6 +67,19 @@ local function open(s,slot,lang)
         local hot=hover()
         local x=s.slots[entry.slot]
         self:SetAlpha(255*math.min(1,(RealTime()-birth)*9))
+        local function button(dx,w,action,label)
+            draw.RoundedBox(6,cx+dx-w/2,cy+barY,w,r*.22,hot==action and selected or ink)
+            draw.SimpleText(label,'PP.Caption',cx+dx,cy+barY+r*.11,action==P.dismiss and rose or cream,middle,middle)
+        end
+        if inv then
+            draw.RoundedBox(9,cx-r*.78,cy-r*.44,r*1.56,r*.93,ink)
+            draw.SimpleText('PARALLEL INVASION','PP.Order',cx,cy-r*.26,cream,middle,middle)
+            draw.SimpleText(lang.immortal..'   /   '..lang.back,'PP.Caption',cx,cy-r*.05,edge,middle,middle)
+            button(0,r*1.4,P.dismiss,lang.hunt)
+            return
+        end
+        button(-r*.47,r*.88,P.replace,lang.replace)
+        button(r*.47,r*.88,P.dismiss,lang.remove)
         draw.NoTexture()
         for i,item in ipairs(slices) do
             surface.SetDrawColor(hot==i and selected or ink)
@@ -70,7 +92,7 @@ local function open(s,slot,lang)
         end
         draw.RoundedBox(r*.41,cx-r*.45,cy-r*.45,r*.9,r*.9,ink)
         draw.SimpleText('DEAD DOUBLE  /  '..entry.slot,'PP.Caption',cx,cy-29*k,rose,middle,middle)
-        draw.SimpleText(hot and lang.ordersHelp[hot] or P.orders[x.order],'PP.Order',cx,cy,cream,middle,middle)
+        draw.SimpleText(hot==P.replace and lang.replace or hot==P.dismiss and lang.remove or hot and lang.ordersHelp[hot] or P.orders[x.order],'PP.Caption',cx,cy,cream,middle,middle)
         draw.SimpleText(lang.back,'PP.Caption',cx,cy+29*k,edge,middle,middle)
     end
     function pane:OnMousePressed(key)
@@ -80,7 +102,7 @@ local function open(s,slot,lang)
         if not act or key~=MOUSE_LEFT or not current(s,entry) then return end
         if act>=3 and act<=5 then
             entry.action=act; point=entry
-        else send(entry.slot,entry.index,act) end
+        else send(entry,act) end
     end
 end
 function P.OrderInput(s,lang)
@@ -95,7 +117,7 @@ function P.OrderInput(s,lang)
     if IsValid(ring) or vgui.CursorVisible() then return end
     if point then
         if close then clear()
-        elseif click then send(point.slot,point.index,point.action); clear() end
+        elseif click then send(point,point.action); clear() end
     elseif click and s.aim and s.aim>0 and s.slots[s.aim] then open(s,s.aim,lang) end
 end
 function P.OrderHint(s,lang,k)

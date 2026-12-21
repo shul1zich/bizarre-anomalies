@@ -19,7 +19,7 @@ function P.SpawnPoint(p)
     for _,offset in ipairs({0,52,-52,98,-98,160}) do
         local dir=Angle(0,p:EyeAngles().y+offset,0):Forward()
         local pos=ground(origin+dir*72,filter,32,74)
-        if pos and not solid(pos,P.mins,P.maxs,filter) then
+        if pos and not solid(pos,P.mins,P.maxs,filter) and P.OnMesh(pos) then
             local tr=util.TraceHull({start=body:WorldSpaceCenter(),endpos=pos+up*35,filter=filter,
                 mins=Vector(-12,-12,-12),maxs=Vector(12,12,12),mask=MASK_PLAYERSOLID})
             if not tr.Hit and not tr.StartSolid then return pos end
@@ -47,7 +47,7 @@ function P.Aim(p,order)
 end
 function P.SwapPlan(s,x,save)
     local p=s.p
-    if not x or x.slot==3 or x.dead or not IsValid(x.e) or x.hp<=0 or x.ends<=CurTime() or BZ.TimeStop.world or BZ.Mandom.TemporalBusy() or p:InVehicle() then return end
+    if not x or x.inv or x.dead or not IsValid(x.e) or x.hp<=0 or BZ.TimeStop.world or BZ.Mandom.TemporalBusy() or p:InVehicle() then return end
     local body=BZ.Body(p)
     local filter={p,body,x.e}
     local rag=body~=p
@@ -56,9 +56,12 @@ function P.SwapPlan(s,x,save)
     local from=body:GetPos()
     local dest=x.e:GetPos()
     local source=rag and ground(from,filter,8,66) or from
-    if not source or not ground(source,filter,3,14) or not ground(dest,filter,3,14)
-        or solid(source,P.mins,P.maxs,filter) or solid(dest,P.mins,P.maxs,filter) then return end
-    if source:DistToSqr(dest)<34^2 then return end
+    if not ground(dest,filter,3,14) or solid(dest,P.mins,P.maxs,filter) then return end
+    if save then
+        -- Nothing travels back on LAST CHANCE. Only the exit must fit.
+        source=source or from
+    elseif not source or not ground(source,filter,3,14) or solid(source,P.mins,P.maxs,filter)
+        or source:DistToSqr(dest)<34^2 then return end
     local plan={old=source,to=dest,view=p:EyeAngles(),seq=p:GetSequence(),cycle=p:GetCycle(),rag=rag}
     if rag then
         if constraint.HasConstraints(body) then return end
@@ -103,7 +106,7 @@ function P.Exchange(s,x,plan,t,save)
     if not save and EF_NOINTERP and not e:IsEffectActive(EF_NOINTERP) then
         e:AddEffects(EF_NOINTERP); x.cut=t+.12
     end
-    e:SetPos(plan.old)
+    if not save then e:SetPos(plan.old) else e:SetNotSolid(true) end
     if plan.parts then
         for _,part in ipairs(plan.parts) do part.ph:SetPos(part.to); part.ph:Wake() end
     end

@@ -15,7 +15,7 @@ local function halos()
     for i,x in pairs(s.slots) do
         local e=Entity(x.id)
         x.e=IsValid(e) and e:GetClass()==P.class and e:GetNWEntity('BZ.PP.Master')==p
-            and e:GetNWInt('BZ.PP.Slot')==i and e or nil
+            and e:GetNWInt('BZ.PP.Slot')==i and e:GetNWInt('BZ.PP.Serial')==x.serial and e or nil
     end
     for idx,mark in pairs(s.marks) do
         local q=Entity(idx)
@@ -31,11 +31,11 @@ local function halos()
         local m=b and body:GetBoneMatrix(b)
         src=m and m:GetTranslation() or body:WorldSpaceCenter()
     end
-    s.aim=P.Select(s.slots,src,p:EyeAngles():Forward())
+    s.aim=P.Select(s.slots,src,p:EyeAngles():Forward(),true)
     for i,x in pairs(s.slots) do
         if x.e then
             local selected=i==s.aim
-            halo.Add({x.e},selected and bright or i==3 and rose or violet,1.3,1.3,selected and 3 or 1,true,true)
+            halo.Add({x.e},selected and bright or x.inv and rose or violet,1.3,1.3,selected and 3 or 1,true,true)
         end
     end
 end
@@ -67,19 +67,19 @@ net.Receive('bz_pp_state',function()
     local choice=net.ReadUInt(2)
     if s.choice~=choice then s.changed=t; s.untilMsg=0 end
     s.choice=choice; s.focus=net.ReadUInt(2)
-    s.enabled=net.ReadBool(); s.spent=net.ReadBool(); s.suppressed=net.ReadBool()
+    s.save=net.ReadFloat(); s.suppressed=net.ReadBool()
     s.invasion=net.ReadFloat(); s.swap=net.ReadFloat()
-    s.charges={net.ReadFloat(),net.ReadFloat()}
     local msg=net.ReadString()
     if msg~='' then s.msg=msg; s.untilMsg=t+1.1 end
-    for i=1,3 do
+    for i=1,2 do
         local before=s.slots[i]
         if net.ReadBool() then
             local idx=net.ReadUInt(16)
-            local a=before and before.id==idx and before or {start=t,id=idx}
-            a.ends=net.ReadFloat(); a.hp=net.ReadUInt(12)
+            local serial=net.ReadUInt(16)
+            local a=before and before.id==idx and before.serial==serial and before or {start=t,id=idx,serial=serial}
+            a.inv=net.ReadBool(); a.hp=net.ReadUInt(12)
+            a.blocked=net.ReadBool()
             a.order=net.ReadUInt(3); a.echo=net.ReadBool(); a.warn=net.ReadFloat(); a.frozen=net.ReadBool()
-            a.left=a.frozen and (a.left or a.ends-t) or nil
             s.slots[i]=a; s.broken[i]=nil
         else
             if before then s.broken[i]=t end
@@ -110,15 +110,16 @@ net.Receive('bz_pp_fx',function()
     local slot=net.ReadUInt(2)
     local owner=net.ReadEntity()
     local e=net.ReadUInt(16)
+    local serial=net.ReadUInt(16)
     local body=net.ReadUInt(16)
     local pos=net.ReadVector()
     if state and owner==LocalPlayer() then
         if event==P.events.explode then state.broken[slot]=CurTime() end
     end
     local model
-    if event==P.events.breakup or event==P.events.merge or event==P.events.explode then
+    if event==P.events.dismiss or event==P.events.breakup or event==P.events.explode then
         model={path=net.ReadString(),skin=net.ReadUInt(10),yaw=net.ReadFloat(),seq=net.ReadUInt(16),cycle=net.ReadFloat()}
     end
-    P.Effect(event,owner,e,body,pos,model)
+    P.Effect(event,owner,e,body,pos,model,serial)
 end)
 for _,h in ipairs({'ShutDown','PreCleanupMap','OnReloaded'}) do hook.Add(h,id,P.Reset) end

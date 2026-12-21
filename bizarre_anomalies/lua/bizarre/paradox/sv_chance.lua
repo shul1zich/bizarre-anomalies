@@ -2,10 +2,15 @@
 -- protected or redirected hits must reach their final recipient first.
 local P,C=BZ.Paradox,BZ.Paradox.C
 local active={}
-P.spent={}
+P.cooldown={}
 function P.CanSave(s)
-    return C.secondChance and not P.spent[s.p] and not BZ.Suppressed(s.p)
-        and not P.Protected(s.p) and not s.clearing and (s.slots[1] or s.slots[2])~=nil
+    if s.clearing or s.removed or CurTime()<(P.cooldown[s.p] or 0)
+        or BZ.Suppressed(s.p) or P.Protected(s.p) then return false end
+    for i=1,2 do
+        local x=s.slots[i]
+        if x and not x.inv and not x.dead and x.hp>0 and IsValid(x.e) then return true end
+    end
+    return false
 end
 
 -- Keep references to existing wound/organ tables. Copying an entire player
@@ -31,6 +36,16 @@ local function beforeHit(o)
         end
     end
 end
+-- Roll back only the intercepted hit, then settle the cost from a fixed
+-- pre-hit balance. Z-City may still write to the organism after HomigradDamage.
+local function settle(ctx)
+    local p=ctx.s.p
+    ctx.undo()
+    ctx.org.blood=math.max(0,ctx.blood-C.lastChance.blood)
+    p:SetHealth(p:GetMaxHealth())
+    ctx.org.health=p:Health()
+    p.fullsend=true
+end
 local function sacrifice(ctx)
     local s=ctx.s
     local p=s.p
@@ -38,16 +53,16 @@ local function sacrifice(ctx)
     local t=CurTime()
     for i=1,2 do
         local x=s.slots[i]
-        if x and x.ends>t then
+        if x and not x.inv then
             local plan=P.SwapPlan(s,x,true)
-            if plan then
-                P.spent[p]=true
+            if plan and P.Exchange(s,x,plan,t,true) then
                 ctx.saved=true
-                ctx.undo()
+                P.cooldown[p]=t+C.lastChance.cooldown
                 ctx.d:SetDamage(0); ctx.d:SetDamageForce(vector_origin)
-                P.Exchange(s,x,plan,t,true)
+                -- Cancel the acute trauma before native Org Think Call. Apply
+                -- the blood debt only once, after the native hook returns.
+                if active[p]==ctx then ctx.undo() else settle(ctx) end
                 P.Destroy(x,'sacrifice')
-                p.fullsend=true
                 return true
             end
         end
@@ -64,22 +79,28 @@ function P.Confirm(p,d)
     if ctx.brain<.7 and (ctx.org.brain or 0)>=.7 and not p:IsBerserk() then sacrifice(ctx) end
 end
 function P.Intercept(native,e,d)
+    -- NextBot does not reliably call the Lua OnTakeDamage of base_anim.
+    -- Route these entities once, after time/other protections, before Source
+    -- subtracts HP, pushes them with blast force or spawns an NPC corpse.
+    if e.BZParallel then
+        P.Hurt(e.BZParallel,d)
+        d:SetDamage(0); d:SetDamageForce(vector_origin)
+        return true
+    end
     local p=BZ.PlayerOfBody(e)
     local s=P.owners[p]
     if not s or e~=BZ.Body(p) or active[p] or not P.CanSave(s) or d:GetDamage()<=0
-        or not BZ.Schultz.Live(p) or not p.organism.alive or p.organism.godmode or p:HasGodMode() then
+        or not BZ.Schultz.Live(p) or not p.organism.alive or not isnumber(p.organism.blood) or p.organism.godmode or p:HasGodMode() then
         return native(e,d)
     end
     local o=p.organism
-    local ctx={s=s,org=o,d=d,brain=o.brain or 0,undo=beforeHit(o)}
+    local ctx={s=s,org=o,blood=o.blood,d=d,brain=o.brain or 0,undo=beforeHit(o)}
     active[p]=ctx
     local ok,result=pcall(native,e,d)
     active[p]=nil
+    if ctx.saved and IsValid(p) and p.organism==o and p:Alive() then settle(ctx) end
     if not ok then error(result,0) end
-    if ctx.saved then
-        if p.organism==o and p:Alive() then ctx.undo(); p.fullsend=true end
-        return true
-    end
+    if ctx.saved then return true end
     -- Only a hit actually passed to engine HP can be lethal by HP.
     if not result and e==p and p:Alive() and d:GetDamage()>=p:Health() and p:Health()>0 and sacrifice(ctx) then return true end
     return result
@@ -90,5 +111,5 @@ end
 function P.TestSave(s)
     if not P.CanSave(s) then return false end
     local org=s.p.organism
-    return sacrifice({s=s,org=org,d=DamageInfo(),undo=beforeHit(org)})
+    return sacrifice({s=s,org=org,blood=org.blood,d=DamageInfo(),undo=beforeHit(org)})
 end

@@ -11,9 +11,9 @@ function P.Retarget(x,target,order,point)
     releasePose(x)
     x.order=order or (target and O.HUNT or O.MIMIC)
     x.target=target; x.point=point; x.warn=nil
-    x.identity=nil; x.carry=nil; x.escape=nil; x.escapeFrom=nil; x.low=nil; x.aimPitch=nil
+    x.identity=nil; x.carry=nil; x.escape=nil; x.escapeFrom=nil; x.leg=nil; x.low=nil; x.aimPitch=nil
     x.firing=nil; x.burst=nil; x.reload=nil; x.nextShot=nil; x.rounds=0; x.sight=nil
-    x.glance=0; x.visual=0; x.loadout=nil
+    x.glance=0; x.visual=0; x.loadout=nil; x.followCheck=nil
     P.ClearPath(x)
     if IsValid(x.e) then
         x.e:SetNWFloat('BZ.PP.Fuse',0)
@@ -91,6 +91,7 @@ end
 local function cue(x,reload,duration)
     net.Start('bz_pp_fire')
     net.WriteEntity(x.e); net.WriteBool(reload); net.WriteFloat(duration)
+    net.WriteUInt(x.serial,16)
     if not reload then net.WriteString(x.report) end
     net.SendPAS(x.e:GetPos())
 end
@@ -134,7 +135,7 @@ function P.Continue(x,c,t)
     P.Retarget(x,nil)
     x.carry=c; x.identity=t+P.C.swap.identity
     local e=x.e
-    x.velocity=c.velocity; x.low=c.low; x.crouch=c.low and 1 or 0
+    x.velocity=c.velocity; x.low=c.low; x.face=c.view.y; x.crouch=c.low and 1 or 0
     x.escapeYaw=c.velocity:Length2D()>1 and c.velocity:Angle().y or c.view.y
     x.escapeFrom=e:GetPos()-c.velocity:GetNormalized()*165
     x.base=c.view.y; x.aimPitch=-c.view.p; x.tilt=x.aimPitch; x.turn=0
@@ -154,6 +155,7 @@ function P.Continue(x,c,t)
         end
         e:ResetSequence(c.seq); e:SetCycle(c.cycle); e:SetPlaybackRate(c.pace)
     else P.Rest(x,0,x.base,x.aimPitch,true) end
+    if c.velocity:Length2D()>6 then e.loco:SetVelocity(c.velocity) end
     if c.reload and x.gun then
         x.nextShot=t+c.reload
         cue(x,true,math.min(3.8,c.reload))
@@ -167,7 +169,7 @@ local function echo(x,t,dt)
         x.firing=nil; x.s.dirty=true; x.glance=0
         x.e:SetNWBool('BZ.PP.Aiming',false)
         if c.velocity:Length2D()>45 then
-            x.escape=t+math.Rand(2.4,4.4); x.point=P.Cover(x,t)
+            x.escape=t+math.Rand(2.4,4.4); x.point=P.Cover(x,false)
             P.ClearPath(x)
         else x.base=x.e:GetAngles().y end
         return false
@@ -175,8 +177,8 @@ local function echo(x,t,dt)
     local speed=c.velocity:Length2D()
     x.firing=x.gun and (c.shooting or c.zoom)
     if speed>6 then
-        local goal=x.e:GetPos()+Angle(0,x.escapeYaw,0):Forward()*260
-        P.Travel(x,goal,t,dt,speed,0,c.view.y,true)
+        if not x.leg then x.leg=P.Cover(x,true) end
+        if P.Travel(x,x.leg,t,dt,speed,10,c.view.y) then x.leg=nil end
     else P.Rest(x,dt,c.view.y,x.aimPitch,c.low) end
     if c.shooting and not c.reload then fire(x,t) end
     return true
@@ -188,11 +190,25 @@ local function follow(x,t,dt)
     local yaw=pace>30 and vel:Angle().y or x.s.p:EyeAngles().y
     local offset=Angle(0,yaw+(x.slot==1 and 152 or -152),0):Forward()*84
     local goal=owner:GetPos()+offset
+    -- A formation offset can be behind a wall or off the landing.
+    -- In a tight doorway follow the leader's own route instead.
+    if not x.followCheck or t>=x.followCheck then
+        x.followCheck=t+.35
+        x.singleFile=not P.OnMesh(goal)
+        if not x.singleFile and P.traces>0 then
+            P.traces=P.traces-1
+            local tr=util.TraceHull({start=owner:GetPos()+Vector(0,0,4),endpos=goal+Vector(0,0,4),
+                filter={owner,x.s.p,x.e},mins=P.mins,maxs=P.maxs,mask=MASK_PLAYERSOLID})
+            x.singleFile=tr.Hit or tr.StartSolid
+        end
+    end
+    local distance=x.singleFile and 56 or 12
+    if x.singleFile then goal=owner:GetPos() end
     local delta=(x.e:GetPos()-goal):Length2D()
     local limit=math.max(pace,x.speed)
-    local speed=math.min(limit,pace+math.max(0,delta-16)*2)
-    if delta<19 or pace<5 and delta<33 then P.Rest(x,dt,yaw); return end
-    P.Travel(x,goal,t,dt,speed,12)
+    local speed=math.min(limit,pace+math.max(0,delta-distance-4)*2)
+    if math.abs(goal.z-x.e:GetPos().z)<24 and (delta<distance+7 or pace<5 and delta<distance+21) then P.Rest(x,dt,yaw); return end
+    P.Travel(x,goal,t,dt,math.max(42,speed),distance)
 end
 local function engage(x,t,dt)
     local b=BZ.Body(x.target)

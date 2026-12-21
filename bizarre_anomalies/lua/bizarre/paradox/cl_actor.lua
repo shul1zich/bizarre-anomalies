@@ -170,8 +170,9 @@ net.Receive('bz_pp_fire',function()
     local e=net.ReadEntity()
     local reload=net.ReadBool()
     local duration=net.ReadFloat()
+    local serial=net.ReadUInt(16)
     local report=not reload and net.ReadString()
-    if not IsValid(e) or e:GetClass()~=BZ.Paradox.class then return end
+    if not IsValid(e) or e:GetClass()~=BZ.Paradox.class or e:GetNWInt('BZ.PP.Serial')~=serial then return end
     if reload then
         e.ppReload=CurTime(); e.ppDuration=duration
         sound.Play('weapons/pistol/pistol_reload1.wav',e:WorldSpaceCenter(),69,96,.68)

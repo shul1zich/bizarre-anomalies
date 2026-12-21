@@ -1,4 +1,4 @@
--- base_anim has no player animation state. Pick the actual HL2MP activity
+-- BodyUpdate drives playback. Pick the actual HL2MP activity
 -- from the copied model, sampling directional blends in local foot space.
 local P=BZ.Paradox
 local activities={idle='IDLE',walk='WALK',run='RUN',crouch='IDLE_CROUCH',sneak='WALK_CROUCH'}
@@ -29,12 +29,26 @@ local function sequence(x,mode,hold)
     return n
 end
 local function pose(e,k,v) e:SetPoseParameter(k,v) end
+-- Native BodyMoveXY would also call FrameAdvance and override the BLEND
+-- selected here. The entity advances once, after all pose parameters.
+function P.Animate(x)
+    local e=x.e
+    local t=CurTime()
+    local dt=math.Clamp(t-(x.animationTime or t),0,.1)
+    x.animationTime=t
+    local velocity=e.loco:GetVelocity()
+    local moving=velocity:Length2D()>6
+    local yaw=x.face or (moving and velocity:Angle().y or e:GetAngles().y)
+    if x.face and not x.drive then
+        e.loco:FaceTowards(e:GetPos()+Angle(0,yaw,0):Forward()*128)
+    end
+    P.Motion(x,velocity,yaw,x.aimPitch,dt,x.low,x.head)
+end
 function P.Motion(x,velocity,yaw,pitch,dt,crouch,look)
     local e=x.e
     local speed=velocity:Length2D()
     x.velocity=velocity
-    local facing=math.ApproachAngle(e:GetAngles().y,yaw,dt*(x.firing and 285 or 215))
-    e:SetAngles(Angle(0,facing,0))
+    local facing=e:GetAngles().y
     x.turn=math.Approach(x.turn,math.Clamp(math.AngleDifference(yaw,facing)+(look or 0),-57,57),dt*125)
     x.tilt=math.Approach(x.tilt,pitch or 0,dt*102)
     x.crouch=math.Approach(x.crouch or 0,crouch and 1 or 0,dt*4.2)
@@ -44,11 +58,18 @@ function P.Motion(x,velocity,yaw,pitch,dt,crouch,look)
     local hold=x.hold or ''
     if hold=='' and speed>250 and mode=='run' then hold='FAST' end
     local copy=x.carry and not x.carry.rag and x.carry
+    -- Only keep a copied gait while the body actually moves that way.
+    -- A blocked runner must return to idle, not hold a raised knee.
+    if copy and (copy.seq<0 or (copy.velocity:Length2D()>6)~=(speed>6)) then copy=nil end
     local seq=copy and copy.seq or sequence(x,mode,hold)
     if seq~=x.sequence then
         local cycle=(x.seq=='walk' or x.seq=='run' or x.seq=='sneak') and e:GetCycle() or 0
-        e:SetSequence(seq); e:SetCycle(cycle)
+        e:ResetSequence(seq); e:SetCycle(cycle)
         x.sequence=seq
+    elseif speed>6 and e:GetCycle()>=.999 then
+        -- Some custom player models mark their walk sequences non-looping.
+        -- Rewind the completed cycle without restarting the sequence.
+        e:SetCycle(0)
     end
     x.seq=mode
     local angle=speed>1 and math.AngleDifference(velocity:Angle().y,facing) or 0
@@ -68,8 +89,10 @@ function P.Motion(x,velocity,yaw,pitch,dt,crouch,look)
         if ground<1 then ground=low and 65 or mode=='run' and 225 or 105 end
         rate=math.Clamp(speed/ground,.28,1.55)
     end
-    e:SetPlaybackRate(copy and copy.pace or rate)
+    if copy and speed<=6 and copy.pace>0 then rate=copy.pace end
+    e:SetPlaybackRate(rate)
 end
 function P.Rest(x,dt,yaw,pitch,crouch,look)
-    P.Motion(x,vector_origin,yaw or x.e:GetAngles().y,pitch,dt,crouch,look)
+    if x.drive or x.retry then P.ClearPath(x) end
+    x.face=yaw; x.aimPitch=pitch; x.low=crouch; x.head=look
 end

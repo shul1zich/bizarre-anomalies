@@ -25,17 +25,17 @@ function P.Sync(s,msg)
     net.WriteBool(not s.removed)
     if not s.removed then
         net.WriteUInt(s.choice,2); net.WriteUInt(s.focus or 0,2)
-        net.WriteBool(C.secondChance); net.WriteBool(P.spent[p]==true); net.WriteBool(BZ.Suppressed(p))
+        net.WriteFloat(P.cooldown[p] or 0); net.WriteBool(BZ.Suppressed(p))
         net.WriteFloat(s.invasion); net.WriteFloat(s.swap)
-        net.WriteFloat(s.charges[1]); net.WriteFloat(s.charges[2])
         net.WriteString(msg or '')
-        for i=1,3 do
+        for i=1,2 do
             local x=s.slots[i]
             local valid=x and IsValid(x.e)
             net.WriteBool(valid and true or false)
             if valid then
                 net.WriteUInt(x.e:EntIndex(),16)
-                net.WriteFloat(x.ends); net.WriteUInt(math.ceil(x.hp),12)
+                net.WriteUInt(x.serial,16); net.WriteBool(x.inv); net.WriteUInt(math.ceil(x.hp),12)
+                net.WriteBool(x.nav=='blocked')
                 net.WriteUInt(x.order or 0,3); net.WriteBool(x.identity~=nil); net.WriteFloat(x.warn or 0)
                 net.WriteBool(x.frozen==true)
             end
@@ -45,15 +45,19 @@ function P.Sync(s,msg)
 end
 function P.FX(name,x,body)
     local pos=x.e:GetPos()
+    if name=='merge' then
+        pos=(x.e:WorldSpaceCenter()+body:WorldSpaceCenter())*.5-Vector(0,0,35)
+    end
     local recipients=RecipientFilter()
     recipients:AddPAS(pos)
     recipients:AddPlayer(x.s.p)
     if IsValid(x.target) then recipients:AddPlayer(x.target) end
     net.Start('bz_pp_fx')
     net.WriteUInt(P.events[name],4); net.WriteUInt(x.slot,2)
-    net.WriteEntity(x.s.p); net.WriteUInt(x.e:EntIndex(),16)
-    net.WriteUInt((body or BZ.Body(x.original)):EntIndex(),16); net.WriteVector(pos)
-    if name=='breakup' or name=='merge' or name=='explode' then
+    net.WriteEntity(x.s.p); net.WriteUInt(x.e:EntIndex(),16); net.WriteUInt(x.serial,16)
+    local source=body or BZ.Body(x.original)
+    net.WriteUInt(IsValid(source) and source:EntIndex() or 0,16); net.WriteVector(pos)
+    if name=='breakup' or name=='explode' or name=='dismiss' then
         -- The actor can leave the PVS in the same snapshot as this packet.
         net.WriteString(x.e:GetModel()); net.WriteUInt(x.e:GetSkin(),10)
         net.WriteFloat(x.e:GetAngles().y); net.WriteUInt(x.e:GetSequence(),16); net.WriteFloat(x.e:GetCycle())
@@ -62,25 +66,29 @@ function P.FX(name,x,body)
 end
 function P.Use(s,t,redirect)
     if not control(s,t) then return false,'busy' end
+    if not redirect and s.choice==1 and s.hunter then
+        P.Destroy(s.hunter,'dismiss')
+        return true,'cancel'
+    end
     local target,i=P.Aim(s.p)
     if (redirect or s.choice~=3) and target and P.Protected(target) then return false,'busy' end
     if redirect then
         if not target and i>0 then s.focus=i; return true,'focus' end
         local x=s.slots[s.focus]
-        if not x or not IsValid(x.e) then return false,'empty' end
+        if not x or x.inv or not IsValid(x.e) then return false,'empty' end
         P.Retarget(x,target)
         return true,target and 'bound' or 'cancel'
     end
     if s.choice==1 then
-        if t<s.invasion or s.slots[3] then return false,'busy' end
+        if t<s.invasion then return false,'busy' end
         if not target then return false,'target' end
-        if not P.Spawn(s,3,target,t) then return false,'space' end
-        s.invasion=t+C.invasion.cd
+        local slot=P.FreeSlot(s)
+        if not slot then return false,'full' end
+        if not P.Spawn(s,slot,target,t,true) then return false,'space' end
     elseif s.choice==2 then
-        local slot=P.Charge(s,t)
-        if not slot then return false,'busy' end
+        local slot=P.FreeSlot(s)
+        if not slot then return false,'full' end
         if not P.Spawn(s,slot,target,t) then return false,'space' end
-        s.focus=slot; s.charges[slot]=t+C.double.cd
     else
         if t<s.swap then return false,'busy' end
         if i==0 then return false,'aim' end
@@ -129,14 +137,26 @@ end)
 -- server's view at confirmation; never accept an arbitrary endpoint or player.
 net.Receive('bz_pp_order',function(bits,p)
     local t,s=CurTime(),P.owners[p]
-    if bits~=21 or not s or t<(s.nextOrder or 0) or not control(s,t) then return end
+    if bits~=38 or not s or t<(s.nextOrder or 0) or not control(s,t) then return end
     s.nextOrder=t+.12
     local slot=net.ReadUInt(2)
     local idx=net.ReadUInt(16)
-    local action=net.ReadUInt(3)
+    local serial=net.ReadUInt(16)
+    local action=net.ReadUInt(4)
     local x=s.slots[slot]
-    if slot>2 or not x or not IsValid(x.e) or x.e:EntIndex()~=idx or not P.orders[action] or t>=x.ends then return end
-    local ok,reason=P.Command(x,action)
+    if not x or x.dead or x.serial~=serial or not IsValid(x.e) or x.e:EntIndex()~=idx then return end
+    local ok,reason
+    if action==P.dismiss then
+        clearInput(s)
+        P.Destroy(x,'dismiss')
+        return
+    elseif x.inv then return
+    elseif action==P.replace then
+        ok=P.Spawn(s,slot,nil,t,false,x)
+        if not ok then reason='space' end
+    elseif P.orders[action] then
+        ok,reason=P.Command(x,action)
+    else return end
     if ok then s.focus=slot; clearInput(s) end
     P.Sync(s,reason)
 end)
@@ -171,9 +191,9 @@ local function tick()
     end
     if not step then return end
     nextStep=t+C.step
-    P.nodes=C.navBudget; P.traces=C.traceBudget
+    P.paths=C.pathBudget; P.traces=C.traceBudget
     local count=#work
-    -- Rotate the head of the queue, so one crowded corridor cannot monopolise traces.
+    -- Rotate the head of the queue, so one crowded corridor cannot monopolise path builds.
     for i=1,count do
         local j=1+(first+i-1)%count
         local x=work[j]
@@ -201,7 +221,7 @@ local function visibility(p)
 end
 local events={Tick=tick,KeyPress=press,PlayerUse=nativeUse,SetupPlayerVisibility=visibility,HomigradDamage=P.Confirm}
 local function bind(enable)
-    if enable and C.secondChance and not BZ.Damage.Acquire('paradox',P.Intercept) then return false end
+    if enable and not BZ.Damage.Acquire('paradox',P.Intercept) then return false end
     for name,fn in pairs(events) do
         if enable then hook.Add(name,id,fn,HOOK_HIGH or -1) else hook.Remove(name,id) end
     end
@@ -209,9 +229,9 @@ local function bind(enable)
     return true
 end
 function P.Apply(p)
-    if not S.Live(p) or P.owners[p] or S.owners[p] or BZ.Revenant.owners[p] then return false end
+    if not P.HasMesh() or not S.Live(p) or P.owners[p] or S.owners[p] or BZ.Revenant.owners[p] then return false end
     if not next(P.owners) and not bind(true) then return false end
-    local s={p=p,choice=1,charges={0,0},invasion=0,swap=0,slots={},marks={},falls={},suppressed=BZ.Suppressed(p)}
+    local s={p=p,choice=1,invasion=0,swap=0,slots={},marks={},falls={},debris={},suppressed=BZ.Suppressed(p)}
     P.owners[p]=s
     BZ.SetAnomalyActive(p,'parallel_paradox',true)
     P.Sync(s)
@@ -223,7 +243,7 @@ function P.Suppress(p)
     clearInput(s)
     s.clearing=true
     P.CleanFalls(s,math.huge); s.marks={}
-    for i=1,3 do P.Destroy(s.slots[i],'expired') end
+    for i=1,2 do P.Destroy(s.slots[i],'expired') end
     s.clearing=nil
     P.Sync(s)
 end
@@ -241,10 +261,10 @@ local function gone(p)
     P.Remove(p)
     for _,s in pairs(P.owners) do
         s.marks[p]=nil
-        for i=1,3 do
+        for i=1,2 do
             local x=s.slots[i]
             if x and x.target==p then
-                if i==3 then P.Destroy(x,'expired') else P.Retarget(x,nil) end
+                if x.inv then P.Destroy(x,'dismiss') else P.Retarget(x,nil) end
             end
         end
     end
@@ -255,10 +275,10 @@ function P.Reset()
 end
 local function resetRound()
     P.Reset()
-    P.spent={}
+    P.cooldown={}
 end
 for _,event in ipairs({'PlayerDeath','PlayerSilentDeath'}) do hook.Add(event,id,gone) end
-hook.Add('PlayerDisconnected',id,function(p) gone(p); P.spent[p]=nil end)
-hook.Add('PlayerSpawn',id,function(p) if not OverrideSpawn then gone(p); P.spent[p]=nil end end)
+hook.Add('PlayerDisconnected',id,function(p) gone(p); P.cooldown[p]=nil end)
+hook.Add('PlayerSpawn',id,function(p) if not OverrideSpawn then gone(p) end end)
 for _,event in ipairs({'PreCleanupMap','PostCleanupMap','ShutDown','ZB_EndRound','ZB_PreRoundStart','OnReloaded'}) do hook.Add(event,id,resetRound) end
 include('bizarre/paradox/sv_debug.lua')

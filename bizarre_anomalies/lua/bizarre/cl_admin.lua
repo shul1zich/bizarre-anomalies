@@ -128,9 +128,16 @@ local function open(catalog)
                         if on then draw.RoundedBox(2,0,4,4,h-8,palette.green) end
                         draw.SimpleText(name,'DermaDefaultBold',12,10,palette.text)
                         local sub=kind==1 and (not IsValid(target) and 'Выбери игрока' or on and 'АКТИВНО — нажми, чтобы снять' or 'НЕАКТИВНО — нажми, чтобы применить') or id
+                        if item.missing and not on then sub='НЕДОСТУПНО · На карте отсутствует NavMesh' end
                         draw.SimpleText(sub,'DermaDefault',12,30,on and palette.green or palette.muted)
                     end
-                    row.DoClick=function() send(kind,id) end
+                    row.DoClick=function()
+                        if item.missing and not BZ.AnomalyActive(selected(),id) then
+                            status:SetText('Для PARALLEL PARADOX нужна карта с NavMesh.')
+                            return
+                        end
+                        send(kind,id)
+                    end
                     end
                 end
             end
@@ -146,6 +153,7 @@ net.Receive('bz_admin_open',function()
         local n=net.ReadUInt(8)
         for i=1,n do
             local item={net.ReadString(),net.ReadString()}; catalog[k][i]=item
+            if k==2 and item[1]=='parallel_paradox' then item.missing=not net.ReadBool() end
             if k==3 then
                 item[3]=net.ReadString(); item[4]={}
                 local count=net.ReadUInt(8)

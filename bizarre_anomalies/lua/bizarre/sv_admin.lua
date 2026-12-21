@@ -83,6 +83,7 @@ local function open(p)
         net.WriteUInt(math.min(#entries,255),8)
         for i=1,math.min(#entries,255) do
             local id=entries[i][1]; net.WriteString(id); net.WriteString(entries[i][2])
+            if kind=='anomaly' and id=='parallel_paradox' then net.WriteBool(BZ.Paradox.HasMesh()) end
             if kind=='event' then
                 local e=A.event[id]; net.WriteString(e.description or '')
                 net.WriteUInt(#e.options,8)
@@ -119,6 +120,9 @@ net.Receive('bz_admin_action',function(_,p)
     elseif kind==1 then
         local entry=A.anomaly[id]; if not entry then reply(p,'Неизвестная аномалия.'); return end
         local on=BZ.AnomalyActive(target,id)
+        if not on and id=='parallel_paradox' and not BZ.Paradox.HasMesh() then
+            return reply(p,'PARALLEL PARADOX недоступен. На карте отсутствует NavMesh.')
+        end
         ok,result=pcall(on and entry.remove or entry.apply,target,p)
         msg=on and 'Эффект снят.' or 'Эффект применён.'
     elseif kind==2 then

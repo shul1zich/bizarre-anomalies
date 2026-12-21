@@ -58,9 +58,11 @@ local step=0
 hook={Add=function(k,id,fn) hooks[k]=fn end,Remove=function(k,id) hooks[k]=nil end}
 engine={TickCount=function() return step end}
 concommand={Add=function(k,f) cmd[k]=f end}
+local simulate
 local function tick(dt)
     step=step+1; now=now+dt
     if hooks.Tick then hooks.Tick() end
+    simulate(dt)
 end
 local packet,frames,channel={},{}
 local function write(v) packet[#packet+1]=v end
@@ -84,14 +86,32 @@ local function trace(t)
     return {Hit=false,HitPos=b}
 end
 util={TraceHull=trace,TraceLine=trace,IsInWorld=yes,AddNetworkString=noop}
-navmesh={IsLoaded=function() return mesh end}
+local area={IsValid=yes,IsBlocked=no,GetClosestPointOnArea=function(_,p) return p end,GetAdjacentAreas=function() return {} end}
+navmesh={IsLoaded=function() return mesh end,IsGenerating=no,GetNavAreaCount=function() return mesh and 5 or 0 end,
+    GetNearestNavArea=function() if mesh then return area end end}
+local computes,updates,partial=0,0,false
+-- Deliberately model Compute returning false with a valid partial path.
+-- Physical motion here only simulates the native NextBot engine.
+function Path(kind)
+    assert(kind=='Follow')
+    return {SetMinLookAheadDistance=noop,SetGoalTolerance=function(self,n) self.stop=n end,
+        Invalidate=function(self) self.goal=nil end,IsValid=function(self) return self.goal~=nil end,
+        Compute=function(self,e,v) computes=computes+1; self.goal=v; return not partial end,
+        Update=function(self,e)
+            assert(self.goal and not partial)
+            updates=updates+1
+            local delta=self.goal-e.pos
+            if delta:Length2D()<=self.stop then self:Invalidate(); return end
+            e.loco.direction=delta:GetNormalized()
+        end}
+end
 constraint={HasConstraints=no}
 local shots=0
 util.IsValidModel=yes
 angle_zero=Angle()
 local proto={valid=true,IsPlayer=no,IsRagdoll=no,IsWorld=no,IsBot=no,IsAdmin=no,InVehicle=no,Crouching=no,
     IsBerserk=no,HasGodMode=no,SetOwner=noop,SetLagCompensated=noop,SetSolid=noop,SetMoveType=noop,SetCollisionBounds=noop,
-    SetModel=noop,SetSkin=noop,SetMaterial=noop,SetColor=noop,SetPoseParameter=noop,SetNoDraw=noop,
+    SetNotSolid=noop,SetModel=noop,SetSkin=noop,SetMaterial=noop,SetColor=noop,SetPoseParameter=noop,SetNoDraw=noop,
     SetModelScale=noop,GetModelScale=noop,GetSkin=noop,GetMaterial=noop,GetColor=noop,GetPlayerColor=noop,
     GetBodyGroups=function() return {} end,GetMaterials=function() return {} end,SetMaxHealth=noop,
     GetModel=function() return 'dummy' end,GetSequence=function() return 7 end,
@@ -122,6 +142,11 @@ function proto:SetAngles(v) self.view=v end
 function proto:EyeAngles() return self.view end
 proto.GetAngles=proto.EyeAngles
 function proto:KeyDown() return self.alt end
+function proto:GetSlowWalkSpeed() return 94 end
+function proto:GetMaxHealth() return 100 end
+function proto:FrameAdvance() self.animation=((self.animation or 0)+.03*(self.rate or 1))%1 end
+function proto:SetPlaybackRate(rate) self.rate=rate end
+function proto:ResetSequence(seq) self.seq=seq; self.resets=(self.resets or 0)+1 end
 function proto:Health() return self.hp end
 function proto:SetHealth(v) self.hp=v end
 function proto:Remove() self.valid=false; if self.OnRemove then self:OnRemove() end end
@@ -131,15 +156,52 @@ for _,tag in ipairs({'Vector','Float','Entity','Int','String','Bool'}) do
     proto['SetNW'..tag]=function(self,k,v) self[k]=v end
     proto['GetNW'..tag]=function(self,k,d) return self[k] or d end
 end
+-- Optionally drive exactly the upstream base_nextbot BehaveStart and
+-- BehaveUpdate with the addon's coroutine. The engine Path remains a double.
+local baseFile=os.getenv('BZ_NEXTBOT_SOURCE')
+local base={}
+if baseFile then
+    local f=assert(io.open(baseFile))
+    local code=f:read('*a'):gsub('\r',''); f:close()
+    for _,name in ipairs({'BehaveStart','BehaveUpdate'}) do
+        local method=assert(code:match('(function ENT:'..name..'%b().-\nend)'))
+        assert(load(method:gsub('!', 'not '),'@'..name,'t',setmetatable({ENT=base},{__index=_G})))()
+    end
+end
 local objects={}
 function Entity(i) return objects[i] end
 function Player(i) return objects[i] end
 ents={Create=function(name)
     local obj=setmetatable({class=name,id=#objects+1,pos=Vector(),view=Angle(),hp=63},
         {__index=function(_,k) return cls[name] and cls[name][k] or proto[k] end})
+    if cls[name] then
+        obj.loco={SetStepHeight=noop,SetAcceleration=noop,SetDeceleration=noop,SetMaxYawRate=noop,
+            SetDeathDropHeight=noop,SetJumpGapsAllowed=noop,IsUsingLadder=no,IsStuck=function(l) return l.stuck end,
+            ClearStuck=function(l) l.stuck=false end,SetVelocity=function(l,v) l.v=v end,
+            GetVelocity=function(l) return l.v or vector_origin end,FaceTowards=function(_,v) obj.view=(v-obj.pos):Angle() end,
+            SetDesiredSpeed=function(l,v) l.speed=v end,GetDesiredSpeed=function(l) return l.speed end}
+        if baseFile then base.BehaveStart(obj)
+        else obj.BehaveThread=coroutine.create(function() obj:RunBehaviour() end) end
+    end
     objects[obj.id]=obj
     return obj
 end}
+simulate=function(dt)
+    for _,obj in ipairs(objects) do
+        if obj.valid and obj.BehaveThread then
+            local l=obj.loco
+            l.direction=nil
+            if baseFile then base.BehaveUpdate(obj,dt) else assert(coroutine.resume(obj.BehaveThread)) end
+            if l.direction then
+                local speed=math.Approach(l:GetVelocity():Length2D(),l.speed,810*math.min(dt,.1))
+                l.v=l.direction*speed
+                obj.view=l.direction:Angle()
+                obj.pos=obj.pos+l.v*math.min(dt,.1)
+            else l.v=vector_origin end
+            obj:BodyUpdate()
+        end
+    end
+end
 local function person(pos)
     local p=ents.Create('player'); p.IsPlayer=yes; p:SetPos(pos)
     p.organism={owner=p,alive=true,blood=4200,brain=.2,wounds={{bleed=2}}}
@@ -173,6 +235,12 @@ BZ.ZCity={Amputate=function(u,list) amputated=u; assert(#list==4) end}
 include('bizarre/sh_paradox.lua')
 include('bizarre/sv_paradox.lua')
 local P=BZ.Paradox
+check(cls[P.class].Type=='nextbot' and cls[P.class].Base=='base_nextbot','native NextBot')
+check(not P.Apply(p) and not hooks.Tick,'no mesh no grant')
+mesh=true; navmesh.IsGenerating=yes
+check(not P.Apply(p) and not hooks.Tick,'no grant while generating')
+navmesh.IsGenerating=no
+mesh=true
 S.owners[p]={}; check(not P.Apply(p),'Schultz I'); S.owners[p]=nil
 BZ.Revenant.owners[p]={}; check(not P.Apply(p),'Schultz II'); BZ.Revenant.owners[p]=nil
 check(P.Apply(p) and P.Apply(r) and not P.Apply(p) and hooks.EntityTakeDamage~=native,'independent grants')
@@ -180,30 +248,32 @@ local s=P.owners[p]
 packet={false}; receivers.bz_pp_cycle(1,p)
 check(s.choice==2,'wheel')
 hooks.KeyPress(p,IN_USE); hooks.PlayerUse(p,ents.Create('prop_door_rotating')); tick(.06)
-check(not s.slots[1] and s.charges[1]==0,'native door priority')
+check(not s.slots[1],'native door priority')
 local rag=ents.Create('prop_ragdoll'); rag.IsRagdoll=yes; p.FakeRagdoll=rag
 hooks.KeyPress(p,IN_USE); tick(.18)
 check(not s.slots[1],'one tap in fake')
 hooks.KeyPress(p,IN_USE); tick(.06)
 local x=s.slots[1]
-check(x and x.hp==60 and not x.target and s.charges[1]==now+20,'two taps one charge')
-local firstReady=s.charges[1]
+check(x and x.hp==60 and not x.target and not x.ends,'two taps first slot')
 tick(.5); check(not s.slots[2] and x.seq=='idle','no repeat from holding, idle mimic')
 hooks.KeyPress(p,IN_USE); tick(.35); hooks.KeyPress(p,IN_USE); tick(.06)
 check(not s.slots[2],'tap expired')
 p.organism.otrub=true; tick(.06); check(not s.tap and not P.Use(s,now),'lost consciousness')
 p.organism.otrub=false; p.FakeRagdoll=nil
 p.view=Angle(0,60,0)
-check(P.Use(s,now) and not P.Use(s,now),'two charges only')
+check(P.Use(s,now) and not P.Use(s,now),'two slots only')
 local y=s.slots[2]
-check(s.charges[2]>firstReady and s.charges[2]==now+20,'parallel cooldowns')
+check(not y.ends and not s.charges,'no lifetimes or charge timers')
 check(P.Select(s.slots,p:EyePos(),p.view:Forward())==2,'closest by angle')
 p.view=Angle()
 check(P.Use(s,now,true) and s.focus==1,'select first')
 local ends=x.ends
 aim=q
 check(P.Use(s,now,true) and x.target==q and x.ends==ends and x.hp==60,'redirect without renewal')
-tick(.05); check(x.e.pos.x>72 and x.seq=='walk','no navmesh acceleration')
+tick(.1); check(x.e.pos.x>72 and x.seq=='walk','walk through native follower')
+local builds,resets,cycle=computes,x.e.resets,x.e.animation
+for _=1,3 do tick(.01) end
+check(computes==builds and updates>=4 and x.e.resets==resets and cycle~=x.e.animation,'cycle advances without resetting gait or replanning')
 aim=nil; p.view=Angle(0,177,0)
 check(P.Use(s,now,true) and not x.target,'recall')
 p.view=Angle(); s.choice=3
@@ -215,53 +285,95 @@ check(not P.Use(s,now) and s.swap==0,'no floor')
 grounded=true
 check(P.Use(s,now) and p.pos==b and x.e.pos==a and x.identity==now+2.5 and x.e.seq==7,'exchange + identity')
 check(p.hp==63 and p.organism.blood==4200 and s.swap==now+8 and not P.Use(s,now),'state and cooldown')
-y.e:OnTakeDamage(damage(19)); check(y.hp==41,'real actor damage')
-y.e:OnTakeDamage(damage(41)); check(not s.slots[2] and shots==0,'no blast on destruction')
-tick(firstReady-now+.01)
-local falling=next(s.falls)
-check(IsValid(falling) and falling.class=='prop_ragdoll','physical expiration')
-check(not s.slots[1] and shots==0 and P.Charge(s,now)==1 and now<s.charges[2],'expiry, first refill')
-s.choice=2; aim=q; check(P.Use(s,now),'use restored slot')
-x=s.slots[1]; q.pos=x.e.pos; tick(.06)
-check(x.warn and shots==0,'warning before detonation')
-q.pos=Vector(810,0,0); tick(.5)
-check(shots==1 and not s.slots[1],'one native blast on location, target can escape')
-tick(1.6); s.choice=1
-check(P.Use(s,now),'invasion')
-local inv=s.slots[3]
-check(inv.hp==100 and inv.ends==now+25 and inv.speed==204 and s.invasion==now+45,'invasion stats')
-local prev=inv.e.pos
-wall=true; tick(.1)
-check(inv.nav=='steer' and inv.e.pos==prev and P.traces>=0,'no wall traversal')
--- A route is a hint only. Even a mesh route cannot bypass the sweep.
-local function area(v)
-    return {IsValid=yes,IsBlocked=no,GetCenter=function() return v end,GetClosestPointOnArea=function() return v end}
+local function issue(x,op,serial)
+    tick(.14)
+    packet={x.slot,x.e.id,serial or x.serial,op}
+    receivers.bz_pp_order(38,x.s.p)
 end
-local start,corner,finish=area(prev),area(prev+Vector(64,125,0)),area(q.pos)
-start.GetAdjacentAreas=function() return {corner} end
-corner.GetAdjacentAreas=function() return {start,finish} end
-navmesh.GetNearestNavArea=function(v) if v==prev then return start end; return finish end
-mesh=true; inv.repath=0; tick(.1)
-check(inv.nav=='mesh' and #inv.route==2 and P.nodes==P.C.navBudget-3 and inv.e.pos==prev,'bounded mesh search')
-mesh=false; wall=false; inv.check=0; tick(.1)
-check(inv.velocity:Length2D()>0 and inv.velocity:Length2D()<204,'accelerating')
-tick(.1); tick(.1)
-check(math.abs(inv.velocity:Length2D()-204)<.001 and inv.seq=='run','85 percent top speed')
-q.pos=inv.e.pos; tick(.06)
-check(inv.warn and not q.killed,'contact warning')
+issue(y,P.dismiss,y.serial+1)
+check(s.slots[2]==y,'stale generation ignored')
+wall=true; issue(y,P.replace); wall=false
+check(s.slots[2]==y and not y.dead,'failed replacement preserves original')
+for i=1,50 do
+    issue(y,P.replace)
+    assert(y.dead and not y.e.valid and s.slots[2]~=y and s.slots[1]==x)
+    y=s.slots[2]
+end
+local function liveActors()
+    local n=0
+    for _,e in ipairs(objects) do if e.valid and e.class==P.class then n=n+1 end end
+    return n
+end
+check(liveActors()==2 and not next(s.falls),'bounded rapid replace')
+tick(360); check(s.slots[1]==x and s.slots[2]==y,'no timeout')
+hooks.EntityTakeDamage(y.e,damage(19)); check(y.hp==41,'one damage debit')
+hooks.EntityTakeDamage(y.e,damage(41)); check(not s.slots[2] and shots==0,'no blast on destruction')
+local falling=next(s.falls)
+check(IsValid(falling) and falling.class=='prop_ragdoll','uses server bones without SetupBones')
+s.choice=2; aim=q; check(P.Use(s,now),'immediate reuse')
+local bomb=s.slots[2]; q.pos=bomb.e.pos; tick(.1)
+check(bomb.warn and shots==0,'warning before detonation')
+q.pos=Vector(810,0,0); tick(.5)
+check(shots==1 and not s.slots[2],'one native blast on location, target can escape')
+tick(1.9); s.choice=1
 check(not IsValid(falling) and not next(s.falls),'ragdoll cleanup')
-q.pos=q.pos+Vector(200,0,0); tick(.2)
-check(not inv.warn and not q.killed,'contact broken')
-q.blocked=true; q.pos=inv.e.pos; tick(.1)
+check(P.Use(s,now),'invasion')
+local inv=s.hunter
+check(inv==s.slots[2] and inv.inv and not inv.ends and inv.speed==q:GetSlowWalkSpeed() and s.invasion==now+45,'shared immortal slot and Alt speed')
+check(not P.SwapPlan(s,inv) and not P.FreeSlot(s),'invasion cannot swap or exceed slots')
+issue(inv,P.replace); check(s.hunter==inv,'cannot turn invader into ordinary double')
+issue(x,P.dismiss)
+check(not P.CanSave(s) and not P.Spawn(s,1,q,now+46,true),'hunter cannot save or be duplicated')
+local d=damage(100000)
+hooks.EntityTakeDamage(inv.e,d)
+check(d.n==0 and s.hunter==inv and inv.e:Health()>0,'explosion immunity before engine')
+P.ClearPath(inv)
+local prev=inv.e.pos
+partial=true; tick(.1)
+local blockedAt=computes
+check(inv.nav=='blocked' and inv.e.pos==prev and not inv.path:IsValid(),'partial path rejected')
+tick(.6); check(computes==blockedAt and inv.e.pos==prev,'no retry every frame')
+partial=false; tick(1.1); tick(.1)
+check(inv.nav=='mesh' and computes==blockedAt+1 and math.abs(inv.velocity:Length()-94)<.001 and inv.e.loco.speed==94,'retry and slow walk speed')
+inv.e.loco:SetVelocity(Vector(317,0,25))
+P.Drive(inv,now)
+check(inv.e.loco.v.x==94 and inv.e.loco.v.z==25,'clamp horizontal pursuit speed only')
+q.pos=Vector(1310,0,81)
+tick(.1); check(computes==blockedAt+1,'replan throttle')
+tick(.6); check(computes==blockedAt+2 and inv.goal.z==81,'recompute for moved target on another floor')
+inv.e.loco.stuck=true; tick(.1)
+check(not inv.drive and inv.nav=='blocked' and not inv.e.loco.stuck,'stuck stops without teleporting')
+q.pos=inv.e.pos+Vector(31,0,0)
+wall=true; tick(.1)
+check(not inv.warn,'no pull through wall')
+wall=false; tick(.1); check(inv.warn and not q.killed,'contact warning')
+wall=true; tick(.8); check(not inv.warn and not q.killed and not hooks.SetupMove,'wall aborts before collapse')
+wall=false
+q.blocked=true; tick(.1)
 check(not inv.warn,'puppet control blocks merge')
 q.blocked=nil
-q.pos=inv.e.pos; tick(.06)
+tick(.1)
 BZ.TimeStop.world={}; tick(2)
-check(inv.frozen and inv.ends==s.invasion-18 and not inv.warn,'time stop suspends')
-BZ.TimeStop.world=nil; tick(.1); tick(.65)
+check(inv.frozen and not inv.drive and not inv.warn,'time stop suspends')
+BZ.TimeStop.world=nil; BZ.Mandom.TemporalBusy=yes; tick(.2)
+check(inv.frozen and not inv.warn,'MANDOM suspends')
+BZ.Mandom.TemporalBusy=no; tick(.1); tick(.65)
 check(not q.killed and inv.warn,'no early merge')
-tick(.06); check(q.killed and amputated==q and not s.slots[3],'native amputation and death')
+q.Kill=function(self)
+    self.killed=true; self.RagdollDeath=ents.Create('prop_ragdoll'); self.RagdollDeath.IsRagdoll=yes
+    hooks.PlayerDeath(self)
+end
+tick(.1); check(q.killed and not amputated and not s.hunter and not s.slots[2] and not IsValid(q.RagdollDeath),'native death, corpse removed, no amputation')
 s.choice=2; aim=nil; check(P.Use(s,now),'spare for rescue')
+p.organism.larmamputated=true
+local source=os.getenv('BZ_ZCITY_ROOT')
+local brainCheck
+if source then
+    local f=assert(io.open(source..'/lua/homigrad/organism/tier_1/modules/sv_lungs.lua'))
+    local data=f:read('*a'); f:close()
+    local rule=assert(data:match('(local death_from_braindamage = false.-org.alive = false%s+end)'))
+    brainCheck=assert(load('return function(org) '..rule..' return death_from_braindamage end'))()
+end
 local function hit(brain,n,engineDamage)
     local d=damage(n)
     nativeDamage=function(e,info)
@@ -269,6 +381,7 @@ local function hit(brain,n,engineDamage)
         p.organism.brain=brain; p.organism.wounds[1].bleed=8; p.organism.wounds[2]={}
         p.organism.blood=p.organism.blood-50
         hooks.HomigradDamage(p,info)
+        if brainCheck then assert(not brainCheck(p.organism),'missed native death gate') end
         return true
     end
     local result=hooks.EntityTakeDamage(p,d)
@@ -277,26 +390,28 @@ end
 local w=p.organism.wounds
 BZ.Damage.Acquire('evade',function() return true end)
 hit(1,600)
-check(not P.spent[p] and p.organism.brain==.2,'earlier router gate protects rescue')
+check(not P.cooldown[p] and p.organism.brain==.2,'earlier router gate protects rescue')
 BZ.Damage.Release('evade')
 hit(.69,600)
-check(not P.spent[p] and p.organism.blood==4150,'large nonfatal hit')
+check(not P.cooldown[p] and p.organism.blood==4150,'large nonfatal hit')
 local pre=p.pos
 local saved,dmg=hit(.7,12)
-check(saved and dmg==0 and p.pos~=pre and P.spent[p] and not s.slots[2],'confirmed native rescue')
-check(p.hp==63 and p.organism.wounds==w and p.organism.blood==4150 and p.organism.brain==.69,'old injuries kept')
+check(saved and dmg==0 and p.pos~=pre and P.cooldown[p]==now+300 and not s.slots[1],'confirmed native rescue')
+check(p.hp==100 and p.organism.wounds==w and p.organism.blood==2150 and p.organism.brain==.69 and p.organism.larmamputated,'old injuries kept and charged once')
 tick(20); check(P.Use(s,now) and not P.CanSave(s),'second rescue not allowed')
-P.Remove(p); check(P.Apply(p) and P.spent[p],'regrant does not renew rescue')
+P.Remove(p); check(P.Apply(p) and P.cooldown[p],'regrant does not renew rescue')
 OverrideSpawn=true; hooks.PlayerSpawn(p); OverrideSpawn=nil
-check(P.spent[p] and P.owners[p],'technical respawn')
-hooks.PlayerSpawn(p); check(not P.spent[p] and not P.owners[p] and P.owners[r],'real respawn')
+check(P.cooldown[p] and P.owners[p],'technical respawn')
+hooks.PlayerSpawn(p); check(P.cooldown[p] and not P.owners[p] and P.owners[r],'real respawn')
 P.Apply(p); s=P.owners[p]; s.choice=2; P.Use(s,now)
 p.lock=true; check(not P.CanSave(s) and not P.Use(s,now),'FINAL REQUIEM')
 P.Suppress(p); check(not next(s.slots),'suppression clears clones')
 p.lock=nil; check(P.Use(s,now),'next available charge')
-P.C.secondChance=false; check(not P.CanSave(s),'configuration'); P.C.secondChance=true
-wall=true; hit(nil,90,true); check(not P.spent[p],'no rescue into blocked volume')
-wall=false; hit(nil,63,true); check(P.spent[p],'unblocked lethal HP path')
+local deadline=P.cooldown[p]
+tick(279.99); check(not P.CanSave(s),'check 299.99')
+tick(.02); check(P.CanSave(s),'available after 300 seconds')
+wall=true; hit(nil,110,true); check(P.cooldown[p]==deadline,'no rescue into blocked volume')
+wall=false; hit(nil,110,true); check(P.cooldown[p]==now+300 and p.organism.blood==150 and p.hp==100,'unblocked lethal HP path')
 -- A fake body's native hand proxy is displaced without issuing a new SWEP.
 local other=P.owners[r]; other.choice=2
 local weapon=ents.Create('weapon'); local hand=ents.Create('prop_physics')
@@ -312,12 +427,11 @@ check(not P.Use(other,now) and other.swap==0,'no moving attached foreign bodies'
 constraint.HasConstraints=no
 check(P.Use(other,now) and r.FakeRagdoll==rag and part.pos:DistToSqr(r.pos)<.001 and hand.pos.x==r.pos.x+3 and weapon.fakeGun==hand,'safe fake exchange')
 hooks.PlayerDeath(p); hooks.PlayerDisconnected(p)
-check(not P.owners[p] and not P.spent[p] and P.owners[r],'independent cleanup')
+check(not P.owners[p] and not P.cooldown[p] and P.owners[r],'independent cleanup')
 hooks.ZB_EndRound()
 check(not next(P.owners) and not hooks.Tick and hooks.EntityTakeDamage==native and not next(timers),'all inactive')
 -- Optional execution of the actual hg.FakeUp from the supplied source.
 -- Source physics, hook arbitration, commands and network remain simulated.
-local source=os.getenv('BZ_ZCITY_ROOT')
 local nativeRise=false
 do
     local u=person(Vector(20,0,0))
@@ -398,11 +512,11 @@ do
     local actor=owner.slots[1]; local expiry=actor.ends
     local function order(which)
         tick(.14)
-        packet={1,actor.e.id,which}
-        receivers.bz_pp_order(21,u)
+        packet={1,actor.e.id,actor.serial,which}
+        receivers.bz_pp_order(38,u)
         check(actor.order==which and actor.ends==expiry,'order '..which)
     end
-    packet={1,actor.e.id+3,4}; receivers.bz_pp_order(21,u)
+    packet={1,actor.e.id+3,actor.serial,4}; receivers.bz_pp_order(38,u)
     check(actor.order==6,'stale order rejected')
     order(2)
     local pos=actor.e.pos
@@ -445,7 +559,7 @@ do
         return traceLine(tr)
     end
     local left=P.traces
-    local cover=P.Cover(actor,now)
+    local cover=P.Cover(actor,false)
     check(cover.y<actor.e.pos.y-290 and left-P.traces==10,'prefer corner out of view with bounded search')
     util.TraceLine=traceLine
     local d=damage(60); d.GetAttacker=function() return target end
@@ -456,20 +570,71 @@ do
     tick(2.01); check(not next(owner.marks),'reveal expires')
     owner.choice=1; aim=target
     check(P.Use(owner,now),'new invasion')
-    local hunter=owner.slots[3]
+    local hunter=owner.hunter
     target.pos=hunter.e.pos+Vector(40,0,0)
-    tick(.06); check(hunter.warn and hooks.SetupMove,'pull before contact')
+    tick(.1); check(hunter.warn and hooks.SetupMove,'pull before contact')
     local mv={GetOrigin=function() return target.pos end,GetVelocity=function() return Vector(130,0,-15) end,
         SetVelocity=function(self,v) self.v=v end,SetForwardSpeed=noop,SetSideSpeed=noop,SetUpSpeed=noop}
     hooks.SetupMove(target,mv)
     check(mv.v.x<0 and mv.v.z==-15,'pull cancels walking but not gravity')
     hunter.e:OnTakeDamage(damage(100))
-    check(not hooks.SetupMove and not target.killed,'destroying invasion releases immediately')
+    check(hooks.SetupMove and not hunter.dead,'invader survives during pull')
+    issue(hunter,P.dismiss)
+    check(not hooks.SetupMove and not target.killed and not owner.hunter,'cancel releases immediately')
     P.Remove(u)
     S.Held=noop; aim=nil
 end
 
-print('PARALLEL PARADOX server:',count,'checks with engine doubles',nativeRise and 'native hg.FakeUp' or '')
+do
+    local v=person(Vector())
+    local t=person(Vector(1200,0,0))
+    local u=person(Vector())
+    P.Apply(v); P.Apply(u)
+    local f,g=P.owners[v],P.owners[u]
+    aim=t
+    check(P.Use(f,now) and P.Use(g,now),'two different pursuers of one player')
+    t.pos=f.hunter.e.pos+Vector(28,0,0); tick(.13)
+    check((f.hunter.warn~=nil)~=(g.hunter.warn~=nil),'single pull per target')
+    P.Suppress(f.p); P.Suppress(g.p)
+    check(not hooks.SetupMove and not f.hunter and not g.hunter,'suppression breaks pulls')
+    tick(46); t.pos=Vector(2000,0,0)
+    check(P.Use(f,now),'invasion after cooldown')
+    hooks.PlayerSpawn(t)
+    check(not f.hunter,'no pursuit across real respawn')
+    tick(46)
+    check(P.Use(f,now) and P.Use(f,now) and not f.hunter,'E cancels active hunter')
+    aim=nil; g.choice=2; P.Use(g,now)
+    local old=proto.GetPhysicsObjectCount
+    proto.GetPhysicsObjectCount=function() return 1 end
+    proto.GetPhysicsObjectNum=function() return {valid=true} end
+    proto.TranslatePhysBoneToBone=function() return 1 end
+    local echo=g.slots[1]
+    echo.e.GetBoneMatrix=noop
+    echo.e:OnTakeDamage(damage(80))
+    check(not echo.e.valid and not g.slots[1] and next(g.falls),'missing server pose still frees slot')
+    proto.GetPhysicsObjectCount=old
+    for _=1,6 do P.Use(g,now); g.slots[1].e:OnTakeDamage(damage(80)) end
+    local n=0
+    for _ in pairs(g.falls) do n=n+1 end
+    check(n==1,'one temporary rag per slot')
+    P.Use(g,now)
+    local vbody=ents.Create('prop_ragdoll')
+    vbody.IsRagdoll=yes; vbody.pos=u.pos+Vector(0,0,7); u.FakeRagdoll=vbody
+    hg.RagdollOwner=function(b) if b==vbody then return u end end
+    local blood=u.organism.blood
+    BZ.Erasure.RagParts=function() return {{ph=part,pos=vbody.pos,mins=Vector(-1,-1,-1),maxs=Vector(1,1,1)}} end
+    nativeDamage=function(_,info)
+        u.organism.brain=.8; hooks.HomigradDamage(u,info)
+        -- Native callbacks can still mutate the organism after the event.
+        u.organism.blood=u.organism.blood-50
+        return true
+    end
+    hooks.EntityTakeDamage(vbody,damage(100))
+    check(P.cooldown[u]==now+300 and u.FakeRagdoll==vbody and u.organism.blood==blood-2000 and u.hp==100,'one blood charge on ragdoll hit, no respawn')
+    P.Remove(v); hooks.PlayerDisconnected(u)
+    check(not next(g.falls) and not P.cooldown[u] and liveActors()==0,'no leaked actor or debris after disconnect')
+end
+print('PARALLEL PARADOX server:',count,'checks with engine doubles',nativeRise and 'native hg.FakeUp + sv_lungs death gate' or '',baseFile and 'Facepunch behaviour driver' or '')
 
 -- Decode real packets in actual client handlers, exercise scales/selection and
 -- hook lifetimes. Does not check fonts, shader output or PVS replication.
@@ -558,8 +723,21 @@ do
             btn=MOUSE_MIDDLE; hooks.Think(); hooks.Think()
             btn=nil; hooks.Think()
         end
-        check(#sent==i and sent[i][1]==2 and sent[i][2]==two.id and sent[i][3]==i,'one command for radial sector')
+        check(#sent==i and sent[i][1]==2 and sent[i][2]==two.id and sent[i][3]==s.slots[2].serial and sent[i][4]==i,'one command for radial sector')
     end
+    local function utility(dx,dy)
+        hooks.PreDrawHalos()
+        btn=MOUSE_MIDDLE; hooks.Think(); btn=nil; hooks.Think()
+        mouseX=width*.5+dx; mouseY=height*.5+dy
+        panel:Paint(); panel:OnMousePressed(MOUSE_LEFT)
+        return sent[#sent][4]
+    end
+    check(utility(-130,350)==P.replace and utility(128,350)==P.dismiss,'choose slot, replace or dismiss')
+    s.slots[2].inv=true; s.slots[2].order=0
+    P.Sync(s); play(lastOwnerFrame()); drawHUD()
+    check(labels[P.locale.ru.immortal] and utility(0,80)==P.dismiss,'immortal HUD and dedicated cancel')
+    s.slots[2].inv=false; s.slots[2].order=P.O.MIMIC
+    P.Sync(s); play(lastOwnerFrame())
     local old=halo.Add
     local seen=0
     halo.Add=function(list,_,_,_,_,_,through) if list[1]==BZ.Body(r) and through then seen=seen+1 end end
@@ -617,13 +795,44 @@ do
     body:SetNWString('BZ.PP.Muzzle','1')
     body:SetNWString('BZ.PP.Eject','2')
     body:SetNWBool('BZ.PP.Rifle',true)
-    play({'bz_pp_fire',{body,false,.12,'gun.wav'}})
+    body:SetNWInt('BZ.PP.Serial',7)
+    play({'bz_pp_fire',{body,false,.12,6,'old.wav'}})
+    check(#cues==0 and not body.ppFlash,'ignore late fire from a replaced actor')
+    play({'bz_pp_fire',{body,false,.12,7,'gun.wav'}})
     actor.Draw(body); actor.Draw(body)
     check(#effects==2 and effects[1]=='MuzzleFlash' and effects[2]=='RifleShellEject' and #cues==1 and cues[1]=='gun.wav','exactly one flash, shell and report across render passes')
-    play({'bz_pp_fire',{body,true,1.8}})
+    play({'bz_pp_fire',{body,true,1.8,7}})
     actor.Draw(body)
     check(#effects==2 and #cues==2 and body.ppReload==now and body.ppDuration==1.8,'reload without shots')
     actor.OnRemove(body)
     check(not body.cb and not IsValid(gun),'actor cleanup')
+
+    EyePos=function() return Vector() end
+    Material=function() return {GetTexture=noop} end
+    CreateMaterial=function() return {} end
+    local stopped=0
+    CreateSound=function() return {PlayEx=noop,Stop=function() stopped=stopped+1 end} end
+    local victim=person(Vector(110,50,5))
+    for _,ent in ipairs({victim,body}) do
+        ent.GetBoneCount=body.GetBoneCount
+        ent.GetBoneName=function() return 'ValveBiped.Bip01_R_Hand' end
+        ent.AddCallback=body.AddCallback; ent.RemoveCallback=body.RemoveCallback
+        ent.InvalidateBoneCache=noop
+    end
+    local function stage(event)
+        play({'bz_pp_fx',{event,1,p,body.id,7,victim.id,body.pos}})
+        hooks.Think()
+    end
+    body:SetNWFloat('BZ.PP.Fuse',now+.7)
+    stage(P.events.fusion)
+    check(body.cb and victim.cb and hooks.SetupMove,'both meshes and local pull bound')
+    body:SetNWFloat('BZ.PP.Fuse',0)
+    now=now+.2; hooks.Think()
+    check(not victim.cb and not body.cb and stopped==1 and not hooks.SetupMove and not IsValid(gun),'release both meshes, prediction, snapshot and sound on interrupt')
+    body:SetNWFloat('BZ.PP.Fuse',now+.7)
+    stage(P.events.fusion); stage(P.events.merge)
+    check(not victim.cb and not body.cb and stopped==2 and hooks.PostDrawTranslucentRenderables,'collapse retires pull before afterimage')
+    now=now+.94; hooks.Think()
+    check(not hooks.Think and not hooks.SetupMove and not hooks.PostDrawTranslucentRenderables,'afterimage ends without hooks')
 end
 print('PARALLEL PARADOX client:',count-serverChecks,'checks with net/renderer doubles')
