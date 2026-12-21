@@ -1,6 +1,7 @@
 local P=BZ.Paradox
 include('bizarre/paradox/cl_hud.lua')
 include('bizarre/paradox/cl_effects.lua')
+include('bizarre/paradox/cl_orders.lua')
 local id='BZ.Parallel'
 local state
 local wheel=BZ.Schultz.NewWheel(id..'.Wheel','bz_pp_cycle',nil,function()
@@ -15,6 +16,13 @@ local function halos()
         local e=Entity(x.id)
         x.e=IsValid(e) and e:GetClass()==P.class and e:GetNWEntity('BZ.PP.Master')==p
             and e:GetNWInt('BZ.PP.Slot')==i and e or nil
+    end
+    for idx,mark in pairs(s.marks) do
+        local q=Entity(idx)
+        if CurTime()>=mark.untilTime then s.marks[idx]=nil
+        elseif IsValid(q) and q:IsPlayer() and q:UserID()==mark.user then
+            if q:Alive() then halo.Add({BZ.Body(q)},bright,1.6,1.6,2,true,true) else s.marks[idx]=nil end
+        end
     end
     local body=BZ.Body(p)
     local src=p:EyePos()
@@ -32,15 +40,18 @@ local function halos()
     end
 end
 local language=GetConVar('gmod_language')
+local function lang()
+    return P.locale[language and language:GetString()] or P.locale.ru
+end
 local function drawOwner()
     local p=LocalPlayer()
     if state and IsValid(p) and p:Alive() then
-        local lang=language and language:GetString()
-        P.DrawHUD(state,P.locale[lang] or P.locale.ru,CurTime())
+        P.DrawHUD(state,lang(),CurTime())
     end
 end
 local function remove()
     state=nil
+    P.StopOrders()
     wheel(false)
     hook.Remove('PreDrawHalos',id)
     hook.Remove('HUDPaint',id)
@@ -52,7 +63,7 @@ end
 net.Receive('bz_pp_state',function()
     if not net.ReadBool() then remove(); P.ClearFX(LocalPlayer()); return end
     local t=CurTime()
-    local s=state or {slots={},broken={}}
+    local s=state or {slots={},broken={},marks={}}
     local choice=net.ReadUInt(2)
     if s.choice~=choice then s.changed=t; s.untilMsg=0 end
     s.choice=choice; s.focus=net.ReadUInt(2)
@@ -67,7 +78,7 @@ net.Receive('bz_pp_state',function()
             local idx=net.ReadUInt(16)
             local a=before and before.id==idx and before or {start=t,id=idx}
             a.ends=net.ReadFloat(); a.hp=net.ReadUInt(12)
-            a.target=net.ReadBool(); a.warn=net.ReadFloat(); a.frozen=net.ReadBool()
+            a.order=net.ReadUInt(3); a.echo=net.ReadBool(); a.warn=net.ReadFloat(); a.frozen=net.ReadBool()
             a.left=a.frozen and (a.left or a.ends-t) or nil
             s.slots[i]=a; s.broken[i]=nil
         else
@@ -79,22 +90,35 @@ net.Receive('bz_pp_state',function()
         hook.Add('PreDrawHalos',id,halos)
         hook.Add('HUDPaint',id,drawOwner)
     end
+    if s.suppressed then
+        P.StopOrders(); s.orders=nil; s.marks={}
+    elseif not s.orders then
+        P.StartOrders(s,lang); s.orders=true
+    end
     state=s
     wheel(not s.suppressed)
     if s.suppressed then P.ClearFX(LocalPlayer()) end
+end)
+net.Receive('bz_pp_reveal',function()
+    local idx=net.ReadUInt(16)
+    local user=net.ReadUInt(32)
+    local untilTime=net.ReadFloat()
+    if state and not state.suppressed then state.marks[idx]={user=user,untilTime=untilTime} end
 end)
 net.Receive('bz_pp_fx',function()
     local event=net.ReadUInt(4)
     local slot=net.ReadUInt(2)
     local owner=net.ReadEntity()
-    local e=net.ReadEntity()
-    local body=net.ReadEntity()
+    local e=net.ReadUInt(16)
+    local body=net.ReadUInt(16)
     local pos=net.ReadVector()
-    local from=net.ReadVector()
     if state and owner==LocalPlayer() then
-        if event==P.events.swap or event==P.events.save then state.shift=slot; state.swapped=CurTime() end
         if event==P.events.explode then state.broken[slot]=CurTime() end
     end
-    P.Effect(event,owner,e,body,pos,from)
+    local model
+    if event==P.events.breakup or event==P.events.merge or event==P.events.explode then
+        model={path=net.ReadString(),skin=net.ReadUInt(10),yaw=net.ReadFloat(),seq=net.ReadUInt(16),cycle=net.ReadFloat()}
+    end
+    P.Effect(event,owner,e,body,pos,model)
 end)
 for _,h in ipairs({'ShutDown','PreCleanupMap','OnReloaded'}) do hook.Add(h,id,P.Reset) end

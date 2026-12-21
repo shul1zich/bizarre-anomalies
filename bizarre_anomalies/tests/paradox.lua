@@ -38,11 +38,11 @@ function mt:Length2D() return math.sqrt(self.x^2+self.y^2) end
 function mt:GetNormalized() return self*(1/math.max(self:Length(),1e-8)) end
 function mt:DistToSqr(b) return (self-b):LengthSqr() end
 function mt:Distance(b) return (self-b):Length() end
-function mt:Angle() return Vector(0,math.deg(math.atan(self.y,self.x)),0) end
+function mt:Angle() return Angle(0,math.deg(math.atan(self.y,self.x)),0) end
 function Angle(x,y,z) local v=Vector(x,y,z); v.p=x or 0; return v end
 vector_origin=Vector()
 IN_RELOAD=8; IN_ATTACK=1; IN_ATTACK2=2; IN_USE=4
-MASK_SHOT=1174421507; MOVETYPE_WALK=2; MOVETYPE_LADDER=9; MOVETYPE_NONE=0
+MASK_SOLID_BRUSHONLY=16395; MASK_SHOT=1174421507; MOVETYPE_WALK=2; MOVETYPE_LADDER=9; MOVETYPE_NONE=0
 DMG_BULLET=1; DMG_BUCKSHOT=2; DMG_CLUB=4; DMG_SLASH=8
 local count=0
 local function check(x,msg)
@@ -69,7 +69,8 @@ net={Receive=function(k,f) receivers[k]=f end,Start=function(k) channel=k; packe
     WriteUInt=write,WriteFloat=write,WriteBool=write,WriteString=write,WriteEntity=write,WriteVector=write,
     ReadUInt=read,ReadFloat=read,ReadBool=read,ReadString=read,ReadEntity=read,ReadVector=read,
     Send=function(p) frames[#frames+1]={channel,packet,p} end}
-function RecipientFilter() return {AddPlayer=noop,AddPAS=noop} end
+net.SendPAS=net.Send
+function RecipientFilter() return {AddPlayer=noop,AddPAS=noop,AddPVS=noop} end
 local cls={}
 scripted_ents={Register=function(c,name) cls[name]=c end}
 local wall,grounded,aim,mesh=false,true
@@ -86,6 +87,8 @@ util={TraceHull=trace,TraceLine=trace,IsInWorld=yes,AddNetworkString=noop}
 navmesh={IsLoaded=function() return mesh end}
 constraint={HasConstraints=no}
 local shots=0
+util.IsValidModel=yes
+angle_zero=Angle()
 local proto={valid=true,IsPlayer=no,IsRagdoll=no,IsWorld=no,IsBot=no,IsAdmin=no,InVehicle=no,Crouching=no,
     IsBerserk=no,HasGodMode=no,SetOwner=noop,SetLagCompensated=noop,SetSolid=noop,SetMoveType=noop,SetCollisionBounds=noop,
     SetModel=noop,SetSkin=noop,SetMaterial=noop,SetColor=noop,SetPoseParameter=noop,SetNoDraw=noop,
@@ -96,6 +99,15 @@ local proto={valid=true,IsPlayer=no,IsRagdoll=no,IsWorld=no,IsBot=no,IsAdmin=no,
     ResetSequence=function(self,s) self.seq=s end,LookupSequence=function() return 3 end,SetCycle=noop,
     GetHull=function() return Vector(-16,-16,0),Vector(16,16,72) end,SetPlaybackRate=noop,TestPVS=no}
 proto.SetSequence=proto.ResetSequence
+proto.GetSequenceGroundSpeed=function() return 0 end
+proto.GetVelocity=function(self) return self.velocity or vector_origin end
+proto.SetCollisionGroup=noop; proto.SetRenderMode=noop; proto.SetupBones=noop
+proto.GetPhysicsObjectCount=function() return 0 end
+proto.GetColor=function() return {a=255} end
+proto.UserID=function(self) return 120+self.id end
+proto.SetEyeAngles=function(self,view) self.view=view end
+proto.SetNWAngle=noop
+
 proto.GetPoseParameter=noop
 function proto:Alive() return not self.killed end
 function proto:Kill() self.killed=true end
@@ -115,7 +127,7 @@ function proto:SetHealth(v) self.hp=v end
 function proto:Remove() self.valid=false; if self.OnRemove then self:OnRemove() end end
 function proto:Spawn() if self.Initialize then self:Initialize() end end
 function proto:Explode() self.Exploded=true; shots=shots+1; self:Remove() end
-for _,tag in ipairs({'Vector','Float','Entity','Int','String'}) do
+for _,tag in ipairs({'Vector','Float','Entity','Int','String','Bool'}) do
     proto['SetNW'..tag]=function(self,k,v) self[k]=v end
     proto['GetNW'..tag]=function(self,k,d) return self[k] or d end
 end
@@ -135,7 +147,7 @@ local function person(pos)
 end
 local p,q,r=person(Vector()),person(Vector(660,0,0)),person(Vector(360,0,0))
 local function damage(d)
-    return {n=d,GetDamage=function(self) return self.n end,SetDamage=function(self,n) self.n=n end,SetDamageForce=noop}
+    return {n=d,GetAttacker=noop,GetDamage=function(self) return self.n end,SetDamage=function(self,n) self.n=n end,SetDamageForce=noop}
 end
 function DamageInfo() return damage(0) end
 include('bizarre/sh_config.lua')
@@ -191,7 +203,7 @@ check(P.Use(s,now,true) and s.focus==1,'select first')
 local ends=x.ends
 aim=q
 check(P.Use(s,now,true) and x.target==q and x.ends==ends and x.hp==60,'redirect without renewal')
-tick(.05); check(x.e.pos.x>72 and x.seq=='run','no navmesh movement')
+tick(.05); check(x.e.pos.x>72 and x.seq=='walk','no navmesh acceleration')
 aim=nil; p.view=Angle(0,177,0)
 check(P.Use(s,now,true) and not x.target,'recall')
 p.view=Angle(); s.choice=3
@@ -201,18 +213,20 @@ check(not P.Use(s,now) and s.swap==0 and p.pos==a,'blocked hull')
 wall=false; grounded=false
 check(not P.Use(s,now) and s.swap==0,'no floor')
 grounded=true
-check(P.Use(s,now) and p.pos==b and x.e.pos==a and x.identity==now+1.5 and x.e.seq==7,'exchange + identity')
+check(P.Use(s,now) and p.pos==b and x.e.pos==a and x.identity==now+2.5 and x.e.seq==7,'exchange + identity')
 check(p.hp==63 and p.organism.blood==4200 and s.swap==now+8 and not P.Use(s,now),'state and cooldown')
 y.e:OnTakeDamage(damage(19)); check(y.hp==41,'real actor damage')
 y.e:OnTakeDamage(damage(41)); check(not s.slots[2] and shots==0,'no blast on destruction')
 tick(firstReady-now+.01)
+local falling=next(s.falls)
+check(IsValid(falling) and falling.class=='prop_ragdoll','physical expiration')
 check(not s.slots[1] and shots==0 and P.Charge(s,now)==1 and now<s.charges[2],'expiry, first refill')
 s.choice=2; aim=q; check(P.Use(s,now),'use restored slot')
 x=s.slots[1]; q.pos=x.e.pos; tick(.06)
 check(x.warn and shots==0,'warning before detonation')
 q.pos=Vector(810,0,0); tick(.5)
 check(shots==1 and not s.slots[1],'one native blast on location, target can escape')
-tick(1); s.choice=1
+tick(1.6); s.choice=1
 check(P.Use(s,now),'invasion')
 local inv=s.slots[3]
 check(inv.hp==100 and inv.ends==now+25 and inv.speed==204 and s.invasion==now+45,'invasion stats')
@@ -230,9 +244,12 @@ navmesh.GetNearestNavArea=function(v) if v==prev then return start end; return f
 mesh=true; inv.repath=0; tick(.1)
 check(inv.nav=='mesh' and #inv.route==2 and P.nodes==P.C.navBudget-3 and inv.e.pos==prev,'bounded mesh search')
 mesh=false; wall=false; inv.check=0; tick(.1)
-check(math.abs(inv.e.pos.x-prev.x-20.4)<.001,'85 percent')
+check(inv.velocity:Length2D()>0 and inv.velocity:Length2D()<204,'accelerating')
+tick(.1); tick(.1)
+check(math.abs(inv.velocity:Length2D()-204)<.001 and inv.seq=='run','85 percent top speed')
 q.pos=inv.e.pos; tick(.06)
 check(inv.warn and not q.killed,'contact warning')
+check(not IsValid(falling) and not next(s.falls),'ragdoll cleanup')
 q.pos=q.pos+Vector(200,0,0); tick(.2)
 check(not inv.warn and not q.killed,'contact broken')
 q.blocked=true; q.pos=inv.e.pos; tick(.1)
@@ -298,7 +315,161 @@ hooks.PlayerDeath(p); hooks.PlayerDisconnected(p)
 check(not P.owners[p] and not P.spent[p] and P.owners[r],'independent cleanup')
 hooks.ZB_EndRound()
 check(not next(P.owners) and not hooks.Tick and hooks.EntityTakeDamage==native and not next(timers),'all inactive')
-print('PARALLEL PARADOX server:',count,'checks with engine doubles')
+-- Optional execution of the actual hg.FakeUp from the supplied source.
+-- Source physics, hook arbitration, commands and network remain simulated.
+local source=os.getenv('BZ_ZCITY_ROOT')
+local nativeRise=false
+do
+    local u=person(Vector(20,0,0))
+    local fake=ents.Create('prop_ragdoll')
+    fake.IsRagdoll=yes; fake.pos=Vector(20,0,12)
+    u.FakeRagdoll=fake; u.organism.larmamputated=true
+    u.organism.blood=3512
+    P.Apply(u)
+    local owner=P.owners[u]
+    owner.choice=2; aim=nil; P.Use(owner,now)
+    local actor=owner.slots[1]
+    local dest=actor.e.pos
+    local untilTime=actor.ends
+    owner.choice=3
+    hg={FakeUp=no}
+    hook.Run=noop
+    check(not P.Use(owner,now) and owner.swap==0 and u.FakeRagdoll==fake,'failed getup aborts before relocation')
+    if source then
+        local f=assert(io.open(source..'/lua/homigrad/fake/sv_tier_0.lua'))
+        local text=f:read('*a'); f:close()
+        local code=assert(text:match('(function hg%.FakeUp%b().-\nend)'))
+        code=code:gsub('//[^\n]*',''):gsub('!=','~='):gsub('!','not ')
+        u.Armor=function() return 5 end
+        u.SetArmor=function(_,v) assert(v==5) end
+        u.GetActiveWeapon=noop
+        u.ConCommand=noop; u.SetRenderMode=noop; u.DrawWorldModel=noop
+        u.SelectWeapon=noop; u.DrawShadow=noop; u.SetVelocity=noop
+        u.Spawn=function(self) assert(OverrideSpawn); self.hp=100; hooks.PlayerSpawn(self) end
+        fake.LookupBone=function() return 0 end
+        fake.GetBoneMatrix=function() return {GetTranslation=function() return fake.pos end} end
+        fake.IsOnFire=no; fake.GetPhysicsObject=noop
+        timer.Simple=noop
+        hg.ragdollFake={[u]=fake}
+        hg.OverrideSpawn=function() assert(OverrideSpawn) end
+        hg.GetUpPos=function() return nil end
+        local env=setmetatable({hg=hg,vecZero=Vector(),hook_Run=noop,NET_Up=noop},{__index=_G,
+            __newindex=function(_,k,v) _G[k]=v end})
+        assert(load(code,'@hg.FakeUp','t',env))()
+        nativeRise=true
+    else
+        hg.FakeUp=function(w,force,instant)
+            assert(force and instant and w==u)
+            OverrideSpawn=true; hooks.PlayerSpawn(w); OverrideSpawn=nil
+            w.FakeRagdoll=nil; fake:Remove(); return true
+        end
+    end
+    fake.GetPhysicsObjectCount=function() return 1 end
+    fake.TranslatePhysBoneToBone=function() return 0 end
+    fake.GetBoneMatrix=function() return {GetTranslation=function() return fake.pos end,GetAngles=function() return Angle(10,30,20) end} end
+    actor.e.SetNetVar=function(e,key,v) e[key]=v end
+    EF_NOINTERP=8
+    proto.IsEffectActive=function(e) return e.effect~=nil end
+    proto.AddEffects=function(e,v) e.effect=v end
+    proto.RemoveEffects=function(e,v) assert(e.effect==v); e.effect=nil end
+    local before=#frames
+    check(P.Use(owner,now) and not u.FakeRagdoll and not OverrideSpawn,'native immediate getup')
+    check(u.hp==63 and u.organism.blood==3512 and u.organism.larmamputated and P.owners[u]==owner,'unchanged injury and ownership')
+    check(u.pos==dest and actor.ends==untilTime and before==#frames,'no FX or lifetime extension')
+    local down=actor.e['BZ.PP.Down']
+    check(down and down[0][1].z==11 and down[0][2].y==30 and actor.e.effect==8,'relative rag pose and interpolation cut')
+    tick(.15); check(not actor.e.effect and actor.e['BZ.PP.DownEnd']>now,'interpolation restored before pose ends')
+    tick(2.4); check(not actor.e['BZ.PP.Down'] and actor.e['BZ.PP.DownEnd']==0,'prone animation released')
+    P.Remove(u)
+end
+do
+    local u=person(Vector())
+    local target=person(Vector(390,0,0))
+    local gun=ents.Create('weapon_gun')
+    gun.ishgweapon=true; gun.WorldModel='models/test.mdl'
+    gun.GetHoldType=function() return 'ar2' end
+    gun.Primary={ClipSize=3,Wait=.11,Sound={'weapons/example.wav'}}
+    gun.clip=3
+    gun.FireBullet=function() error('real shot') end
+    gun.Shoot=gun.FireBullet; gun.Reload=gun.FireBullet; gun.TakePrimaryAmmo=gun.FireBullet
+    S.Held=function(v) if v==u then return gun end end
+    P.Apply(u); local owner=P.owners[u]
+    owner.choice=2; aim=nil; P.Use(owner,now)
+    local actor=owner.slots[1]; local expiry=actor.ends
+    local function order(which)
+        tick(.14)
+        packet={1,actor.e.id,which}
+        receivers.bz_pp_order(21,u)
+        check(actor.order==which and actor.ends==expiry,'order '..which)
+    end
+    packet={1,actor.e.id+3,4}; receivers.bz_pp_order(21,u)
+    check(actor.order==6,'stale order rejected')
+    order(2)
+    local pos=actor.e.pos
+    tick(.3); check(actor.e.pos==pos and actor.seq=='idle','HOLD')
+    u.pos=Vector(380,0,0); u.velocity=Vector(150,0,0)
+    order(1); tick(.1); tick(.1)
+    check(actor.e.pos.x>pos.x and actor.velocity:Length2D()<=240,'FOLLOW')
+    local traceLine=util.TraceLine
+    util.TraceLine=function(tr)
+        if tr.mask==MASK_SHOT then return {Hit=true,HitPos=Vector(240,0,0),HitNormal=Vector(0,0,1)} end
+        return traceLine(tr)
+    end
+    order(3); util.TraceLine=traceLine
+    for _=1,16 do tick(.08) end
+    check(actor.order==2 and math.abs(actor.e.pos.x-240)<17,'MOVE arrival automatically holds')
+    aim=target
+    order(5)
+    local startFrame=#frames
+    for _=1,28 do tick(.11) end
+    local emitted,loading=0,0
+    for i=startFrame+1,#frames do
+        if frames[i][1]=='bz_pp_fire' then
+            if frames[i][2][2] then loading=loading+1 else emitted=emitted+1 end
+        end
+    end
+    check(emitted>=3 and loading>=1 and gun.clip==3 and target.hp==63 and shots==1,'ENGAGE effects only and reload')
+    order(4); check(actor.target==target and not actor.warn,'HUNT target')
+    order(6); tick(.08); check(not actor.target and (actor.seq=='idle' or actor.seq=='crouch'),'MIMIC')
+    u.pos=actor.e.pos-Vector(180,0,0); u.velocity=Vector(165,0,0)
+    u.KeyDown=function(_,key) return key==IN_ATTACK end
+    owner.choice=3; aim=nil
+    check(P.Use(owner,now),'moving silent swap')
+    local origin=actor.e.pos
+    tick(.08)
+    check(actor.velocity.x>160 and actor.e.pos.x>origin.x and actor.carry.shooting,'motion and trigger carried')
+    for _=1,26 do tick(.1) end
+    check(not actor.identity and actor.escape and actor.point and actor.ends==expiry,'autonomous cover')
+    util.TraceLine=function(tr)
+        if tr.mask==MASK_SOLID_BRUSHONLY then return {Hit=tr.endpos.y<actor.e.pos.y-290} end
+        return traceLine(tr)
+    end
+    local left=P.traces
+    local cover=P.Cover(actor,now)
+    check(cover.y<actor.e.pos.y-290 and left-P.traces==10,'prefer corner out of view with bounded search')
+    util.TraceLine=traceLine
+    local d=damage(60); d.GetAttacker=function() return target end
+    actor.e:OnTakeDamage(d)
+    check(owner.marks[target]==now+2 and frames[#frames-1][1]=='bz_pp_fx' and not actor.e.valid,'two second reveal on destroy')
+    local private=frames[#frames-2]
+    check(private[1]=='bz_pp_reveal' and private[3]==u,'owner only mark')
+    tick(2.01); check(not next(owner.marks),'reveal expires')
+    owner.choice=1; aim=target
+    check(P.Use(owner,now),'new invasion')
+    local hunter=owner.slots[3]
+    target.pos=hunter.e.pos+Vector(40,0,0)
+    tick(.06); check(hunter.warn and hooks.SetupMove,'pull before contact')
+    local mv={GetOrigin=function() return target.pos end,GetVelocity=function() return Vector(130,0,-15) end,
+        SetVelocity=function(self,v) self.v=v end,SetForwardSpeed=noop,SetSideSpeed=noop,SetUpSpeed=noop}
+    hooks.SetupMove(target,mv)
+    check(mv.v.x<0 and mv.v.z==-15,'pull cancels walking but not gravity')
+    hunter.e:OnTakeDamage(damage(100))
+    check(not hooks.SetupMove and not target.killed,'destroying invasion releases immediately')
+    P.Remove(u)
+    S.Held=noop; aim=nil
+end
+
+print('PARALLEL PARADOX server:',count,'checks with engine doubles',nativeRise and 'native hg.FakeUp' or '')
 
 -- Decode real packets in actual client handlers, exercise scales/selection and
 -- hook lifetimes. Does not check fonts, shader output or PVS replication.
@@ -358,8 +529,101 @@ for _,resolution in ipairs({{800,600},{1280,720},{1920,1080},{3440,1440}}) do
         end
     end
 end
+do
+    MOUSE_LEFT,MOUSE_MIDDLE,MOUSE_RIGHT=1,2,3
+    local btn,panel,mouseX,mouseY
+    local sent={}
+    RealTime=CurTime
+    math.atan2=math.atan2 or math.atan
+    p.IsTyping=no
+    draw.RoundedBox=noop; draw.SimpleText=noop
+    input={IsMouseDown=function(k) return k==btn end,SetCursorPos=function(a,b) mouseX,mouseY=a,b end}
+    gui={IsGameUIVisible=no,MouseX=function() return mouseX end,MouseY=function() return mouseY end}
+    vgui={CursorVisible=no,Create=function()
+        panel={valid=true,SetSize=noop,SetKeyboardInputEnabled=noop,MakePopup=noop,SetAlpha=noop,Remove=function(v) v.valid=false end}
+        return panel
+    end}
+    net.SendToServer=function() sent[#sent+1]=packet end
+    for i=1,6 do
+        hooks.PreDrawHalos()
+        btn=MOUSE_MIDDLE; hooks.Think()
+        check(IsValid(panel),'MMB opens order ring')
+        btn=nil; hooks.Think()
+        local a=(i-1)*math.pi/3
+        mouseX=width*.5+math.sin(a)*210; mouseY=height*.5-math.cos(a)*210
+        panel:Paint()
+        panel:OnMousePressed(MOUSE_LEFT)
+        if i>=3 and i<=5 then
+            check(#sent==i-1,'wait for in-world aim')
+            btn=MOUSE_MIDDLE; hooks.Think(); hooks.Think()
+            btn=nil; hooks.Think()
+        end
+        check(#sent==i and sent[i][1]==2 and sent[i][2]==two.id and sent[i][3]==i,'one command for radial sector')
+    end
+    local old=halo.Add
+    local seen=0
+    halo.Add=function(list,_,_,_,_,_,through) if list[1]==BZ.Body(r) and through then seen=seen+1 end end
+    play({'bz_pp_reveal',{r.id,r:UserID(),now+2}})
+    hooks.PreDrawHalos(); now=now+1.99; hooks.PreDrawHalos()
+    now=now+.01; hooks.PreDrawHalos()
+    check(seen==2,'killer halo through walls, expires at two seconds')
+    halo.Add=old
+end
 p.lock=true; P.Suppress(p); play(lastOwnerFrame()); drawHUD()
 check(not enabled and labels[P.locale.ru.lock],'suppression stops input')
 p.lock=nil; P.Remove(p); play(lastOwnerFrame())
 check(not hooks.PreDrawHalos and not hooks.HUDPaint and not enabled,'remove client hooks')
+-- Invoke the real client callbacks with a one-bone model. Exercise late
+-- arrival of the rag pose, cosmetic fire, repeated Draw passes and teardown.
+do
+    local actor={}
+    dofile('lua/bizarre/paradox/cl_actor.lua')(actor)
+    local cues,effects,gun={},{}
+    sound={Play=function(path) cues[#cues+1]=path end}
+    util.Effect=function(key) effects[#effects+1]=key end
+    EffectData=function()
+        return {SetOrigin=noop,SetAngles=noop,SetFlags=noop,SetScale=noop,SetEntity=noop,SetAttachment=noop}
+    end
+    ClientsideModel=function(path)
+        gun=ents.Create(path)
+        gun.SetBodyGroups=noop; gun.DrawModel=noop
+        gun.LookupAttachment=function() return 0 end
+        gun.GetAttachment=function(_,i) return {Pos=Vector(i,0,0),Ang=Angle()} end
+        return gun
+    end
+    local body=ents.Create(P.class)
+    body.pos=Vector(100,50,5)
+    body.GetBoneCount=function() return 1 end
+    body.GetBoneParent=function() return -1 end
+    body.LookupBone=function(_,name) if name:find('R_Hand') then return 0 end end
+    local root={pos=body.pos,GetTranslation=function(m) return m.pos end,GetAngles=function() return Angle() end,
+        SetTranslation=function(m,v) m.pos=v end,SetAngles=noop}
+    body.GetBoneMatrix=function() return root end
+    body.SetBoneMatrix=noop
+    body.AddCallback=function(self,_,f) self.cb=f; return 4 end
+    body.RemoveCallback=function(self,_,id) assert(id==4); self.cb=nil end
+    body.InvalidateBoneCache=noop
+    body.DrawModel=function(self) if self.cb then self:cb(1) end end
+    body.GetNetVar=function(_,key) if key=='BZ.PP.Down' then return {[0]={Vector(7,5,10),Angle()}} end end
+    body.GetNWAngle=function() return Angle() end
+    LerpVector=function(k,a,b) return a+(b-a)*k end
+    LerpAngle=LerpVector
+    LocalToWorld=function(_,_,pos,ang) return pos,ang end
+    body:SetNWFloat('BZ.PP.DownEnd',now+2.5)
+    actor.Draw(body)
+    check(root.pos:DistToSqr(Vector(107,55,15))==0,'rag pose in clone space')
+    body:SetNWFloat('BZ.PP.DownEnd',0)
+    body:SetNWString('BZ.PP.Model','models/dummy.mdl')
+    body:SetNWString('BZ.PP.Muzzle','1')
+    body:SetNWString('BZ.PP.Eject','2')
+    body:SetNWBool('BZ.PP.Rifle',true)
+    play({'bz_pp_fire',{body,false,.12,'gun.wav'}})
+    actor.Draw(body); actor.Draw(body)
+    check(#effects==2 and effects[1]=='MuzzleFlash' and effects[2]=='RifleShellEject' and #cues==1 and cues[1]=='gun.wav','exactly one flash, shell and report across render passes')
+    play({'bz_pp_fire',{body,true,1.8}})
+    actor.Draw(body)
+    check(#effects==2 and #cues==2 and body.ppReload==now and body.ppDuration==1.8,'reload without shots')
+    actor.OnRemove(body)
+    check(not body.cb and not IsValid(gun),'actor cleanup')
+end
 print('PARALLEL PARADOX client:',count-serverChecks,'checks with net/renderer doubles')

@@ -46,7 +46,7 @@ local function line(x,y,w,c,h)
     surface.DrawRect(px+x*k,py+y*k,k*w,math.max(1,(h or 1)*k))
 end
 local function time(d) return string.format('%.1f',math.max(0,d)) end
-local function side(s,i,t,lang,travel,arc)
+local function side(s,i,t,lang)
     local sign=i==1 and -1 or 1
     local x=sign*65
     local label=sign*143
@@ -59,7 +59,7 @@ local function side(s,i,t,lang,travel,arc)
         local rise=a and math.Clamp((t-a.start)/.24,0,1) or 0
         local scale=selected and 109 or 99
         if selected then picture('dial',x,-69,130,155) end
-        picture('mirror',x*(1-travel),-65+arc+10*(1-rise),scale,60+195*rise,i==1,
+        picture('mirror',x,-65+10*(1-rise),scale,60+195*rise,i==1,
             selected and 255 or 217,selected and 235 or 187,255)
     end
     if a then
@@ -67,7 +67,7 @@ local function side(s,i,t,lang,travel,arc)
         text(time(left)..'  ·  '..a.hp..' HP',label,-57,col)
         line(label-42,-45,84,ink,4)
         line(label-42,-45,84*a.hp/P.C.double.hp,col,3)
-        text(a.frozen and lang.paused or a.warn>t and lang.warning or a.target and lang.chase or lang.idle,label,-29,col)
+        text(a.frozen and lang.paused or a.warn>t and lang.warning or a.echo and lang.echo or P.orders[a.order] or lang.idle,label,-29,col)
         if s.focus==i then text('◆',label,-77,rose) end
     else
         local cd=s.charges[i]-t
@@ -76,15 +76,11 @@ local function side(s,i,t,lang,travel,arc)
 end
 function P.DrawHUD(s,lang,t)
     layout()
-    local elapsed=math.Clamp((t-(s.swapped or -1))/.56,0,1)
-    local travel=math.sin(math.pi*elapsed)
-    local arc=math.sin(2*math.pi*elapsed)*18
-    local shift=s.shift or 1
     local spent=s.spent or not s.enabled
     picture('dial',0,-76,164,spent and 56 or 205)
-    side(s,1,t,lang,shift==1 and travel or 0,shift==1 and arc or 0)
-    side(s,2,t,lang,shift==2 and travel or 0,shift==2 and arc or 0)
-    picture('origin',(shift==1 and -65 or 65)*travel,-75-arc,124,255,false,255,spent and 177 or 255,spent and 184 or 255)
+    side(s,1,t,lang)
+    side(s,2,t,lang)
+    picture('origin',0,-75,124,255,false,255,spent and 177 or 255,spent and 184 or 255)
     local alive=s.slots[1] or s.slots[2]
     local chance=not s.enabled and lang.none or s.spent and lang.spent or alive and lang.ready or lang.empty
     text('SECOND CHANCE  ·  '..chance,0,-169,spent and rose or alive and cream or violet)
@@ -111,6 +107,7 @@ function P.DrawHUD(s,lang,t)
         line(-135+(j-1)*21,35,16,hue,j==i and 3 or 1)
         line(119-(j-1)*21,35,16,hue,j==i and 3 or 1)
     end
+    P.OrderHint(s,lang,k)
     local key=BZ.Body(LocalPlayer())==LocalPlayer() and 'E' or 'E ×2'
     text('ALT + ↕  '..lang.wheel,-131,75,cream)
     text(key..'  '..lang.use,-14,75,cream)

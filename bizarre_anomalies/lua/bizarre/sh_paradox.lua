@@ -3,25 +3,40 @@ local P={owners={}}
 BZ.Paradox=P
 BZ.Config.ParallelParadox={
     secondChance=true, targetRange=2400, aimRadius=44, aimSlack=2.4,
-    invasion={hp=100,life=25,cd=45,fusion=.7,speed=.85},
+    invasion={hp=100,life=25,cd=45,fusion=.7,pull=42,speed=.85},
     double={hp=60,life=20,cd=20,warning=.48,radius=94,grenade='ent_hg_grenade_m67'},
-    swap={cd=8,identity=1.5},
-    step=.05,navBudget=64,traceBudget=180,navLimit=96,refresh=.65
+    swap={cd=8,identity=2.5},
+    fall=2.25,mark=2,step=.05,navBudget=64,traceBudget=180,navLimit=96,refresh=.65
 }
 P.C=BZ.Config.ParallelParadox
 P.names={'PARALLEL INVASION','DEAD DOUBLE','DIMENSIONAL SWAP'}
+P.orders={'FOLLOW','HOLD','MOVE','HUNT','ENGAGE','MIMIC'}
 P.locale={
-    ru={ready='ГОТОВО',use='Применить',target='Нужна цель',empty='Нет двойника',space='Нет безопасного места',
+    ru={orders='СКМ   ·   ПРИКАЗЫ',point='СКМ — точка',enemy='СКМ — противник',back='ПКМ — отмена',
+        echo='Эхо',ordersHelp={'Идти следом','Ждать на месте','Бежать к точке','Атаковать взрывом','Имитировать огонь','Вести себя обычно'},
+        ready='ГОТОВО',use='Применить',target='Нужна цель',empty='Нет двойника',space='Нет безопасного места',
         aim='Выберите двойника',chase='Погоня',idle='Ожидает',focus='Выбран',cancel='Отзыв',
         fusion='Слияние',busy='Недоступно',warning='Подрыв',paused='Пауза',wheel='Выбор',
         redirect='Цель / отзыв',bound='Цель изменена',lock='Подавлено',spent='Исчерпано',none='Выключено'},
-    en={ready='READY',use='Use',target='Target required',empty='No double',space='Unsafe position',
+    en={orders='MMB   ·   ORDERS',point='MMB — location',enemy='MMB — target',back='RMB — cancel',
+        echo='Echo',ordersHelp={'Follow me','Stay here','Move to point','Detonate near target','Simulate gunfire','Blend in'},
+        ready='READY',use='Use',target='Target required',empty='No double',space='Unsafe position',
         aim='Aim at a double',chase='Pursuit',idle='Idle',focus='Selected',cancel='Recalled',
         fusion='Fusion',busy='Unavailable',warning='Detonating',paused='Paused',wheel='Cycle',
         redirect='Target / recall',bound='Target changed',lock='Suppressed',spent='Spent',none='Disabled'}
 }
-P.events={birth=1,swap=2,warning=3,fusion=4,breakup=5,explode=6,save=7,merge=8}
-P.sounds={'rift','shift','warning','fusion','breakup',nil,'shift','breakup'}
+P.events={birth=1,fall=2,warning=3,fusion=4,breakup=5,explode=6,merge=7}
+P.sounds={'rift','dissolve','warning','fusion','breakup',nil,'collapse'}
+-- Shared prediction only during the latch. Leave aiming and the trigger alone.
+function P.PullMove(move,point)
+    local v=point-move:GetOrigin()
+    v.z=0
+    local dz=move:GetVelocity().z
+    v=v:GetNormalized()*math.min(295,math.max(0,v:Length2D()-24)*10)
+    v.z=dz
+    move:SetForwardSpeed(0); move:SetSideSpeed(0); move:SetUpSpeed(0)
+    move:SetVelocity(v)
+end
 P.class='bz_parallel_echo'
 P.mins=Vector(-15,-15,0)
 P.maxs=Vector(15,15,71)

@@ -23,8 +23,8 @@ local function command(op)
                 math.max(0,s.charges[1]-t),math.max(0,s.charges[2]-t),math.max(0,s.invasion-t),math.max(0,s.swap-t)))
             say(('mesh=%s nodes left=%d sweeps left=%d'):format(tostring(navmesh.IsLoaded()),P.nodes or 0,P.traces or 0))
             for i,x in pairs(s.slots) do
-                say(('#%d hp=%.1f remaining=%.1f target=%s path=%s waypoints=%d speed=%.1f fuse=%.2f'):format(
-                    i,x.hp,x.ends-t,tostring(x.target),x.nav or 'idle',x.route and #x.route or 0,x.speed,math.max(0,(x.warn or 0)-t)))
+                say(('#%d hp=%.1f remaining=%.1f order=%s target=%s path=%s waypoints=%d speed=%.1f fuse=%.2f'):format(
+                    i,x.hp,x.ends-t,P.orders[x.order] or 'INVASION',tostring(x.target),x.nav or 'idle',x.route and #x.route or 0,x.speed,math.max(0,(x.warn or 0)-t)))
             end
             return
         end
@@ -49,7 +49,8 @@ local function command(op)
             if op=='swap' then
                 local plan=P.SwapPlan(s,x)
                 if t<s.swap or not plan then return say('cooldown or unsafe swap') end
-                P.Exchange(s,x,plan,t,false); s.swap=t+P.C.swap.cd
+                if not P.Exchange(s,x,plan,t,false) then return say('getup failed') end
+                s.swap=t+P.C.swap.cd
             else P.Retarget(x,target) end
             s.focus=i
         end

@@ -13,7 +13,7 @@ return function(api)
         return v-math.floor(v)
     end
     local irises={'ember','honey','blood','ember','blood'}
-    local bands,edge,ash={},{},{}
+    local bands={}
     for i=1,38 do
         local band={}
         for j=1,6 do
@@ -27,11 +27,6 @@ return function(api)
                 w=.85+1.85*noise(k+62)^2,shape=.69+noise(k+16)*.44,iris=irises[1+k%5]}
         end
         bands[i]=band
-    end
-    for i=1,192 do
-        local a=2*pi*i/192
-        edge[i]={u=cos(a),v=sin(a),bias=.13*sin(a*7)+.09*cos(a*13)+.061*sin(a*23)+.14*(noise(i)-.5)}
-        ash[i]={a=a*deg,u=cos(a),v=sin(a),size=noise(i+42),delay=noise(i)*.65,curve=noise(i+104)-.5}
     end
     local function image(name,x,y,w,h,ang,a)
         if a>.004 and w>0 and h>0 then api.sprite(name,x,y,w,h,ang,min(1,a)) end
@@ -101,45 +96,16 @@ return function(api)
         image('void',cx,cy,h*.57,h*.53,rot*deg,step(.35,1.3,t)*.83)
     end
     local hero={shape=1,iris='ember',phase=1}
-    local function dissolve(q,w,h,cx,cy,lite)
-        -- Reveal the captured world from the pupil out. The same jagged
-        -- boundary drives the smoke, torn strands and outgoing ash.
-        local rad=math.sqrt(w*w+h*h)*.69*q^1.27
-        local n=lite and 64 or 192
-        for i=1,n do
-            local b=edge[i*(192/n)]
-            local r=rad*(1+(b.bias+.055*sin(i*2.73+q*19))*(1-step(.7,.99,q)))
-            api.edge(i,cx+b.u*r,cy+b.v*r)
-        end
-        api.unveil(cx,cy,n,w,h)
-        for i=1,lite and 42 or 192 do
-            local b=ash[i]
-            local u=(q-b.delay)*2.65
-            if u>0 and u<1 then
-                local life=sin(pi*u)*(1-q*q)
-                local size=h*(.003+.015*b.size)
-                local r=h*(.78*b.delay+.48*u)
-                local x=cx+b.u*r+b.curve*u*h*.35
-                local y=cy+b.v*r-h*u*u*.19
-                if i%4==0 then
-                    image('miasma',x,y,size*19,size*17,b.a+u*70,life*.87)
-                elseif i%5==1 then
-                    image('vessels',x,y,size*14,size*3,b.a-u*66,life)
-                else
-                    image(i%3==0 and 'glow' or 'tissue',x,y,size*1.8,size*.81,b.a+u*275,life)
-                end
-            end
-        end
-    end
     return function(t,w,h,lite)
-        if t<0 or t>=5.5 then return end
+        if t<0 or t>=6.5 then return end
         local z=travel(t)
         local flight=step(.33,1.15,t)*step(3.99,3.42,t)
         local cx=w*.5+flight*h*.072*(X(z+8)-X(z))
         local cy=h*.5+flight*h*.09*(Y(z+8)-Y(z))
         local diameter=math.sqrt(w*w+h*h)*1.32
-        if t>=4.5 then api.capture() end
-        local enter=step(.12,.68,t)
+        local tail=step(4.5,6.45,t)
+        if t>=4.5 and api.veil and not lite then api.capture() end
+        local enter=step(.12,.68,t)*(1-step(4.5,6.15,t))
         if t<.69 then
             if not lite then api.warp(t,w,h,step(.01,.64,t)) end
             image('vessels',cx,cy,w*1.34,h*1.4,0,step(0,.4,t))
@@ -155,13 +121,19 @@ return function(api)
         if t<4.04 then tunnel(w,h,t,z,lite,cx,cy) end
         image('void',cx,cy,diameter*2,diameter*2,0,step(3.69,3.99,t)*step(4.42,4.04,t))
         if t>=4 then
-            local show=step(4,4.16,t)
-            local size=min(1.76*h,1.24*w)*(.83+.17*step(4,4.48,t)+.012*sin(t*12)+.19*step(4.5,5.5,t))
+            local show=step(4,4.16,t)*(1-step(4.62,6.32,t))
+            local size=min(1.76*h,1.24*w)*(.83+.17*step(4,4.48,t)+.012*sin(t*12)*(1-tail)+.09*tail)
             eye(cx,cy,size,0,step(4.03,4.41,t),hero,t,show,true,lite,.008*sin(t*15))
         end
         if t>=4.5 then
-            image('rift',cx,cy,diameter*1.86,diameter,0,step(4.62,4.5,t)*.76)
-            dissolve(t-4.5,w,h,cx,cy,lite)
+            -- Let the iris linger after the socket has thinned away.
+            local mist=sin(tail*pi)
+            if not lite then
+                image('miasma',cx-.1*w*tail,cy-.12*h*tail,w*1.6,h*1.44,tail*24,mist*.39)
+                image('vessels',cx,cy,w*(1.4+tail),h*(1.3+tail),-tail*9,mist*.27)
+            end
+            image('ember',cx,cy,h*.49,h*.49,7+tail*13,mist*.23)
+            if api.veil and not lite then api.veil(tail,w,h) end
         end
     end
 end

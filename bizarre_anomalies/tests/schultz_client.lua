@@ -289,7 +289,11 @@ local atlas=dofile('lua/bizarre/revenant/cl_lettering.lua')
 local lookup={}
 for name,g in pairs(atlas) do lookup[g[1]*1024+g[2]]=name end
 local texture
-function Material(path) return path:match('/([^/]+)%.png$') or {} end
+local blurAmount,colourAmount=0,0
+function Material(path)
+    if path=='pp/blurscreen' then return {SetFloat=function(_,k,v) assert(k=='$blur'); blurAmount=v end,Recompute=noop} end
+    return path:match('/([^/]+)%.png$') or {}
+end
 function file.Find(path,where)
     assert(path=='materials/bizarre_anomalies/mori/*.png' and where=='GAME')
     local out={}
@@ -422,6 +426,7 @@ data={true,p}; receive.bz_rev_shade()
 all.Think[id]()
 local film='BZ.Revenant.Descent'
 local warps,painted=0,{}
+cam.Start2D=noop; cam.End2D=noop; surface.DrawTexturedRect=noop
 render=render or {}
 render.SetMaterial=noop
 mesh={Begin=noop,End=noop,Position=noop,Color=noop,TexCoord=noop,AdvanceVertex=noop}
@@ -432,7 +437,7 @@ surface.DrawTexturedRectRotated=function(x,y,w,h,ang)
     assert(x==x and y==y and ang==ang and w>0 and h>0)
     painted[texture]=true
 end
-function DrawColorModify(t) assert(t['$pp_colour_colour']>=0 and t['$pp_colour_colour']<=1) end
+function DrawColorModify(t) colourAmount=t['$pp_colour_colour']; assert(t['$pp_colour_colour']>=0 and t['$pp_colour_colour']<=1) end
 local start=now
 local function frame(sec)
     now=start+sec
@@ -449,7 +454,18 @@ data={now+30,p,now}; receive.bz_rev_visions()
 frame(2.42); assert(plays==1 and painted.current and painted.honey and painted.glaze)
 frame(3.78); assert(painted.chasm)
 frame(4.3); assert(painted.ember and painted.pupil and painted.glaze)
-frame(4.58); assert(painted.rift and warps>1)
+frame(4.58); assert(not painted.rift and painted.ember and warps>1)
+local oldBlur,oldColour=blurAmount,colourAmount
+local oldVolume=0
+for _,sec in ipairs({4.8,5.2,5.65,6,6.21}) do
+    frame(sec)
+    local env={SoundName='outside',Volume=1}
+    all.EntityEmitSound[film](env)
+    assert(not painted.rift and blurAmount<oldBlur and colourAmount>oldColour)
+    assert(env.Volume>oldVolume and env.Volume<=1)
+    oldBlur,oldColour,oldVolume=blurAmount,colourAmount,env.Volume
+end
+frame(6.48); assert(not next(painted) and colourAmount>.999 and oldVolume>.93)
 data={0}; receive.bz_rev_visions()
 assert(not R.silenced and not all.PostDrawTranslucentRenderables[id] and all.Think[id])
 data={false}; receive.bz_rev_shade()
@@ -484,7 +500,7 @@ print('REVENANT victim shade, independent cancellation, exact expiry and cleanup
 do
     local sprites,warps,maxWidth=0,0,0
     local project=include('bizarre/revenant/cl_descent.lua')
-    local drawScene=project({capture=noop,edge=noop,unveil=noop,
+    local drawScene=project({capture=noop,veil=function(q) assert(q>=0 and q<=1) end,
         sprite=function(k,x,y,w,h,ang,a)
             assert(x==x and y==y and ang==ang and w>0 and h>0 and a>0 and a<=1)
             assert(math.abs(x)+math.abs(y)+w+h<maxWidth*64)

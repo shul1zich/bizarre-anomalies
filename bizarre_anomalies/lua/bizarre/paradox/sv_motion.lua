@@ -1,0 +1,75 @@
+-- base_anim has no player animation state. Pick the actual HL2MP activity
+-- from the copied model, sampling directional blends in local foot space.
+local P=BZ.Paradox
+local activities={idle='IDLE',walk='WALK',run='RUN',crouch='IDLE_CROUCH',sneak='WALK_CROUCH'}
+local fallback={
+    idle={'idle_all_01','idle_subtle','idle'},walk={'walk_all','walk_all_moderate','walk'},
+    run={'run_all_01','run_all','run_melee','walk_all'},crouch={'cidle_all','crouchidle','cidle_pistol'},
+    sneak={'cwalk_all','crouch_walk','walk_all'}
+}
+local function sequence(x,mode,hold)
+    local key=mode..hold
+    local v=x.seqs[key]
+    if v then return v end
+    local e=x.e
+    local prefix='ACT_HL2MP_'..activities[mode]
+    local act=_G[prefix..'_'..hold] or _G[prefix]
+    local n=act and e:SelectWeightedSequence(act) or -1
+    if n<0 then
+        if hold~='' then n=e:LookupSequence(mode..'_'..string.lower(hold)) end
+        if n<0 then
+            for _,name in ipairs(fallback[mode]) do
+                n=e:LookupSequence(name)
+                if n>=0 then break end
+            end
+        end
+    end
+    n=math.max(0,n)
+    x.seqs[key]=n
+    return n
+end
+local function pose(e,k,v) e:SetPoseParameter(k,v) end
+function P.Motion(x,velocity,yaw,pitch,dt,crouch,look)
+    local e=x.e
+    local speed=velocity:Length2D()
+    x.velocity=velocity
+    local facing=math.ApproachAngle(e:GetAngles().y,yaw,dt*(x.firing and 285 or 215))
+    e:SetAngles(Angle(0,facing,0))
+    x.turn=math.Approach(x.turn,math.Clamp(math.AngleDifference(yaw,facing)+(look or 0),-57,57),dt*125)
+    x.tilt=math.Approach(x.tilt,pitch or 0,dt*102)
+    x.crouch=math.Approach(x.crouch or 0,crouch and 1 or 0,dt*4.2)
+    local low=x.crouch>.48
+    local mode=low and (speed>6 and 'sneak' or 'crouch') or speed<6 and 'idle'
+        or speed>(x.seq=='run' and 135 or 154) and 'run' or 'walk'
+    local hold=x.hold or ''
+    if hold=='' and speed>250 and mode=='run' then hold='FAST' end
+    local copy=x.carry and not x.carry.rag and x.carry
+    local seq=copy and copy.seq or sequence(x,mode,hold)
+    if seq~=x.sequence then
+        local cycle=(x.seq=='walk' or x.seq=='run' or x.seq=='sneak') and e:GetCycle() or 0
+        e:SetSequence(seq); e:SetCycle(cycle)
+        x.sequence=seq
+    end
+    x.seq=mode
+    local angle=speed>1 and math.AngleDifference(velocity:Angle().y,facing) or 0
+    local stride=math.min(1,speed/45)
+    pose(e,'move_yaw',angle)
+    pose(e,'move_x',stride*math.cos(math.rad(angle)))
+    pose(e,'move_y',-stride*math.sin(math.rad(angle)))
+    pose(e,'head_yaw',x.turn); pose(e,'head_pitch',x.tilt)
+    pose(e,'aim_yaw',x.turn*.8); pose(e,'aim_pitch',x.tilt)
+    pose(e,'duck',x.crouch)
+    if x.firing and (not x.netPitch or math.abs(x.netPitch-x.tilt)>1) then
+        x.netPitch=x.tilt; e:SetNWFloat('BZ.PP.Pitch',x.tilt)
+    end
+    local rate=1
+    if speed>6 then
+        local ground=e:GetSequenceGroundSpeed(seq)
+        if ground<1 then ground=low and 65 or mode=='run' and 225 or 105 end
+        rate=math.Clamp(speed/ground,.28,1.55)
+    end
+    e:SetPlaybackRate(copy and copy.pace or rate)
+end
+function P.Rest(x,dt,yaw,pitch,crouch,look)
+    P.Motion(x,vector_origin,yaw or x.e:GetAngles().y,pitch,dt,crouch,look)
+end

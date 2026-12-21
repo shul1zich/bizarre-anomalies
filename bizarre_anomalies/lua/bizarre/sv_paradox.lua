@@ -1,9 +1,11 @@
 local P,S=BZ.Paradox,BZ.Schultz
 local C=P.C
 local id='BZ.Parallel'
-for _,v in ipairs({'state','cycle','fx'}) do util.AddNetworkString('bz_pp_'..v) end
+for _,v in ipairs({'state','cycle','fx','order','reveal','fire'}) do util.AddNetworkString('bz_pp_'..v) end
 include('bizarre/paradox/sv_space.lua')
 include('bizarre/paradox/sv_nav.lua')
+include('bizarre/paradox/sv_motion.lua')
+include('bizarre/paradox/sv_orders.lua')
 include('bizarre/paradox/sv_actor.lua')
 include('bizarre/paradox/sv_chance.lua')
 function P.Protected(p)
@@ -34,24 +36,28 @@ function P.Sync(s,msg)
             if valid then
                 net.WriteUInt(x.e:EntIndex(),16)
                 net.WriteFloat(x.ends); net.WriteUInt(math.ceil(x.hp),12)
-                net.WriteBool(x.target~=nil); net.WriteFloat(x.warn or 0)
+                net.WriteUInt(x.order or 0,3); net.WriteBool(x.identity~=nil); net.WriteFloat(x.warn or 0)
                 net.WriteBool(x.frozen==true)
             end
         end
     end
     net.Send(p)
 end
-function P.FX(name,x,from,body)
+function P.FX(name,x,body)
     local pos=x.e:GetPos()
     local recipients=RecipientFilter()
     recipients:AddPAS(pos)
-    if from then recipients:AddPAS(from) end
     recipients:AddPlayer(x.s.p)
     if IsValid(x.target) then recipients:AddPlayer(x.target) end
     net.Start('bz_pp_fx')
     net.WriteUInt(P.events[name],4); net.WriteUInt(x.slot,2)
-    net.WriteEntity(x.s.p); net.WriteEntity(x.e)
-    net.WriteEntity(body or BZ.Body(x.s.p)); net.WriteVector(pos); net.WriteVector(from or pos)
+    net.WriteEntity(x.s.p); net.WriteUInt(x.e:EntIndex(),16)
+    net.WriteUInt((body or BZ.Body(x.original)):EntIndex(),16); net.WriteVector(pos)
+    if name=='breakup' or name=='merge' or name=='explode' then
+        -- The actor can leave the PVS in the same snapshot as this packet.
+        net.WriteString(x.e:GetModel()); net.WriteUInt(x.e:GetSkin(),10)
+        net.WriteFloat(x.e:GetAngles().y); net.WriteUInt(x.e:GetSequence(),16); net.WriteFloat(x.e:GetCycle())
+    end
     net.Send(recipients)
 end
 function P.Use(s,t,redirect)
@@ -81,7 +87,7 @@ function P.Use(s,t,redirect)
         local x=s.slots[i]
         local plan=P.SwapPlan(s,x)
         if not plan then return false,'space' end
-        P.Exchange(s,x,plan,t,false)
+        if not P.Exchange(s,x,plan,t,false) then return false,'space' end
         s.focus=i; s.swap=t+C.swap.cd
     end
     return true
@@ -119,6 +125,21 @@ net.Receive('bz_pp_cycle',function(bits,p)
     s.choice=(s.choice-1+(net.ReadBool() and -1 or 1))%3+1
     P.Sync(s)
 end)
+-- Only a slot, instance id and instruction cross the wire. Trace with the
+-- server's view at confirmation; never accept an arbitrary endpoint or player.
+net.Receive('bz_pp_order',function(bits,p)
+    local t,s=CurTime(),P.owners[p]
+    if bits~=21 or not s or t<(s.nextOrder or 0) or not control(s,t) then return end
+    s.nextOrder=t+.12
+    local slot=net.ReadUInt(2)
+    local idx=net.ReadUInt(16)
+    local action=net.ReadUInt(3)
+    local x=s.slots[slot]
+    if slot>2 or not x or not IsValid(x.e) or x.e:EntIndex()~=idx or not P.orders[action] or t>=x.ends then return end
+    local ok,reason=P.Command(x,action)
+    if ok then s.focus=slot; clearInput(s) end
+    P.Sync(s,reason)
+end)
 local function dispatch(s,t)
     if s.tap and (s.tap.body~=BZ.Body(s.p) or t-s.tap.t>S.C.doubleTap or not control(s,t)) then s.tap=nil end
     local a=s.action
@@ -141,6 +162,8 @@ local function tick()
             if s.tap or s.action then dispatch(s,t) end
             if s.action then pending=true end
             if step then
+                P.CleanFalls(s,t)
+                for q,untilTime in pairs(s.marks) do if untilTime<=t or not S.Live(q) then s.marks[q]=nil end end
                 if s.suppressed~=BZ.Suppressed(p) then s.suppressed=BZ.Suppressed(p); s.dirty=true end
                 for _,x in pairs(s.slots) do work[#work+1]=x end
             end
@@ -169,6 +192,9 @@ end
 local function visibility(p)
     local s=P.owners[p]
     if not s then return end
+    for q,untilTime in pairs(s.marks) do
+        if untilTime>CurTime() and S.Live(q) then AddOriginToPVS(BZ.Body(q):WorldSpaceCenter()) end
+    end
     for _,x in pairs(s.slots) do
         if IsValid(x.e) and not p:TestPVS(x.e) then AddOriginToPVS(x.e:WorldSpaceCenter()) end
     end
@@ -185,7 +211,7 @@ end
 function P.Apply(p)
     if not S.Live(p) or P.owners[p] or S.owners[p] or BZ.Revenant.owners[p] then return false end
     if not next(P.owners) and not bind(true) then return false end
-    local s={p=p,choice=1,charges={0,0},invasion=0,swap=0,slots={},suppressed=BZ.Suppressed(p)}
+    local s={p=p,choice=1,charges={0,0},invasion=0,swap=0,slots={},marks={},falls={},suppressed=BZ.Suppressed(p)}
     P.owners[p]=s
     BZ.SetAnomalyActive(p,'parallel_paradox',true)
     P.Sync(s)
@@ -196,6 +222,7 @@ function P.Suppress(p)
     if not s then return end
     clearInput(s)
     s.clearing=true
+    P.CleanFalls(s,math.huge); s.marks={}
     for i=1,3 do P.Destroy(s.slots[i],'expired') end
     s.clearing=nil
     P.Sync(s)
@@ -213,6 +240,7 @@ end
 local function gone(p)
     P.Remove(p)
     for _,s in pairs(P.owners) do
+        s.marks[p]=nil
         for i=1,3 do
             local x=s.slots[i]
             if x and x.target==p then

@@ -39,7 +39,7 @@ local function sacrifice(ctx)
     for i=1,2 do
         local x=s.slots[i]
         if x and x.ends>t then
-            local plan=P.SwapPlan(s,x)
+            local plan=P.SwapPlan(s,x,true)
             if plan then
                 P.spent[p]=true
                 ctx.saved=true

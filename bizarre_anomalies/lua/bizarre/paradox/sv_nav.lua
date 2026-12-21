@@ -6,6 +6,7 @@ local function valid(a) return a and a:IsValid() end
 local function plan(x,pos,goal,t)
     if t<(x.repath or 0) or P.nodes<=0 then return end
     x.repath=t+C.refresh
+    x.route=nil
     if not navmesh.IsLoaded() then x.nav='steer'; return end
     local start=navmesh.GetNearestNavArea(pos,false,180,true,true)
     local dest=navmesh.GetNearestNavArea(goal,false,200,true,true)
@@ -54,7 +55,7 @@ local function step(x,pos,dir,dist,side)
     local f=sweep(x,pos,target)
     if f.StartSolid or f.AllSolid then return end
     local reached=f.HitPos
-    if f.Hit and (f.Entity==x.target or f.Entity==BZ.Body(x.target)) then
+    if f.Hit and x.target and (f.Entity==x.target or f.Entity==BZ.Body(x.target)) then
         -- Leave the floor sweep just outside the target hull.
         reached=reached-dir*math.min(.5,(reached-pos):Length2D())
     elseif f.Hit then
@@ -73,48 +74,134 @@ local function step(x,pos,dir,dist,side)
     if side and dest:DistToSqr(pos)<1 then return end
     return dest
 end
-function P.Chase(x,target,t,dt)
-    local e=x.e
-    local pos=e:GetPos()
-    local goal=BZ.Body(target):WorldSpaceCenter()
+local straight={0,33,-33,64,-64,92,-92,127,-127,170}
+local around={0,24,-24,52,-52,88,-88,137,-137}
+local function routeTo(x,pos,goal,t)
     if t>=(x.check or 0) and P.traces>0 then
-        x.check=t+.24
-        P.traces=P.traces-1
-        local tr=util.TraceLine({start=e:WorldSpaceCenter(),endpos=goal,filter={e,target,BZ.Body(target)},mask=MASK_PLAYERSOLID})
-        x.blocked=tr.Hit
-        if not tr.Hit then x.route=nil; x.search=nil; x.nav='direct' end
+        x.check=t+.25
+        -- A clear eye ray can still clip a shoulder or strand us above a stair.
+        local tr=sweep(x,pos+up*2,goal+up*2)
+        x.blocked=tr.StartSolid or tr.Hit and (not x.target or tr.Entity~=BZ.Body(x.target))
+            or math.abs(goal.z-pos.z)>20
+        if not x.blocked then
+            x.route=nil; x.search=nil; x.nav='direct'
+        elseif x.pathGoal and x.pathGoal:DistToSqr(goal)>130^2 then
+            x.repath=nil; x.search=nil; x.route=nil
+        end
     end
-    if x.blocked and not x.search then plan(x,pos,goal,t) end
+    if x.blocked and not x.search then
+        if not x.repath or t>=x.repath then x.pathGoal=goal end
+        plan(x,pos,goal,t)
+    end
     expand(x,t)
     local route=x.route
-    while route and route[1] and (route[1]-pos):Length2D()<19 do table.remove(route,1) end
-    local delta=(route and route[1] or goal)-pos
-    delta.z=0
-    local speed=x.speed
-    local wanted=delta:Angle().y
-    local distance=math.min(speed*dt,delta:Length())
+    while route and route[1] and (route[1]-pos):Length2D()<23 and math.abs(route[1].z-pos.z)<35 do
+        table.remove(route,1)
+    end
+    return route and route[1] or goal
+end
+function P.ClearPath(x)
+    x.search=nil; x.route=nil; x.repath=nil; x.check=nil; x.pathGoal=nil
+    x.avoid=nil; x.blocked=nil; x.nav='idle'; x.course=nil
+end
+-- Steer toward the next portal, not the ultimate goal through a wall.
+-- Carry the evasive heading across several steps instead of alternating sides.
+function P.Travel(x,goal,t,dt,desired,stop,look,sprint)
+    if dt<=0 then return end
+    local e=x.e
+    local pos=e:GetPos()
+    local delta=goal-pos
+    local remaining=delta:Length2D()
+    if remaining<stop+2 and math.abs(delta.z)<36 then
+        P.Rest(x,dt,look)
+        return true
+    end
+    local waypoint=sprint and goal or routeTo(x,pos,goal,t)
+    local wanted=(waypoint-pos):Angle().y
+    local previous=x.velocity and x.velocity:Length2D() or 0
+    local speed=math.Approach(previous,math.min(desired,math.sqrt(1900*math.max(1,remaining-stop))),dt*995)
+    local distance=math.min(speed*dt,math.max(1,remaining-stop))
+    local turning=x.avoid and t<x.avoid
+    local heading=math.ApproachAngle(x.course or wanted,turning and x.bypass or wanted,dt*305)
     local move,angle
-    local sign=x.side
-    local detour=x.detour and t<x.detour
-    local offsets=detour and {sign*78,sign*42,0,-sign*60} or {0,sign*44,-sign*44,sign*85,-sign*85,sign*130}
-    for _,offset in ipairs(offsets) do
+    for _,offset in ipairs(turning and around or straight) do
         if P.traces<5 then break end
-        local dir=Angle(0,wanted+offset,0):Forward()
+        local yaw=heading+offset*x.side
+        local dir=Angle(0,yaw,0):Forward()
+        -- Short feeler for an impending collision. Try a stair before turning.
         move=step(x,pos,dir,distance,offset~=0)
         if move then
-            angle=wanted+offset
-            if offset~=0 and not detour then
-                x.side=offset>0 and 1 or -1
-                x.detour=t+.34
+            angle=yaw
+            if offset~=0 then
+                if offset<0 then x.side=-x.side end
+                x.avoid=t+.34; x.bypass=yaw
+                if sprint then x.escapeYaw=yaw end
             end
             break
         end
     end
-    local yaw=math.ApproachAngle(e:GetAngles().y,angle or wanted,dt*460)
-    e:SetAngles(Angle(0,yaw,0))
-    if not move then P.Animate(x,'idle',1); return end
+    if not move then
+        if P.traces>=5 then x.check=0; x.avoid=nil; x.repath=nil end
+        P.Rest(x,dt,look or wanted)
+        return false
+    end
+    x.course=angle
     e:SetPos(move)
-    e:SetPoseParameter('move_x',1); e:SetPoseParameter('move_y',0)
-    e:SetPoseParameter('head_yaw',math.Clamp(math.AngleDifference(wanted,yaw),-45,45))
-    P.Animate(x,'run',math.Clamp(speed/240,.65,1.55))
+    local v=(move-pos)*(1/dt)
+    v.z=0
+    P.Motion(x,v,look or angle,x.aimPitch,dt,x.low)
+    return false
+end
+function P.Chase(x,target,t,dt)
+    local body=BZ.Body(target)
+    P.Travel(x,body:GetPos(),t,dt,x.speed,0)
+end
+
+-- Continue into a traversable side street after an escape. Use nearby nav
+-- portals when present; look ahead with a swept hull on an unmeshed map.
+function P.Cover(x,t)
+    local pos=x.e:GetPos()
+    local dir=Angle(0,x.escapeYaw,0):Forward()
+    local best,score
+    -- Rank cover against a sightline from behind the original runner.
+    -- Prefer a hidden corner over a longer stretch of exposed pavement.
+    local function consider(candidate,value)
+        if x.escapeFrom and P.traces>0 then
+            P.traces=P.traces-1
+            local sight=util.TraceLine({start=x.escapeFrom+up*57,endpos=candidate+up*50,
+                mask=MASK_SOLID_BRUSHONLY,filter=x.e})
+            if sight.Hit and not sight.StartSolid and not sight.HitSky then value=value+2 end
+        end
+        if not score or score<value then best,score=candidate,value end
+    end
+    if navmesh.IsLoaded() and P.nodes>0 then
+        local area=navmesh.GetNearestNavArea(pos,false,150,true,true)
+        if valid(area) then
+            for _,a in ipairs(area:GetAdjacentAreas()) do
+                if P.nodes<=0 then break end
+                P.nodes=P.nodes-1
+                if valid(a) and not a:IsBlocked() then
+                    local candidate=a:GetCenter()
+                    local delta=candidate-pos
+                    local dot=delta:GetNormalized():Dot(dir)
+                    if dot>-.1 and delta:Length2D()>55 and math.abs(delta.z)<60 then
+                        consider(candidate,1-math.abs(dot-.58))
+                    end
+                end
+            end
+        end
+    end
+    if not best then
+        for _,offset in ipairs({43,-43,0,85,-85}) do
+            if P.traces<=0 then break end
+            local horizontal=Angle(0,x.escapeYaw+x.side*offset,0):Forward()
+            local dest=pos+horizontal*310
+            local tr=sweep(x,pos,dest)
+            local length=pos:DistToSqr(tr.HitPos)
+            if not tr.StartSolid and length>45^2 then
+                consider(tr.HitPos-horizontal*5,length/310^2+(math.abs(offset)==43 and .12 or 0))
+            end
+        end
+    end
+    return best or pos+dir*165
 end

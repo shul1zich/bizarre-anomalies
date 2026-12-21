@@ -31,19 +31,21 @@ local function handProp(body)
     local gun=body.fakeGun
     if IsValid(gun) and IsValid(gun.fakeOwner) and gun.fakeOwner.fakeGun==gun then return gun end
 end
-function P.Aim(p)
+function P.Aim(p,order)
     local b=BZ.Body(p)
     local src=S.Eyes(p)
     local dir=p:EyeAngles():Forward()
     local filter={p,b,S.Held(p)}
     local gun=handProp(b)
     if gun then filter[#filter+1]=gun end
+    if order then for _,x in pairs(P.owners[p].slots) do filter[#filter+1]=x.e end end
     local tr=util.TraceLine({start=src,endpos=src+dir*P.C.targetRange,filter=filter,mask=MASK_SHOT})
     local target=BZ.PlayerOfBody(tr.Entity)
     if target==p or not S.Live(target) then target=nil end
+    if order then return target,tr end
     return target,P.Select(P.owners[p].slots,src,dir)
 end
-function P.SwapPlan(s,x)
+function P.SwapPlan(s,x,save)
     local p=s.p
     if not x or x.slot==3 or x.dead or not IsValid(x.e) or x.hp<=0 or x.ends<=CurTime() or BZ.TimeStop.world or BZ.Mandom.TemporalBusy() or p:InVehicle() then return end
     local body=BZ.Body(p)
@@ -60,6 +62,15 @@ function P.SwapPlan(s,x)
     local plan={old=source,to=dest,view=p:EyeAngles(),seq=p:GetSequence(),cycle=p:GetCycle(),rag=rag}
     if rag then
         if constraint.HasConstraints(body) then return end
+        -- Never Spawn inside the damage router. A manual exchange can
+        -- stand up using Z-City, including its organism and restraint vetoes.
+        if not save and hg and hg.FakeUp and p.FakeRagdoll==body and p.organism and not p.organism.otrub
+            and hook.Run('Should Fake Up',p)==nil then
+            local lo,hi=p:GetHull()
+            if solid(dest,lo,hi,filter) then return end
+            plan.rise=body
+            return plan
+        end
         local delta=dest-source
         plan.parts=BZ.Erasure.RagParts(body)
         if #plan.parts==0 then return end
@@ -82,27 +93,23 @@ function P.SwapPlan(s,x)
 end
 function P.Exchange(s,x,plan,t,save)
     local p,e=s.p,x.e
+    local carry=not save and P.Capture(p,plan,t)
+    if plan.rise then
+        if p.FakeRagdoll~=plan.rise or not hg.FakeUp(p,true,true) or IsValid(p.FakeRagdoll) then return false end
+        if x.dead or not IsValid(e) or s.removed or not p:Alive() then return false end
+    end
     if BZ.WOU then BZ.WOU.Displaced(p) end
-    -- No traces through the intervening wall. Both final hulls were checked above.
-    local previous=e:GetPos()
+    -- Suppress Source interpolation between the two unrelated positions.
+    if not save and EF_NOINTERP and not e:IsEffectActive(EF_NOINTERP) then
+        e:AddEffects(EF_NOINTERP); x.cut=t+.12
+    end
     e:SetPos(plan.old)
     if plan.parts then
         for _,part in ipairs(plan.parts) do part.ph:SetPos(part.to); part.ph:Wake() end
     end
     if IsValid(plan.gun) then plan.gun:SetPos(plan.hand) end
     p:SetPos(plan.to)
-    P.Retarget(x,x.target)
-    x.identity=t+P.C.swap.identity
-    x.base=plan.view.y; x.glance=0
-    e:SetAngles(Angle(0,plan.view.y,0))
-    e:SetPoseParameter('aim_pitch',-plan.view.p)
-    e:SetPoseParameter('head_pitch',-plan.view.p)
-    if not plan.rag then
-        for _,name in ipairs({'head_yaw','aim_yaw','move_x','move_y','body_yaw','duck'}) do
-            e:SetPoseParameter(name,p:GetPoseParameter(name) or 0)
-        end
-        e:ResetSequence(plan.seq); e:SetCycle(plan.cycle); e:SetPlaybackRate(p:GetPlaybackRate())
-    else P.Animate(x,'crouch',1) end
-    x.seq=nil
-    P.FX(save and 'save' or 'swap',x,previous)
+    if plan.rise then p:SetEyeAngles(plan.view) end
+    if carry then P.Continue(x,carry,t) end
+    return true
 end

@@ -21,26 +21,44 @@ local function capture()
     render.UpdateScreenEffectTexture()
     screen:SetTexture('$basetexture',render.GetScreenEffectTexture())
 end
-local rim={}
-local function edge(i,x,y)
-    local pt=rim[i]
-    if not pt then pt=Vector(); rim[i]=pt end
-    pt.x=x; pt.y=y
+-- A continuously feathered window into the live frame. Cache a coarse field
+-- of veins and wisps instead of redrawing the world or reading pixels back.
+local grid={}
+local columns,rows=32,18
+local function vertex(i)
+    local pt=grid[i]
+    mesh.Position(pt.pos)
+    mesh.TexCoord(0,pt.u,pt.v)
+    mesh.Color(255,255,255,pt.alpha)
+    mesh.AdvanceVertex()
 end
-local middle
-local function unveil(cx,cy,n,w,h)
-    local function vertex(p)
-        mesh.Position(p)
-        mesh.TexCoord(0,p.x/w,p.y/h)
-        mesh.Color(255,255,255,255)
-        mesh.AdvanceVertex()
+local function veil(q,w,h)
+    if q<=0 then return end
+    local stride=columns+1
+    for j=0,rows do
+        for i=0,columns do
+            local idx=j*stride+i
+            local pt=grid[idx]
+            if not pt then
+                local u,v=i/columns,j/rows
+                local radius=math.sqrt((u-.5)^2+(v-.5)^2)
+                local phase=math.sin(13*u+5*v)+.45*math.cos(27*v-7*u)
+                pt={pos=Vector(),u=u,v=v,delay=.27-.36*radius+.09*phase,phase=phase+v*9}
+                grid[idx]=pt
+            end
+            pt.pos.x=w*pt.u; pt.pos.y=h*pt.v
+            local a=math.Clamp((q-pt.delay+.04*math.sin(5*q+pt.phase))/.64,0,1)
+            pt.alpha=255*a*a*(3-2*a)*math.min(1,4*q)
+        end
     end
-    middle=middle or Vector()
-    middle.x=cx; middle.y=cy
     render.SetMaterial(screen)
-    mesh.Begin(MATERIAL_TRIANGLES,n)
-    for i=1,n do
-        vertex(middle); vertex(rim[i]); vertex(rim[i%n+1])
+    mesh.Begin(MATERIAL_TRIANGLES,2*columns*rows)
+    for j=0,rows-1 do
+        for i=0,columns-1 do
+            local p=j*stride+i
+            vertex(p); vertex(p+1); vertex(p+stride)
+            vertex(p+1); vertex(p+stride+1); vertex(p+stride)
+        end
     end
     mesh.End()
 end
@@ -63,7 +81,7 @@ local function prepare()
         textures[k]=Material('bizarre_anomalies/requiem/'..k..'.png','smooth mips')
     end
     local project=include('bizarre/revenant/cl_descent.lua')
-    scene=project({sprite=sprite,warp=warp,capture=capture,edge=edge,unveil=unveil})
+    scene=project({sprite=sprite,warp=warp,capture=capture,veil=veil})
 end
 local grade={
     ['$pp_colour_addr']=0,['$pp_colour_addg']=0,['$pp_colour_addb']=0,
@@ -71,14 +89,25 @@ local grade={
     ['$pp_colour_contrast']=1
 }
 local function mix(t)
-    local x=math.Clamp(math.min(t/.55,(R.C.film-t)/1.45),0,1)
+    local x=math.Clamp(math.min(t/.55,(R.C.film-t)/2),0,1)
     return x*x*(3-2*x)
 end
+local blur
 local function colour()
     local t=CurTime()-start
     if t<0 or t>=R.C.film or t>.72 and t<4.5 then return end
     local f=mix(t)
-    if t>=5.5 and lite:GetFloat()==0 then DrawSharpen(.36*f,.75*f) end
+    if t>=4.5 and f>.005 and lite:GetFloat()==0 then
+        blur=blur or Material('pp/blurscreen')
+        blur:SetFloat('$blur',3.3*f)
+        blur:Recompute()
+        render.UpdateScreenEffectTexture()
+        cam.Start2D()
+        surface.SetMaterial(blur)
+        surface.SetDrawColor(255,255,255,255)
+        surface.DrawTexturedRect(0,0,ScrW(),ScrH())
+        cam.End2D()
+    end
     grade['$pp_colour_colour']=1-.94*f
     grade['$pp_colour_brightness']=-.08*f
     DrawColorModify(grade)
@@ -87,7 +116,7 @@ local function duck(data)
     if data.SoundName==score or data.OriginalSoundName==score then return end
     local t=CurTime()-start
     if t<=0 or t>=R.C.film then return end
-    local hush=math.Clamp((t-3.45)*4,0,1)*math.Clamp((5.48-t)*2,0,1)
+    local hush=math.Clamp((t-3.45)*4,0,1)*math.Clamp((5.18-t)/.68,0,1)
     data.Volume=(data.Volume or 1)*(1-mix(t)*(.79+.21*hush))
     return true
 end
