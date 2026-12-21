@@ -1,4 +1,8 @@
 if SERVER then
+    AddCSLuaFile('bizarre/locale/cl_main.lua')
+    AddCSLuaFile('bizarre/locale/en.lua')
+    AddCSLuaFile('bizarre/locale/ru.lua')
+    AddCSLuaFile('bizarre/locale/typing_ru.lua')
     AddCSLuaFile('bizarre/sh_schultz.lua')
     AddCSLuaFile('bizarre/sh_revenant.lua')
     AddCSLuaFile('bizarre/revenant/sh_oosd_audio.lua')
@@ -58,6 +62,7 @@ if SERVER then
     AddCSLuaFile('bizarre/cl_doors.lua')
 end
 include('bizarre/sh_config.lua')
+if SERVER then include('bizarre/locale/sv_messages.lua') else include('bizarre/locale/cl_main.lua') end
 include('bizarre/sh_timestop.lua')
 include('bizarre/sh_wou.lua')
 include('bizarre/sh_schultz.lua')

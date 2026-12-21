@@ -39,10 +39,7 @@ local function halos()
         end
     end
 end
-local language=GetConVar('gmod_language')
-local function lang()
-    return P.locale[language and language:GetString()] or P.locale.ru
-end
+local function lang() return BZ.Words('pp') end
 local function drawOwner()
     local p=LocalPlayer()
     if state and IsValid(p) and p:Alive() then
@@ -93,7 +90,7 @@ net.Receive('bz_pp_state',function()
     if s.suppressed then
         P.StopOrders(); s.orders=nil; s.marks={}
     elseif not s.orders then
-        P.StartOrders(s,lang); s.orders=true
+        P.StartOrders(s); s.orders=true
     end
     state=s
     wheel(not s.suppressed)

@@ -220,12 +220,12 @@ end)
 concommand.Add('bz_voice_test',function(p,_,args)
     if not IsValid(p) or not p:IsAdmin() then return end
     local s=owners[p]
-    if not s or not canSpeak(p) then console(p,'Apply Blood Voice to yourself first; owner must be able to speak.'); return end
+    if not s or not canSpeak(p) then BZ.Console(p,'voice.grant'); return end
     local now=CurTime()
-    if s.testUntil and s.testUntil>now then console(p,'Test already running.'); return end
+    if s.testUntil and s.testUntil>now then BZ.Console(p,'voice.running'); return end
     local duration=math.Clamp(tonumber(args[1]) or 6,1,30)
     local level=math.Clamp(tonumber(args[2]) or 0.2,V.SpeechThreshold,1)
     s.testFrom=now; s.testUntil=now+duration; s.testLevel=level; s.testFired=false
     wake(p,s,now)
-    console(p,string.format('Bot-only test: %.1fs, level %.2f. Run bz_voice_status before/after.',duration,level))
+    BZ.Console(p,'voice.test',duration,level)
 end)

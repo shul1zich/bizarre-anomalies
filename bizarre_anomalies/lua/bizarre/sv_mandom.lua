@@ -635,7 +635,7 @@ local function activate(p)
     end
     -- Release possession before installing rewind camera/control hooks.
     if BZ.Puppet and BZ.Puppet.CancelPlayer then
-        for e in pairs(q.players) do BZ.Puppet.CancelPlayer(e,'MANDOM: СВЯЗЬ ПРЕРВАНА',true) end
+        for e in pairs(q.players) do BZ.Puppet.CancelPlayer(e,'mind.rewind',true) end
     end
     session=q; for w in pairs(q.weaponTargets) do q.protected[w]=true end; o.cooldown=now+C.Cooldown; o.audioCooldown=true; p:SetNWFloat('BZ.Mandom.Cooldown',o.cooldown)
     local ok=guard('begin rewind',function()

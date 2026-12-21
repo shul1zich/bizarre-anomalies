@@ -1,5 +1,8 @@
 -- Run from addon root with lua / texlua. No GMod APIs needed.
 BZ={Config={HitArc=53,GreenFraction=1/3,YellowFraction=2/3,ZoneMinTravel=130,ZoneMaxTravel=220}}
+dofile('tests/fixtures/locale.lua')
+function include(name) return dofile('lua/'..name) end
+
 dofile('lua/bizarre/sh_neural_games.lua'); dofile('lua/bizarre/sh_neural_trials.lua'); dofile('lua/bizarre/sh_neural_boards.lua')
 local G=BZ.NeuralGames
 local runs=0; local shapes={}; local scores={}; local samples={}

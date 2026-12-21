@@ -46,7 +46,7 @@ local function struggle()
     for source,g in pairs(grips) do
         if t>=g.ends then grips[source]=nil
         else
-            draw.SimpleTextOutlined(('СБЕЙТЕ ГЛАЗА    %.1f'):format(g.ends-t),'Trebuchet18',x,y,
+            draw.SimpleTextOutlined((BZ.L('revenant.eyes')):format(g.ends-t),'Trebuchet18',x,y,
                 Color(244,214,177),TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER,1,color_black)
             surface.SetMaterial(sigil)
             surface.SetDrawColor(255,131,102,235)

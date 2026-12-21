@@ -1,5 +1,5 @@
 BZ = BZ or {}
-BZ.Version = '0.17.0'
+BZ.Version = '0.18.0'
 BZ.Config = {
     Category='Bizarre Anomalies', ScanInterval=0.1, Range=1500, TouchDistance=44,
     TurnRate=290, WalkSpeed=220, MagnetSpeed=520, MagnetAcceleration=2500,
@@ -7,7 +7,7 @@ BZ.Config = {
     HitArc=53, GreenFraction=1/3, YellowFraction=2/3, SpeedupRound=6, SpeedStep=0.15, MaxRoundSpeed=1.90, ZoneMinTravel=130, ZoneMaxTravel=220, RoundTimeout=25,
     RoundPause=2, MaxCaptivity=300, PainTarget=100,
     BotHitChance=0.65, HipSoundLevel=72, HipSoundVolume=0.85, NoticeDuration=5,
-    HipMessages={on="Ваша дурная пизденька загуляла и не может успокоиться", off="Ваша жопа успокоилась"},
+    HipMessages={on='hip.on', off='hip.off'},
     PelvisScale=Vector(1.35,1.65,1.30), ThighScale=Vector(1,1.65,1.65),
     BellyScale=Vector(1.24,1.42,1.42), RearOffset=19, HipHeight=38,
     DirtyMaterial='models/props_pipes/pipesystem01a_skin2'

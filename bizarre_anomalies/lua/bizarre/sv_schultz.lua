@@ -53,17 +53,30 @@ function S.Sync(s,instant,step)
     net.Send(s.p)
 end
 local hints={
-    ['empty drum']='RELOAD REQUIRED',['control unavailable']='CONTROL LOCKED',
-    ['already charged']='ALREADY ACTIVE',['drawing or reloading']='RELOADING',
-    ['no eligible weapon']='NO VISIBLE TARGET',['throw blocked']='THROW BLOCKED',
-    ['WOU refusal']='MISFIRE',jam='JAMMED',['bomb active']='BOMB ACTIVE',
-    ['full drum']='FULL DRUM REQUIRED',conflict='AMMO MODE CONFLICT',
-    ['six charged']='SIX IN ONE CHARGED',ragdoll='RAGDOLL LOCKED',
-    ['cooldown']='COOLDOWN',['hands unavailable']='HANDS BUSY'
+    ['B32 unavailable']='schultz.b32',['no native B32 dispatch']='schultz.b32',
+    ['no PhysBullet']='schultz.physics',
+    ['muzzle unavailable']='schultz.muzzle',
+    ['muzzle obstructed']='schultz.obstructed',
+    ['line of sight blocked']='schultz.covered',['requested region covered']='schultz.covered',['torso blocked']='schultz.covered',['missing Head1']='schultz.covered',['missing R_Hand']='schultz.covered',
+    ['target unarmed']='schultz.unarmed',
+    ['muzzle off target']='schultz.aim',
+    ['outside draw cone']='schultz.cone',
+    ['requires melee approach']='schultz.melee',
+    ['QUICK DRAW inactive']='schultz.stance',
+    ['empty drum']='schultz.reload',['control unavailable']='schultz.locked',
+    ['already charged']='schultz.already',['drawing or reloading']='schultz.loading',
+    ['no eligible weapon']='schultz.target',['throw blocked']='schultz.blocked',
+    ['WOU refusal']='schultz.misfire',jam='schultz.jam',['bomb active']='schultz.bomb',
+    ['full drum']='schultz.drum',conflict='schultz.conflict',
+    ['six charged']='schultz.six',ragdoll='schultz.ragLock',
+    ['cooldown']='schultz.cd',['hands unavailable']='schultz.hands'
 }
+function S.RefusalKey(reason)
+    return hints[reason] or 'schultz.unavailable'
+end
 local function denied(s,reason)
     if reason then S.Reject(s,reason) end
-    s.notice=hints[s.refusal] or 'UNAVAILABLE'
+    s.notice=S.RefusalKey(s.refusal)
     S.Sync(s)
     return false
 end

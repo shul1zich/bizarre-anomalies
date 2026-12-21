@@ -1,5 +1,5 @@
 local C=BZ.EvadeConfig; local ID='BZ.Evade.Client'; local E=BZ.Evade
-local key=CreateClientConVar('bz_evade_key_v2',tostring(KEY_LALT),true,false,'STYLISH EVADE key (ButtonCode)',0,159)
+local key=CreateClientConVar('bz_evade_key_v2',tostring(KEY_LALT),true,false,BZ.L('settings.bz_evade_key_v2'),0,159)
 local granted,down,inputKey=false,false,0
 local ink=Color(19,10,32,225); local purple=Color(175,105,243); local gold=Color(255,219,125); local white=Color(255,245,229)
 local fontScale
@@ -92,9 +92,9 @@ local function hud()
     surface.SetDrawColor(ink); draw.NoTexture(); surface.DrawPoly({{x=x+9*s,y=y},{x=x+w,y=y},{x=x+w-9*s,y=y+75*s},{x=x,y=y+75*s}})
     surface.SetDrawColor(co); surface.DrawRect(x+10*s,y,w-20*s,2*s)
     draw.SimpleText('STYLISH EVADE',ID..'.Title',x+12*s,y+8*s,white,TEXT_ALIGN_LEFT,TEXT_ALIGN_TOP)
-    local label=test and phase==1 and 'TEST / ALWAYS ARMED' or phase==0 and ('['..string.upper(input.GetKeyName(inputKey) or 'ALT')..'] ГОТОВ') or phase==1 and 'TIMING WINDOW' or phase==2 and (mag>=0 and ('FORCED BURST / '..hits) or ('EVADE CHAIN  /  '..hits)) or 'COOLDOWN'
-    draw.SimpleText(label,ID..'.Small',x+12*s,y+38*s,co,TEXT_ALIGN_LEFT,TEXT_ALIGN_TOP)
-    if phase~=0 and not (test and phase==1) then draw.SimpleText((phase==2 and mag>=0 and tostring(mag)..' RDS' or string.format('%.1f',left)),ID..'.Small',x+w-12*s,y+38*s,white,TEXT_ALIGN_RIGHT,TEXT_ALIGN_TOP) end
+    local label=test and phase==1 and BZ.L('evade.test') or phase==0 and ('['..string.upper(input.GetKeyName(inputKey) or 'ALT')..BZ.L('evade.armed')) or phase==1 and BZ.L('evade.window') or phase==2 and (mag>=0 and (BZ.L('evade.burst')..hits) or (BZ.L('evade.chain')..hits)) or BZ.L('evade.cd')
+    BZ.DrawLabel((phase==0 or test and phase==1) and w-24*s or w-92*s,label,ID..'.Small',x+12*s,y+38*s,co,TEXT_ALIGN_LEFT,TEXT_ALIGN_TOP)
+    if phase~=0 and not (test and phase==1) then draw.SimpleText((phase==2 and mag>=0 and tostring(mag)..BZ.L('evade.ammo') or string.format('%.1f',left)),ID..'.Small',x+w-12*s,y+38*s,white,TEXT_ALIGN_RIGHT,TEXT_ALIGN_TOP) end
     surface.SetDrawColor(54,36,72,255); surface.DrawRect(x+12*s,y+60*s,w-24*s,6*s)
     surface.SetDrawColor(co); surface.DrawRect(x+12*s,y+60*s,(w-24*s)*ratio,6*s)
     -- A soft all-edge vignette after each successful dodge. Keep the
@@ -116,7 +116,7 @@ local function hud()
         local xx=ScrW()*0.5+lean*s*9
         draw.SimpleText('STYLISH EVADE!',ID..'.Title',xx+2*s,yy+2*s,Color(20,8,36,230*f),TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
         draw.SimpleText('STYLISH EVADE!',ID..'.Title',xx,yy,Color(255,219,125,255*f),TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
-        draw.SimpleText('SUCCESSFUL EVADE',ID..'.Small',xx,yy+22*s,Color(255,245,229,255*f),TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
+        draw.SimpleText(BZ.L('evade.success'),ID..'.Small',xx,yy+22*s,Color(255,245,229,255*f),TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
     end
 end
 local clearSounds
@@ -221,7 +221,7 @@ net.Receive('bz_evade_capture',function()
         local sc=fonts(); local x,y=ScrW()*0.5,ScrH()*0.79
         draw.SimpleText('STYLISH EVADE',ID..'.Title',x+2*sc,y+2*sc,ink,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
         draw.SimpleText('STYLISH EVADE',ID..'.Title',x,y,gold,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
-        draw.SimpleText('FORCED BURST',ID..'.Small',x,y+26*sc,purple,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
+        draw.SimpleText(BZ.L('evade.fire'),ID..'.Small',x,y+26*sc,purple,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
     end)
 end)
 -- Temporary, per-actor visual state. No work before an actual dodge.

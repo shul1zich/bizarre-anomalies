@@ -23,7 +23,8 @@ SWEP.ShowViewModel=false
 SWEP.ShowWorldModel=false
 SWEP.Primary={ClipSize=-1,DefaultClip=-1,Automatic=false,Ammo='none'}
 SWEP.Secondary={ClipSize=-1,DefaultClip=-1,Automatic=false,Ammo='none'}
-SWEP.Instructions='ЛКМ — связать игрока. Удерживай R 10 с — отозвать зеркало.'
+SWEP.BZInstructions='weapon.mirror'
+if CLIENT and BZ and BZ.L then SWEP.Instructions=BZ.L(SWEP.BZInstructions) end
 function SWEP:Initialize() self:SetHoldType('normal') end
 function SWEP:Deploy() self:SetHoldType('normal'); return true end
 function SWEP:Holster() return true end -- the mirror remains active when switching weapons
@@ -39,7 +40,7 @@ function SWEP:ShouldDropOnDie() return false end
 function SWEP:OnRemove() if SERVER and BZ and BZ.Mirror then BZ.Mirror.ReleaseWeapon(self) end end
 function SWEP:OwnerChanged() if SERVER and BZ and BZ.Mirror then BZ.Mirror.OwnerChanged(self) end end
 function SWEP:OnDrop()
-    if SERVER and BZ and BZ.Mirror then BZ.Mirror.ReleaseWeapon(self,'Оружие выброшено. Связь снята.'); self.BZMirrorAuthorized=nil
+    if SERVER and BZ and BZ.Mirror then BZ.Mirror.ReleaseWeapon(self,'mirror.drop'); self.BZMirrorAuthorized=nil
         local w=self; timer.Simple(0,function() if IsValid(w) and not IsValid(w:GetOwner()) then w:Remove() end end) end
 end
 function SWEP:Equip(p) if SERVER and BZ and BZ.Mirror then BZ.Mirror.Equip(self,p) end end

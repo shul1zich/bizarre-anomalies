@@ -3,7 +3,7 @@ local V=BZ.VoiceConfig
 local ID='BZ.Voice.Client'
 local token=0
 local level,peak,low,count,lastSent=0,0,1,0,false
-local meter=CreateClientConVar('bz_voice_meter','0',false,false,'Show local Blood Voice microphone level')
+local meter=CreateClientConVar('bz_voice_meter','0',false,false,BZ.L('settings.bz_voice_meter'))
 local function send(maximum,minimum)
     net.Start('bz_voice_level'); net.WriteUInt(token,32)
     net.WriteUInt(math.floor(maximum*255+0.5),8); net.WriteUInt(math.floor(minimum*255+0.5),8); net.SendToServer()

@@ -24,7 +24,8 @@ local function layout()
 end
 local function text(str,x,y,c,index)
     local font=fonts[index or 1]
-    draw.SimpleTextOutlined(str,font,px+x*k,py+y*k,c or cream,center,center,1,ink)
+    local span=y==75 and 111 or math.abs(x)==143 and 94 or y==36 and 210 or 342
+    BZ.DrawLabel(span*k,str,font,px+x*k,py+y*k,c or cream,center,center,1,ink)
 end
 local function picture(m,x,y,size,alpha,flip,r,g,b)
     surface.SetMaterial(materials[m])
@@ -64,12 +65,12 @@ local function side(s,i,t,lang)
     end
     if a then
         local accent=a.inv and rose or col
-        local status=a.inv and lang.chase or P.orders[a.order] or lang.idle
+        local status=a.inv and lang.chase or lang['order'..a.order] or lang.idle
         if a.frozen then status=lang.paused
         elseif a.warn>t then status=a.inv and lang.fusion or lang.warning
         elseif a.blocked then status=lang.noPath
         elseif a.echo then status=lang.echo end
-        text(a.inv and lang.immortal or a.hp..' HP',label,-57,accent)
+        text(a.inv and lang.immortal or a.hp..lang.health,label,-57,accent)
         line(label-42,-45,84,ink,4)
         line(label-42,-45,a.inv and 84 or 84*a.hp/P.C.double.hp,accent,3)
         text(status,label,-29,accent)
@@ -107,7 +108,7 @@ function P.DrawHUD(s,lang,t)
     line(-162,56,324,violet)
     local i=s.choice
     local rest=i==1 and s.invasion-t or i==3 and s.swap-t or 0
-    local value=i==2 and (lang.free..'  '..count..' / 2') or i==1 and hunter and lang.cancel
+    local value=i==2 and (lang.free..'  '..count..' / 2') or i==1 and hunter and lang.recall
         or rest>0 and time(rest) or i==3 and not alive and lang.empty or i==1 and count==0 and lang.busy or lang.ready
     local flash=math.Clamp(1-(t-s.changed)/.18,0,1)
     text(P.names[i],0,6+flash*4,flash>.5 and rose or cream,3)
@@ -119,7 +120,7 @@ function P.DrawHUD(s,lang,t)
     end end
     P.OrderHint(s,lang,k)
     local key=BZ.Body(LocalPlayer())==LocalPlayer() and 'E' or 'E ×2'
-    text('ALT + ↕  '..lang.wheel,-131,75,cream)
-    text(key..'  '..(i==1 and hunter and lang.cancel or lang.use),-14,75,cream)
+    text(lang.wheel,-131,75,cream)
+    text(key..'  '..(i==1 and hunter and lang.recall or lang.use),-14,75,cream)
     text('ALT + '..key..'  '..lang.redirect,117,75,cream)
 end

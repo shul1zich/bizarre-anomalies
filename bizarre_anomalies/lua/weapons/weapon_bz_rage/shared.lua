@@ -20,7 +20,8 @@ SWEP.ShowWorldModel=false
 SWEP.UseHands=false
 SWEP.Primary={ClipSize=-1,DefaultClip=-1,Automatic=false,Ammo='none'}
 SWEP.Secondary={ClipSize=-1,DefaultClip=-1,Automatic=false,Ammo='none'}
-SWEP.Instructions='BLOOD RAGE: пассивная ярость. Используй клавишу O (bz_rage_key). Этот SWEP оставлен только для совместимости.'
+SWEP.BZInstructions='weapon.rage'
+if CLIENT and BZ and BZ.L then SWEP.Instructions=BZ.L(SWEP.BZInstructions) end
 function SWEP:Initialize() self:SetHoldType('normal') end
 function SWEP:Deploy() self:SetHoldType('normal'); return true end
 function SWEP:Holster() return true end

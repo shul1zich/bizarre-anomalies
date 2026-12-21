@@ -1,6 +1,8 @@
 SWEP.Base='weapon_revolverequiem'
 SWEP.PrintName='SCHULTZ II • REQUIEM'
 SWEP.Category='Bizarre Anomalies'
+SWEP.BZInstructions='weapon.schultz_ii'
+if CLIENT and BZ and BZ.L then SWEP.Instructions=BZ.L(SWEP.BZInstructions) end
 SWEP.Spawnable=false
 SWEP.AdminSpawnable=false
 SWEP.NoDrop=true

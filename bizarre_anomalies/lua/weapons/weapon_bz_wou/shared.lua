@@ -20,7 +20,8 @@ SWEP.ShowViewModel=false
 SWEP.ShowWorldModel=false
 SWEP.Primary={ClipSize=-1,DefaultClip=-1,Automatic=false,Ammo='none'}
 SWEP.Secondary={ClipSize=-1,DefaultClip=-1,Automatic=false,Ammo='none'}
-SWEP.Instructions='ЛКМ — OMEN на 5 с. Дуга показывает примерное направление главной угрозы. ПКМ по игроку до 1000 ед. ставит скрытую метку до смены цели или сброса. Без цели ПКМ усиливает активное преследование на 10 с и блокирует ваши атаки. Пассивная защита сохраняется при смене оружия.'
+SWEP.BZInstructions='weapon.wou'
+if CLIENT and BZ and BZ.L then SWEP.Instructions=BZ.L(SWEP.BZInstructions) end
 function SWEP:Initialize() self:SetHoldType('normal') end
 function SWEP:Deploy() self:SetHoldType('normal'); return true end
 function SWEP:Holster()

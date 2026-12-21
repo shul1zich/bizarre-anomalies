@@ -21,7 +21,8 @@ SWEP.UseHands=false
 SWEP.NoDrop=true
 SWEP.Primary={ClipSize=-1,DefaultClip=-1,Automatic=false,Ammo='none'}
 SWEP.Secondary={ClipSize=-1,DefaultClip=-1,Automatic=false,Ammo='none'}
-SWEP.Instructions='Одноразовая тетрадь. ЛКМ — открыть тетрадь сознаний. После проникновения: SPACE — начать схватку, F6 — тихо выйти или разорвать связь.'
+SWEP.BZInstructions='weapon.puppet'
+if CLIENT and BZ and BZ.L then SWEP.Instructions=BZ.L(SWEP.BZInstructions) end
 function SWEP:Initialize() self:SetHoldType('normal') end
 function SWEP:Deploy() self:SetHoldType('normal'); return true end
 function SWEP:PrimaryAttack() self:SetNextPrimaryFire(CurTime()+0.5); if SERVER and BZ and BZ.Puppet then BZ.Puppet.Open(self) end end

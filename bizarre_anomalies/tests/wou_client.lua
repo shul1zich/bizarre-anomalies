@@ -1,4 +1,6 @@
 CLIENT=true; SERVER=false; BZ={}
+dofile('tests/fixtures/locale.lua')
+
 local now=2
 local function noop() end
 local hooks,networks,timers,labels,queue={},{},{},{},{}

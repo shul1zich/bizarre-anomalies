@@ -11,14 +11,14 @@ local function command(op)
             if IsValid(admin) then admin:PrintMessage(HUD_PRINTCONSOLE,msg) else print(msg) end
         end
         local p=user(args[1])
-        if not IsValid(p) then return say('UserID required') end
+        if not IsValid(p) then return BZ.Console(admin,'paradox.userid') end
         if op=='give' then
-            if not P.HasMesh() then return say('Нет NavMesh. PARALLEL PARADOX недоступен.') end
+            if not P.HasMesh() then return BZ.Console(admin,'paradox.nav') end
             return say(P.Apply(p))
         end
         if op=='remove' then return say(P.Remove(p)) end
         local s=P.owners[p]
-        if not s then return say('no PARALLEL PARADOX') end
+        if not s then return BZ.Console(admin,'paradox.owner') end
         local t=CurTime()
         if op=='status' or op=='nav' then
             say(('UserID=%d mesh=%s suppression=%s LAST CHANCE=%s cd=%.1f blood=%.0f HP=%d invasion=%.1f swap=%.1f'):format(
@@ -32,29 +32,29 @@ local function command(op)
             end
             return
         end
-        if BZ.Suppressed(p) or P.Protected(p) or BZ.TimeStop.world or BZ.Mandom.TemporalBusy() then return say('blocked') end
-        if op=='last' then return say(P.TestSave(s) and 'rescue consumed, blood charged (no native damage)' or 'not available') end
+        if BZ.Suppressed(p) or P.Protected(p) or BZ.TimeStop.world or BZ.Mandom.TemporalBusy() then return BZ.Console(admin,'paradox.blocked') end
+        if op=='last' then return BZ.Console(admin,P.TestSave(s) and 'paradox.save' or 'paradox.off') end
         local arg
         if op=='redirect' then arg=args[3] elseif op=='clone' or op=='invasion' then arg=args[2] end
         local target=user(arg)
-        if arg and (not IsValid(target) or target==p or not BZ.Schultz.Live(target) or P.Protected(target)) then return say('invalid target') end
+        if arg and (not IsValid(target) or target==p or not BZ.Schultz.Live(target) or P.Protected(target)) then return BZ.Console(admin,'paradox.target') end
         if op=='clone' or op=='invasion' then
             local i=P.FreeSlot(s)
-            if op=='invasion' and (not target or s.hunter or t<s.invasion) then return say('target required, active or cooldown') end
-            if not i or not P.Spawn(s,i,target,t,op=='invasion') then return say('no slot or clearance') end
+            if op=='invasion' and (not target or s.hunter or t<s.invasion) then return BZ.Console(admin,'paradox.invasion') end
+            if not i or not P.Spawn(s,i,target,t,op=='invasion') then return BZ.Console(admin,'paradox.slot') end
         else
             local i=tonumber(args[2]) or s.focus
             local x=s.slots[i]
-            if not x or not IsValid(x.e) then return say('slot 1 or 2 required') end
+            if not x or not IsValid(x.e) then return BZ.Console(admin,'paradox.choose') end
             if op=='dismiss' then P.Destroy(x,'dismiss'); return say('OK') end
-            if x.inv then return say('INVASION can only be dismissed') end
+            if x.inv then return BZ.Console(admin,'paradox.only') end
             if op=='swap' then
                 local plan=P.SwapPlan(s,x)
-                if t<s.swap or not plan then return say('cooldown or unsafe swap') end
-                if not P.Exchange(s,x,plan,t,false) then return say('getup failed') end
+                if t<s.swap or not plan then return BZ.Console(admin,'paradox.wait') end
+                if not P.Exchange(s,x,plan,t,false) then return BZ.Console(admin,'paradox.rise') end
                 s.swap=t+P.C.swap.cd
             elseif op=='replace' then
-                if not P.Spawn(s,i,nil,t,false,x) then return say('no clearance') end
+                if not P.Spawn(s,i,nil,t,false,x) then return BZ.Console(admin,'paradox.space') end
             else P.Retarget(x,target) end
             s.focus=i
         end

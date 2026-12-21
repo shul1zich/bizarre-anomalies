@@ -1,6 +1,8 @@
 -- Server regression harness. Real addon modules, mocked GMod and Z-City APIs.
 SERVER=true; CLIENT=false
 BZ={}
+dofile('tests/fixtures/locale.lua')
+
 local now=100
 function CurTime() return now end
 local function no() return false end

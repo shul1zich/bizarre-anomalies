@@ -1,5 +1,8 @@
 -- Client lifecycle and input mocks. Render/pose quality is a real GMod test.
 CLIENT=true; SERVER=false; BZ={}; local now=10; function CurTime() return now end
+dofile('tests/fixtures/locale.lua')
+BZ.SetLanguage('en')
+
 local function noop() end
 function IsValid(x) return type(x)=='table' and not x.invalid end
 function math.Clamp(v,a,b) return math.max(a,math.min(b,v)) end

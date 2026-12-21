@@ -211,7 +211,7 @@ local function exitPosition(p,g,side)
         end
     end
 end
-local function notify(p,msg) if not p:IsBot() then p:ChatPrint('[BZR] '..msg) end end
+local function notify(p,msg) if not p:IsBot() then BZ.Notify(p,msg) end end
 local function teleport(s,p,e)
     local pair=s.links[e]
     if not pair or not intact(e) or not intact(pair.to.ent) then return false end
@@ -240,7 +240,7 @@ local function teleport(s,p,e)
         end
     end
     if not dest then dest,outward=exitPosition(p,pair.to,-side) end
-    if not dest then notify(p,'Пространство за дверью заблокировано.'); return false end
+    if not dest then notify(p,'doors.blocked'); return false end
     local view=p:EyeAngles()
     local incoming=pair.from.normal*(-side)
     local yaw=math.NormalizeAngle(view.y+math.AngleDifference(outward:Angle().y,incoming:Angle().y))
@@ -1225,7 +1225,7 @@ local function removeDoor(e)
     if s.count<1 then D.Stop() end
 end
 function D.Stop()
-    local s=state; if not s then return true,'Door Paradox уже выключен.' end
+    local s=state; if not s then return true,'doors.inactive' end
     state=nil
     timer.Remove(s.id..'.ritual'); hook.Remove('KeyPress',ritualID); hook.Remove('KeyRelease',ritualID); hook.Remove('Fake',ritualID)
     for _,ev in ipairs(events) do hook.Remove(ev,ID) end
@@ -1245,12 +1245,12 @@ function D.Stop()
     for e in pairs(s.initial) do restoreOriginal(s,e) end
     activeFlag(s.mode,false); SetGlobalBool('BZ.Event.door_paradox',false)
     SetGlobalString('BZ.EventOption.door_paradox.mode',''); SetGlobalString('BZ.EventOption.door_paradox.revenge','')
-    return true,'Door Paradox остановлен. Двери снова обычные.'
+    return true,'doors.stopped'
 end
 function D.Start(mode,revengeMode)
-    if not modes[mode] then return false,'Неизвестный режим.' end
+    if not modes[mode] then return false,'doors.mode' end
     D.Stop()
-    local list=collect(); if #list<2 then return false,'На карте меньше двух подходящих дверей.' end
+    local list=collect(); if #list<2 then return false,'doors.few' end
     local s=build(list,mode); state=s; s.revenge=revengeMode==true
     s.original=(hook.GetTable().PlayerUse or {}).DoorClose
     if isfunction(s.original) then
@@ -1280,16 +1280,16 @@ function D.Start(mode,revengeMode)
     hook.Add('EntityRemoved',ID,removeDoor)
     for _,ev in ipairs({'PreCleanupMap','PostCleanupMap','ShutDown'}) do hook.Add(ev,ID,D.Stop) end
     local ok,err=pcall(function() protect(s); nearStart(s) end)
-    if not ok then D.Stop(); ErrorNoHalt('[BZR] Door Paradox: '..tostring(err)..'\n'); return false,'Не удалось запустить Door Paradox.' end
+    if not ok then D.Stop(); ErrorNoHalt('[BZR] Door Paradox: '..tostring(err)..'\n'); return false,'doors.fail' end
     activeFlag(mode,true); SetGlobalBool('BZ.Event.door_paradox',true)
     SetGlobalString('BZ.EventOption.door_paradox.mode',mode); SetGlobalString('BZ.EventOption.door_paradox.revenge',s.revenge and 'on' or 'off')
-    return true,string.format('Door Paradox: %d из %d подходящих дверей.',s.count,s.available)
+    return true,'doors.started',s.count,s.available
 end
 -- Read-only diagnostics; never scans the map while inactive.
 concommand.Add('bz_doors_status',function(p)
     if IsValid(p) and not p:IsAdmin() then return end
     local function out(msg) if IsValid(p) then p:PrintMessage(HUD_PRINTCONSOLE,msg..'\n') else print(msg) end end
-    local s=state; if not s then out('[BZR] Door Paradox выключен.'); return end
+    local s=state; if not s then BZ.Console(p,'doors.off'); return end
     out(string.format('[BZR] Door Paradox: %s, %d/%d',s.mode..(s.revenge and ' / reactive destruction' or ' / indestructible'),s.count,s.available))
     local assigned={}; for _,d in pairs(s.entries) do assigned[d.kind]=(assigned[d.kind] or 0)+1 end
     for _,v in ipairs(types) do
@@ -1326,5 +1326,5 @@ end)
 concommand.Add('bz_doors_ambush_test',function(p)
     if not IsValid(p) or not p:IsAdmin() or not state then return end
     state.forceAmbush[p]=true
-    notify(p,'Следующий PARADOX: попытка переноса к готовой DEMON / BOOBY TRAP.')
+    notify(p,'doors.trap')
 end)

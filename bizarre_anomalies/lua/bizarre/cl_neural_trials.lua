@@ -72,12 +72,29 @@ function G.PressReaction(r,blocked)
     local ms=r.goShownAt and floor(max(0,SysTime()-r.goShownAt)*1000+0.5)
     return emit(r,1,ms and min(2000,ms)+1 or 0,1)
 end
+-- A reversible swap per position preserves correct AND incorrect inputs.
+-- Both peers replay the same canonical stream, even after a language change.
+local function visibleChars(spec)
+    local phrase=BZ.L('typing.'..spec.phraseID)
+    if spec.display~=phrase then
+        spec.display=phrase
+        spec.localized=G.Chars(phrase)
+        if not spec.localized or #spec.localized~=#spec.chars then spec.localized=spec.chars end
+    end
+    return spec.localized
+end
+function G.TranslateKey(spec,index,code)
+    local from,to=spec.chars[index],visibleChars(spec)[index]
+    if code==from then return to end
+    if code==to then return from end
+    return code
+end
 local function textInput(r)
     if IsValid(r.entry) then return end
     local entry=vgui.Create('DTextEntry'); r.entry=entry; entry:SetSize(1,1); entry:SetPos(0,0); entry:SetAlpha(0); entry:SetMultiline(false); entry:SetUpdateOnType(true); entry:SetMouseInputEnabled(false); entry:SetKeyboardInputEnabled(true); entry:MakePopup(); entry:SetMouseInputEnabled(false); entry:RequestFocus()
     entry.OnTextChanged=function(self)
         if r.resetEntry then return end; local value=self:GetValue(); local chars=G.Chars(value)
-        if chars and #chars==1 then emit(r,3,chars[1]) end
+        if chars and #chars==1 then emit(r,3,G.TranslateKey(r.sim.spec,#r.sim.typed+1,chars[1])) end
         r.resetEntry=true; self:SetText(''); r.resetEntry=false
     end
     entry.OnKeyCodeTyped=function(self,key)
@@ -151,34 +168,34 @@ function G.TickTrial(r,blocked)
     if a.done then G.ReleaseInput(r); return true end
     return false
 end
-local colorNames={'КРАСНЫЙ','СИНИЙ','ЗЕЛЁНЫЙ','ЖЁЛТЫЙ'}
+local colorNames={'trial.red','trial.blue','trial.green','trial.yellow'}
 local colors={Color(231,91,100),Color(106,166,242),Color(108,222,158),Color(239,192,113)}
 local function typing(a,x,y,w,h,f,s)
-    local spec=a.spec; local limit=w-70*s
-    if not a.layout or a.layout.w~=w or a.layout.s~=s then
+    local spec=a.spec; local limit=w-70*s; local chars=visibleChars(spec)
+    if not a.layout or a.layout.w~=w or a.layout.s~=s or a.layout.chars~=chars then
     local lines={{}}; surface.SetFont(f..'Type')
     -- Wrap once per viewport, not every frame.
     local widths={}; local current=lines[1]; local currentWidth=0
-    local i=1; while i<=#spec.chars do
+    local i=1; while i<=#chars do
         local j=i; local wordWidth=0
-        repeat local c=spec.chars[j]; local cw=surface.GetTextSize(G.Char(c)); widths[j]=cw; wordWidth=wordWidth+cw; j=j+1 until j>#spec.chars or spec.chars[j-1]==32
+        repeat local c=chars[j]; local cw=surface.GetTextSize(G.Char(c)); widths[j]=cw; wordWidth=wordWidth+cw; j=j+1 until j>#chars or chars[j-1]==32
         if currentWidth+wordWidth>limit and #current>0 then current={}; lines[#lines+1]=current; currentWidth=0 end
         for n=i,j-1 do current[#current+1]=n; currentWidth=currentWidth+widths[n] end; i=j
     end
-    a.layout={w=w,s=s,lines=lines,widths=widths}
+    a.layout={chars=chars,w=w,s=s,lines=lines,widths=widths}
     end
     local lines,widths=a.layout.lines,a.layout.widths
     local yy=y+h*0.35-(#lines-1)*23*s
     for _,row in ipairs(lines) do local rw=0; for _,n in ipairs(row) do rw=rw+widths[n] end; local xx=x+(w-rw)/2
-        for _,n in ipairs(row) do local c=spec.chars[n]; local typed=a.typed[n]; local text=G.Char(typed or c); local col=typed and (typed==c and C.green or C.red) or C.white
+        for _,n in ipairs(row) do local c=chars[n]; local typed=a.typed[n] and G.TranslateKey(spec,n,a.typed[n]); local text=G.Char(typed or c); local col=typed and (typed==c and C.green or C.red) or C.white
             if typed and typed~=c then rect(xx,yy-20*s,widths[n],40*s,Color(130,35,49,150)) end
             if n==#a.typed+1 then rect(xx,yy+22*s,max(2,widths[n]),3*s,C.gold) end
             txt(text,f..'Type',xx,yy,col,TEXT_ALIGN_LEFT); xx=xx+widths[n]
         end; yy=yy+46*s end
     local good=0; for i,c in ipairs(a.typed) do if c==spec.chars[i] then good=good+1 end end
-    txt(good..' / '..#spec.chars..'  •  ОШИБКИ '..a.errors,f..'Small',x+w/2,y+h*0.70,C.gold)
+    txt(good..' / '..#spec.chars..BZ.L('trial.errors')..a.errors,f..'Small',x+w/2,y+h*0.70,C.gold)
     bar(x+w*0.18,y+h*0.80,w*0.64,5*s,good/#spec.chars,C.green)
-    txt(floor(#a.typed/max(1,a.k/100)*60)..' ЗН/МИН',f..'Label',x+w/2,y+h*0.89,C.muted)
+    txt(floor(#a.typed/max(1,a.k/100)*60)..BZ.L('trial.cpm'),f..'Label',x+w/2,y+h*0.89,C.muted)
 end
 local ink=Color(41,49,43); local paper=Color(226,216,190); local cut=Color(152,72,48)
 local gold=Color(212,177,106); local moss=Color(75,107,79); local clay=Color(185,118,92); local blue=Color(104,151,178)
@@ -190,14 +207,14 @@ local function bomb(cx,cy,r,c)
 end
 local function boardDraw(r,f,s,x,y,w,h)
     local m=r.board; local mid=x+w/2; local cy=y+h/2; local now=CurTime(); local mine=r.sim.spec.kind==9; local n=G.BoardSize(r.sim.spec.kind)
-    if not m then txt('СИНХРОНИЗАЦИЯ ПОЛЯ',f..'Title',mid,cy,C.gold); return end
+    if not m then txt(BZ.L('trial.sync'),f..'Title',mid,cy,C.gold); return end
     local own=m.turn==r.role; local active=not m.done and (m.placing and m.own==0 or not m.placing and own)
     local msg
     if m.done then
-        if mine then msg=m.loser==0 and 'НИЧЬЯ' or m.loser==r.role and 'ПОДРЫВ • ПОРАЖЕНИЕ' or 'МИНА СРАБОТАЛА • ПОБЕДА'
-        else local a,b=0,0; for _,v in ipairs(m.cells) do if v==r.role then a=a+1 elseif v==3-r.role then b=b+1 end end; msg=a==b and 'НИЧЬЯ' or a>b and 'ТЕРРИТОРИЯ ЗАХВАЧЕНА' or 'ПОРАЖЕНИЕ' end
-    elseif m.placing then msg=m.own>0 and 'МИНА УСТАНОВЛЕНА • ЖДИ СОПЕРНИКА' or m.collision and 'МИНЫ СОВПАЛИ • ВЫБЕРИ СНОВА' or 'СПРЯЧЬ СВОЮ МИНУ'
-    else msg=own and 'ТВОЙ ХОД' or 'ХОД СОПЕРНИКА' end
+        if mine then msg=m.loser==0 and BZ.L('trial.draw') or m.loser==r.role and BZ.L('trial.mineLoss') or BZ.L('trial.mineWin')
+        else local a,b=0,0; for _,v in ipairs(m.cells) do if v==r.role then a=a+1 elseif v==3-r.role then b=b+1 end end; msg=a==b and BZ.L('trial.draw') or a>b and BZ.L('trial.won') or BZ.L('trial.lost') end
+    elseif m.placing then msg=m.own>0 and BZ.L('trial.planted') or m.collision and BZ.L('trial.same') or BZ.L('trial.hide')
+    else msg=own and BZ.L('trial.turn') or BZ.L('trial.wait') end
     txt(msg,f..'Title',mid,y+h*0.015,active and C.green or C.white)
     local hover=active and hitCell(n,x,y,w,h); local counts={0,0}; local ownMine=m.own>0 and m.own or (m.placing and r.boardPending==m.serial and r.localMine or 0)
     for i=1,n*n do
@@ -226,7 +243,7 @@ local function boardDraw(r,f,s,x,y,w,h)
             if hover==i and legal then outline(px,py,pw,ph,C.white) elseif m.last==i then outline(px,py,pw,ph,Color(230,220,195)) end
         end
     end
-    if not mine then txt('ТВОЯ ПЛОЩАДЬ  '..counts[r.role]..'    /    '..counts[3-r.role]..'  СОПЕРНИК',f..'Small',mid,y+h+14*s,C.white) end
+    if not mine then txt(BZ.L('trial.territory')..counts[r.role]..'    /    '..counts[3-r.role]..BZ.L('trial.opponent'),f..'Small',mid,y+h+14*s,C.white) end
     if not m.done then bar(x+w*0.29,y+h+32*s,w*0.42,4*s,(m.deadline-now)/(m.placing and 5 or 1.6),active and C.green or C.gold) end
 end
 local symbols={{{-0.7,-0.65},{0.6,-0.65},{0.6,0.2},{-0.1,0.2},{-0.1,0.7}},{{-0.7,0.65},{0,-0.7},{0.7,0.65},{-0.3,0.15}},{{-0.65,-0.65},{0.65,-0.65},{-0.65,0.65},{0.65,0.65},{0.65,0.2}}}
@@ -237,7 +254,7 @@ end
 function G.DrawTrial(r,f,s)
     local a=r.sim; local sp=a.spec; local kind=sp.kind; local k=a.finish or clamp(floor((CurTime()-r.start)*100),0,sp.steps); local x,y,w,h=G.Field(); local mid=x+w/2; local cy=y+h/2
     local start=k==0 and CurTime()<r.start
-    if start then txt('ПРИГОТОВЬСЯ',f..'Large',mid,cy,C.gold); return end
+    if start then txt(BZ.L('trial.prepare'),f..'Large',mid,cy,C.gold); return end
     if kind==3 then frame(x,y+h*0.10,w,h*0.80); typing(a,x,y,w,h,f,s)
     elseif kind==4 then
         local go=k>=sp.go; local lit=go and 0 or min(5,1+floor(k/55)); local cc=a.done and (a.reaction>=0 and C.green or C.red) or go and C.green or C.white
@@ -248,8 +265,8 @@ function G.DrawTrial(r,f,s)
             for j=1,2 do local Y=top+bh*(j==1 and 0.31 or 0.69); local R=min(sw*0.35,bh*0.16); disk(X,Y,R+2*s,Color(57,62,55)); disk(X,Y,R,on and Color(212,45,43) or Color(46,27,27)); if on then disk(X,Y-R*0.14,R*0.7,Color(235,67,61)) end end
         end
         if go and not a.done and not r.goShownAt then r.goShownAt=SysTime() end
-        local msg=a.done and (a.reaction<0 and 'ФАЛЬСТАРТ' or string.format('%d МС',a.reactionMs or math.floor(a.reaction*10+0.5))) or (go and 'СТАРТ!' or 'ЖДИ СИГНАЛА')
-        txt(msg,f..'Large',mid,cy+bh*0.48,cc); txt(a.done and 'РЕАКЦИЯ ЗАФИКСИРОВАНА' or 'ПРОБЕЛ, КОГДА ПОГАСНУТ ВСЕ ОГНИ',f..'Small',mid,cy+bh*0.82,C.white)
+        local msg=a.done and (a.reaction<0 and BZ.L('trial.falseStart') or string.format(BZ.L('trial.ms'),a.reactionMs or math.floor(a.reaction*10+0.5))) or (go and BZ.L('trial.start') or BZ.L('trial.signal'))
+        txt(msg,f..'Large',mid,cy+bh*0.48,cc); txt(a.done and BZ.L('trial.recorded') or BZ.L('trial.lights'),f..'Small',mid,cy+bh*0.82,C.white)
     elseif kind==5 then
         frame(x,y,w,h); local q=sp.coords[a.index]; if q then local px,py=x+q[1]*w,y+q[2]*h; disk(px,py,sp.radius*h+2*s,Color(191,224,202)); disk(px,py,max(1,sp.radius*h-1*s),Color(76,132,103)); disk(px,py,min(2*s,sp.radius*h*0.25),C.white) end
         for i=#(r.fx or {}),1,-1 do local fx=r.fx[i]; local t=(CurTime()-fx.at)/0.42
@@ -263,7 +280,7 @@ function G.DrawTrial(r,f,s)
                 else line(X-5*s,Y-5*s,X+5*s,Y+5*s,cc); line(X+5*s,Y-5*s,X-5*s,Y+5*s,cc) end
             end
         end
-        txt(a.correct..' / 8   •   ПРОМАХИ '..a.wrong,f..'Small',mid,y+h+24*s,C.white)
+        txt(a.correct..BZ.L('trial.misses')..a.wrong,f..'Small',mid,y+h+24*s,C.white)
     elseif kind==6 then
         local showing=k<sp.show; local ix=floor((k-100)/sp.flash)+1; local flash=showing and k>=100 and ((k-100)%sp.flash)<sp.flash*0.73 and sp.seq[ix]
         if flash and r.lastSimonFlash~=ix then r.lastSimonFlash=ix; surface.PlaySound('buttons/blip1.wav') end
@@ -273,11 +290,11 @@ function G.DrawTrial(r,f,s)
             if cc then rect(px,py,pw,ph,cc) end
             txt(tostring(i),f..'Large',px+pw/2,py+ph/2,cc and black or C.white)
         end
-        txt(showing and 'ЗАПОМНИ • '..max(0,min(sp.count,ix))..' / '..sp.count or 'ВВЕДЕНО '..min(a.index-1,sp.count)..' / '..sp.count,f..'Small',mid,y-20*s,C.gold)
+        txt(showing and BZ.L('trial.memorize')..max(0,min(sp.count,ix))..' / '..sp.count or BZ.L('trial.entered')..min(a.index-1,sp.count)..' / '..sp.count,f..'Small',mid,y-20*s,C.gold)
     elseif kind==7 then
         local q=sp.questions[a.index]
-        if q then txt(q.meaning and 'ВЫБЕРИ ЗНАЧЕНИЕ СЛОВА' or 'ВЫБЕРИ ЦВЕТ БУКВ',f..'Title',mid,y+h*0.20,C.white); txt(colorNames[q.word],f..'Huge',mid,cy,colors[q.color]) end
-        for i=1,4 do local px=mid+(i-2.5)*w*0.18; frame(px-w*0.08,y+h*0.72,w*0.16,h*0.14); txt(i..' • '..colorNames[i],f..'Label',px,y+h*0.79,colors[i]) end
+        if q then txt(q.meaning and BZ.L('trial.word') or BZ.L('trial.ink'),f..'Title',mid,y+h*0.20,C.white); txt(BZ.L(colorNames[q.word]),f..'Huge',mid,cy,colors[q.color]) end
+        for i=1,4 do local px=mid+(i-2.5)*w*0.18; frame(px-w*0.08,y+h*0.72,w*0.16,h*0.14); BZ.DrawLabel(w*.15,i..' • '..BZ.L(colorNames[i]),f..'Label',px,y+h*0.79,colors[i],TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER,1,black) end
         txt(min(a.index-1,sp.count)..' / '..sp.count,f..'Small',mid,y+h*0.94,C.muted)
     elseif kind==8 then
         local R=h*0.31; local visible=a.done or k<sp.hide; local alpha=a.done and 1 or clamp((sp.hide-k)/35,0,1)
@@ -287,7 +304,7 @@ function G.DrawTrial(r,f,s)
             local a1=k/100*pi/5; line(mid,cy,mid+sin(a1)*R*0.72,cy-cos(a1)*R*0.72,Color(213,180,111,255*alpha)); disk(mid,cy,4*s,Color(213,180,111,255*alpha))
             txt(string.format('%.2f',k/100),f..'Large',mid,cy+R*0.40,Color(235,239,229,255*alpha))
         else txt('• • •',f..'Title',mid,cy,Color(156,174,157)) end
-        local result=r.timedOut and 'ВРЕМЯ ВЫШЛО' or a.done and string.format('%+d МС • %s',(a.finish-500)*10,a.error<=10 and 'ОТЛИЧНО' or a.finish<500 and 'РАНЬШЕ' or 'ПОЗЖЕ') or 'ОСТАНОВИ РОВНО НА 5.00'
+        local result=r.timedOut and BZ.L('trial.timeout') or a.done and string.format(BZ.L('trial.distance'),(a.finish-500)*10,a.error<=10 and BZ.L('trial.great') or a.finish<500 and BZ.L('trial.early') or BZ.L('trial.late')) or BZ.L('trial.stop')
         txt(result,f..'Title',mid,cy+R+29*s,a.done and (a.error<=10 and C.green or C.gold) or C.white)
     elseif G.IsBoard(kind) then boardDraw(r,f,s,x,y,w,h)
     elseif kind==10 then
@@ -304,7 +321,7 @@ function G.DrawTrial(r,f,s)
         if inside then
             local mark=Color(199,235,204); line(px-5*s,py,px-1*s,py+4*s,mark); line(px-1*s,py+4*s,px+6*s,py-5*s,mark)
         else line(px-3*s,py,px+3*s,py,cc); line(px,py-3*s,px,py+3*s,cc) end
-        txt(string.format('УДЕРЖАНИЕ %d%%',min(100,floor(a.score/sp.goal*100))),f..'Title',mid,y+h+13*s,cc); bar(x,y+h+32*s,w,5*s,a.score/sp.goal,cc)
+        txt(string.format(BZ.L('trial.onTarget'),min(100,floor(a.score/sp.goal*100))),f..'Title',mid,y+h+13*s,cc); bar(x,y+h+32*s,w,5*s,a.score/sp.goal,cc)
     elseif kind==11 then
         -- Candy/wafer plate and actual cut. Geometry is precomputed once for this viewport.
         local cx,cy=mid,y+h/2; local shift=a.done and ease((CurTime()-r.start-a.finish/100)/0.45)*8*s or 0
@@ -321,7 +338,7 @@ function G.DrawTrial(r,f,s)
         for i=2,#a.trace do local q,p=a.trace[i-1],a.trace[i]; if not p[3] then line(x+q[1]*w+shift*0.35,y+q[2]*h-shift,x+p[1]*w+shift*0.35,y+p[2]*h-shift,cut) end end
         local q=sp.path[1]; if not a.started then disk(x+q[1]*w,y+q[2]*h,5*s,C.green) end
         if not a.done and not r.timedOut and a.started then local X,Y=x+a.mx*w,y+a.my*h; line(X,Y,X+15*s,Y-21*s,Color(108,105,95)); line(X+1,Y,X+16*s,Y-21*s,Color(235,232,218)) end
-        txt((a.done or r.timedOut) and ('РЕЗУЛЬТАТ '..G.Percent(a)..'%') or a.lifted and 'ВЕРНИ ЛЕЗВИЕ К КОНЦУ РАЗРЕЗА' or 'НАЧНИ С ВЕРХНЕЙ ТОЧКИ • ОБВЕДИ ПО ЧАСОВОЙ',f..'Small',mid,y+h+24*s,C.white); bar(x+w*0.2,y+h+7*s,w*0.6,4*s,a.pathProgress/sp.length,C.green)
+        txt((a.done or r.timedOut) and (BZ.L('trial.result')..G.Percent(a)..'%') or a.lifted and BZ.L('trial.blade') or BZ.L('trial.trace'),f..'Small',mid,y+h+24*s,C.white); bar(x+w*0.2,y+h+7*s,w*0.6,4*s,a.pathProgress/sp.length,C.green)
     elseif kind==13 then
         local q=sp.questions[a.index]
         if q then
@@ -330,12 +347,12 @@ function G.DrawTrial(r,f,s)
                 if r.choiceFX and not r.choiceFX.ok and r.choiceFX.index==a.index and r.choiceFX.cell==i and CurTime()-r.choiceFX.at<0.25 then outline(px,py,pw,ph,C.red) end
             end
         end
-        txt('НАЙДЕНО '..a.correct..' / '..sp.count..'   •   ОШИБКИ '..a.wrong,f..'Small',mid,y+h+20*s,C.white)
+        txt(BZ.L('trial.found')..a.correct..' / '..sp.count..BZ.L('trial.mistakes')..a.wrong,f..'Small',mid,y+h+20*s,C.white)
     elseif kind==14 then
         local showing=k<sp.show; local hover=not showing and hitCell(5,x,y,w,h)
         for i=1,25 do local px,py,pw,ph=boardRect(i,5,x,y,w,h); local c=Color(35,51,41); if showing and sp.pattern[i] then c=Color(133,184,147) elseif a.selected[i] then c=sp.pattern[i] and Color(95,150,108) or Color(156,90,77) elseif hover==i then c=Color(53,76,59) end; rect(px,py,pw,ph,c); outline(px,py,pw,ph,Color(78,100,84)) end
-        txt(showing and 'ЗАПОМНИ РИСУНОК' or 'ВОССТАНОВИ • '..min(a.index-1,sp.count)..' / '..sp.count,f..'Title',mid,y+h*0.015,C.white)
+        txt(showing and BZ.L('trial.pattern') or BZ.L('trial.restore')..min(a.index-1,sp.count)..' / '..sp.count,f..'Title',mid,y+h*0.015,C.white)
 
     end
-    if a.done and kind~=4 and kind~=8 and not G.IsBoard(kind) then txt('РЕЗУЛЬТАТ ЗАФИКСИРОВАН',f..'Small',mid,y+h+50*s,C.green) end
+    if a.done and kind~=4 and kind~=8 and not G.IsBoard(kind) then txt(BZ.L('trial.saved'),f..'Small',mid,y+h+50*s,C.green) end
 end

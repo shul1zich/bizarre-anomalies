@@ -169,7 +169,7 @@ local function size()
         {'ability',19,'Roboto',900},{'label',15,'Roboto',700},{'small',13,'Roboto',600},
         {'tiny',11,'Roboto',700},{'symbol',23,'DejaVu Sans',700}}) do
         local id='BZ.S132.'..item[1]
-        surface.CreateFont(id,{font=item[3],size=math.floor(item[2]*scale+.5),weight=item[4],antialias=true})
+        surface.CreateFont(id,{font=item[3],size=math.floor(item[2]*scale+.5),weight=item[4],extended=true,antialias=true})
         l[item[1]]=id
     end
     layout=l
@@ -225,22 +225,22 @@ local function wheel(cx,cy,k,drum,mask,six)
 end
 local function status(s,id,t)
     if id=='quick' then
-        if s.rag then return 'RAGDOLL LOCKED',muted end
-        if s.quick then return 'ACTIVE',green end
-        return 'INACTIVE',muted
+        if s.rag then return BZ.L('schultz.ragLock'),muted end
+        if s.quick then return BZ.L('schultz.active'),green end
+        return BZ.L('schultz.inactive'),muted
     end
-    if id=='six' and s.special>0 or id=='ricochet' and s.six then return 'AMMO MODE CONFLICT',brass end
-    if id=='six' and s.six then return 'CHARGED',ember end
-    if s.six and id=='disarm' then return 'SIX IN ONE CHARGED',ember end
+    if id=='six' and s.special>0 or id=='ricochet' and s.six then return BZ.L('schultz.conflict'),brass end
+    if id=='six' and s.six then return BZ.L('schultz.charged'),ember end
+    if s.six and id=='disarm' then return BZ.L('schultz.six'),ember end
     local left=s.cd[id]-t
-    if left>0 then return ('COOLDOWN  %.1fs'):format(left),muted end
-    if id=='six' and S.Count(s.drum)~=6 then return 'FULL DRUM REQUIRED',brass end
-    if id=='pipe' and s.bomb then return 'IN FLIGHT',sand end
+    if left>0 then return (BZ.L('schultz.countdown')):format(left),muted end
+    if id=='six' and S.Count(s.drum)~=6 then return BZ.L('schultz.drum'),brass end
+    if id=='pipe' and s.bomb then return BZ.L('schultz.flight'),sand end
     if id=='ricochet' and s.special>0 then
-        return ('ACTIVE · %d SHOT%s'):format(s.special,s.special==1 and '' or 'S'),sand
+        return BZ.L('schultz.rounds',s.special),sand
     end
-    if id~='pipe' and S.Count(s.drum)==0 then return 'RELOAD REQUIRED',brass end
-    return 'READY',green
+    if id~='pipe' and S.Count(s.drum)==0 then return BZ.L('schultz.reload'),brass end
+    return BZ.L('schultz.ready'),green
 end
 hook.Add('HUDPaint','BZ.Schultz',function()
     local s=state
@@ -268,7 +268,7 @@ hook.Add('HUDPaint','BZ.Schultz',function()
     end
     wheel(x+64*k,y+69*k,k,s.drum,s.mask,s.six)
     label('SCHULTZ',123,11,135,28,'name',ivory)
-    label(s.rag and 'RAGDOLL' or f.name,262,13,64,23,'label',bronze,true)
+    label(s.rag and BZ.L('schultz.rag') or f.name,262,13,64,23,'label',bronze,true)
     rect(x+123*k,y+40*k,203*k,1,rim)
     label(S.Count(s.drum),123,42,27,36,'number',sand)
     label('/ 6',152,48,30,26,'label',muted)
@@ -290,9 +290,9 @@ hook.Add('HUDPaint','BZ.Schultz',function()
     label(value,178,136,143,28,'label',col,true)
     for i=1,#f.order do rect(x+(14+(i-1)*10)*k,y+182*k,7*k,3*k,i==s.choice and brass or rim) end
     if s.notice and t<s.untilTime then
-        label(s.notice,103,172,220,22,'label',sand,true)
+        label(BZ.L(s.notice),103,172,220,22,'label',sand,true)
     else
-        label('ALT + WHEEL — SELECT',66,172,143,22,'tiny',muted)
-        label(s.rag and 'E ×2 — ПРИМЕНИТЬ' or 'E — ПРИМЕНИТЬ',210,172,116,22,'small',muted,true)
+        label(BZ.L('schultz.wheel'),66,172,143,22,'tiny',muted)
+        label(s.rag and BZ.L('schultz.double') or BZ.L('schultz.use'),210,172,116,22,'small',muted,true)
     end
 end)

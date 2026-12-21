@@ -245,8 +245,6 @@ end
 -- Two independent cooldowns flanking a six-second clock. Cache the static
 -- vector geometry at screen size, including the clock graduations.
 local dial
-local skipTitle=string.format('ПРОПУСК %d с',C.SkipSeconds)
-local skipReady=string.format('ГОТОВО  /  КД %d с',C.SkipCooldown)
 local function layout(sw,sh)
     local scale=math.Clamp(math.min(sw/1500,sh/940),0.72,1.55)
     local x,y=math.floor(sw/2),math.floor(sh-86*scale)
@@ -301,7 +299,7 @@ end
 local function label(str,face,at,c)
     draw.SimpleText(str,face,at.x,at.y,c,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
 end
-local function seconds(t) return string.format('%.1f с',math.ceil(t*10-1e-6)/10) end
+local function seconds(t) return string.format(BZ.L('erasure.seconds'),math.ceil(t*10-1e-6)/10) end
 local function wing(d,side,name,status,f,colour)
     local w=d[side]
     poly(w.base,ink); poly(w.tip,ink); poly(w.gem,colour)
@@ -310,9 +308,9 @@ local function wing(d,side,name,status,f,colour)
     local i=side<0 and 1 or 2
     w.fill[i].x=edge; w.fill[5-i].x=edge
     poly(w.fill,colour)
-    label(side<0 and 'ЛКМ' or 'ПКМ',d.key,w.key,colour)
-    label(name,d.title,w.name,ivory)
-    label(status,d.key,w.value,colour)
+    label(side<0 and BZ.L('erasure.lmb') or BZ.L('erasure.rmb'),d.key,w.key,colour)
+    BZ.DrawLabel(110*d.scale,name,d.title,w.name.x,w.name.y,ivory,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
+    BZ.DrawLabel(173*d.scale,status,d.key,w.value.x,w.value.y,colour,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
 end
 function E.DrawWeaponHUD(w,fromGlobal)
     if active and not fromGlobal then return end
@@ -332,11 +330,11 @@ function E.DrawWeaponHUD(w,fromGlobal)
     local fraction=t and t/C.Duration or 1-left/C.Cooldown
     local locked=t and t>C.Duration-C.Early
     draw.NoTexture()
-    wing(d,-1,'СТИРАНИЕ',t and (locked and 'СТИРАЕТСЯ' or 'ЗАВЕРШИТЬ') or
-        left>0 and seconds(left) or aiming and 'ЗАНЯТО' or 'ГОТОВО',fraction,
+    wing(d,-1,BZ.L('erasure.erase'),t and (locked and BZ.L('erasure.erasing') or BZ.L('erasure.finish')) or
+        left>0 and seconds(left) or aiming and BZ.L('erasure.busy') or BZ.L('erasure.ready'),fraction,
         t and rose or (left>0 or aiming) and ash or gold)
-    wing(d,1,skipTitle,right>0 and seconds(right) or t and 'ЗАНЯТО' or
-        aiming and (preview.target and 'ОТПУСТИТЬ' or 'ПРИЦЕЛ') or skipReady,1-right/C.SkipCooldown,
+    wing(d,1,BZ.L('erasure.skip',C.SkipSeconds),right>0 and seconds(right) or t and BZ.L('erasure.busy') or
+        aiming and (preview.target and BZ.L('erasure.release') or BZ.L('erasure.aim')) or BZ.L('erasure.available',C.SkipCooldown),1-right/C.SkipCooldown,
         (right>0 or t) and ash or aiming and rose or gold)
     poly(d.rim,t and rose or gold); poly(d.body,ink); poly(d.core,wine)
     for i,mark in ipairs(d.ticks) do

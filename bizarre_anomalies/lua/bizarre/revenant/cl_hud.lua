@@ -6,10 +6,10 @@ local lettering=include('bizarre/revenant/cl_lettering.lua')
 local function setting(name,value,description,lo,hi)
     return CreateClientConVar('bz_rev_hud_'..name,tostring(value),true,false,description,lo,hi)
 end
-local scale=setting('scale',1,'Memento Mori scale',.6,2)
-local left=setting('x',.018,'Left margin as a fraction of screen width',0,1)
-local center=setting('y',.62,'Cylinder centre as a fraction of screen height',0,1)
-local volume=setting('volume',.72,'Private HUD accents',0,1)
+local scale=setting('scale',1,BZ.L('settings.bz_rev_hud_scale'),.6,2)
+local left=setting('x',.018,BZ.L('settings.bz_rev_hud_x'),0,1)
+local center=setting('y',.62,BZ.L('settings.bz_rev_hud_y'),0,1)
+local volume=setting('volume',.72,BZ.L('settings.bz_rev_hud_volume'),0,1)
 local tracks={}
 local audio={}
 local fallback={select='buttons/lightswitch2.wav',latch='buttons/button17.wav',clock='buttons/button16.wav',
@@ -28,7 +28,41 @@ end
 local function tint(c,a)
     surface.SetDrawColor(math.floor(c/65536),math.floor(c/256)%256,c%256,math.floor(a*255+.5))
 end
+local captions={
+    s='mori.seconds',HP='mori.health',
+    ['READY']='mori.ready',
+    ['ACTIVE']='mori.active',
+    ['CHARGED']='mori.charged',
+    ['EMPTY']='mori.empty',
+    ['FULL DRUM REQUIRED']='mori.drum',
+    ['RAGDOLL LOCKED']='mori.rag',
+    ['SILENCED']='mori.silenced',
+    ['NO TARGET']='mori.target',
+    ['COOLDOWN']='mori.cd',
+    ['RELOADING']='mori.reload',
+    ['DEATH HAS NO CLAIM ON ME']='mori.death',
+    ['ACQUIRING']='mori.acquire',
+    ['HUNTING']='mori.hunt',
+    ['DRAGGING']='mori.drag',
+    ['RETURNING']='mori.return',
+}
 local api={}
+local fontSizes={}
+function api.caption(id,x,y,h,c,a,limit)
+    local key=captions[id]
+    if not key or BZ.Language()=='en' then return false end
+    local text=BZ.L(key)
+    local size=math.Clamp(math.floor(h*1.35+.5),9,42)
+    local name=fontSizes[size]
+    if not name then
+        name='BZ.Mori.Caption.'..size
+        surface.CreateFont(name,{font='Roboto',size=size,weight=800,extended=true,antialias=true})
+        fontSizes[size]=name
+    end
+    local color=Color(math.floor(c/65536),math.floor(c/256)%256,c%256,math.floor(a*255+.5))
+    BZ.DrawLabel(limit,text,name,x,y,color,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER,1,Color(15,9,10,180*a))
+    return true
+end
 function api.sprite(name,x,y,w,h,ang,c,a)
     if not art[name] then return end
     tint(c,a)

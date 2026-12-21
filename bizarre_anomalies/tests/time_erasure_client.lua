@@ -1,4 +1,6 @@
 CLIENT=true; SERVER=false; BZ={}
+dofile('tests/fixtures/locale.lua')
+
 local now=20
 function CurTime() return now end
 function IsValid(v) return type(v)=='table' and not v.removed end

@@ -1,6 +1,8 @@
 -- Rigid-transform mock for the actual client pose/afterimage code. This does
 -- not emulate Source rendering, but exercises IK and snapshot immutability.
 CLIENT=true; SERVER=false; BZ={}; local now=10; function CurTime() return now end
+dofile('tests/fixtures/locale.lua')
+
 local function noop() end
 function IsValid(x) return type(x)=='table' and not x.invalid end
 function math.Clamp(x,a,b) return math.max(a,math.min(b,x)) end

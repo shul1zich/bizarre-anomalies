@@ -4,7 +4,7 @@ local white,muted,green,gold,red,track,cyan=Color(240,232,224),Color(160,150,155
 G.Colors={white=white,muted=muted,green=green,gold=gold,red=red,track=track,cyan=cyan}
 local dark,zoneBg,perfectBg=Color(27,25,34),Color(43,87,63),Color(58,130,86)
 local tiers={[0]=muted,[1]=red,[2]=gold,[3]=green}
-local labels={[0]='ПРОМАХ',[1]='ПОПАДАНИЕ +1',[2]='ТОЧНО +2',[3]='ИДЕАЛЬНО +3'}
+local labels={[0]='neural.miss',[1]='neural.hit',[2]='neural.good',[3]='neural.perfect'}
 local sin,cos,rad=math.sin,math.cos,math.rad
 -- Circular sector renderer shared by the neural skill check.
 local quad={{x=0,y=0},{x=0,y=0},{x=0,y=0},{x=0,y=0}}
@@ -47,19 +47,19 @@ function G.Draw(a,x,y,w,h,scale,font,visualTick)
         end
         txt(a.hits..' / 5',title,cx,cy-7*scale,white); txt(a.points..' / 15',small,cx,cy+20*scale,gold)
         local left=mid+4*scale
-        txt('ПРОБЕЛ • ПОПАДИ В ЗОНУ',small,left,y+39*scale,white,TEXT_ALIGN_LEFT)
-        txt('КРАСНАЯ +1',label,left,y+72*scale,red,TEXT_ALIGN_LEFT)
-        txt('ЖЁЛТАЯ +2',label,left,y+100*scale,gold,TEXT_ALIGN_LEFT)
-        txt('ЗЕЛЁНАЯ +3',label,left,y+128*scale,green,TEXT_ALIGN_LEFT)
+        BZ.DrawLabel(w/2-12*scale,BZ.L('neural.guide'),small,left,y+39*scale,white,TEXT_ALIGN_LEFT,TEXT_ALIGN_CENTER)
+        txt(BZ.L('neural.red'),label,left,y+72*scale,red,TEXT_ALIGN_LEFT)
+        txt(BZ.L('neural.yellow'),label,left,y+100*scale,gold,TEXT_ALIGN_LEFT)
+        txt(BZ.L('neural.green'),label,left,y+128*scale,green,TEXT_ALIGN_LEFT)
         marks(a,left,y+159*scale,scale)
-        txt(a.index>5 and 'ПРОВЕРКИ ЗАВЕРШЕНЫ' or (labels[a.lastGrade] or 'СЛЕДИ ЗА СТРЕЛКОЙ'),small,mid,y+h-14*scale,tiers[a.lastGrade] or muted)
+        txt(a.index>5 and BZ.L('neural.done') or (labels[a.lastGrade] and BZ.L(labels[a.lastGrade]) or BZ.L('neural.watch')),small,mid,y+h-14*scale,tiers[a.lastGrade] or muted)
     else
         local left=x+18*scale; local span=w-36*scale; local cy=y+86*scale; local bh=55*scale
         local target=G.Signal(s,k)
         local center=a.pos; local width=s.width
         local lo=math.max(0,center-width/2); local hi=math.min(1,center+width/2)
         local good=math.abs(a.pos-target)<=width/2
-        txt('УДЕРЖИВАЙ →   •   ОТПУСКАЙ ←',small,mid,y+25*scale,white)
+        BZ.DrawLabel(span,BZ.L('neural.hold'),small,mid,y+25*scale,white,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
         draw.RoundedBox(5,left,cy,span,bh,dark)
         surface.SetDrawColor(track); for i=0,10 do local xx=left+span*i/10; surface.DrawLine(xx,cy+bh+4*scale,xx,cy+bh+10*scale) end
         draw.RoundedBox(3,left+span*lo,cy+3*scale,span*(hi-lo),bh-6*scale,zoneBg)
@@ -67,10 +67,10 @@ function G.Draw(a,x,y,w,h,scale,font,visualTick)
         local mark=left+span*target
         surface.SetDrawColor(good and gold or red); surface.DrawRect(mark-2*scale,cy-7*scale,4*scale,bh+14*scale)
         local liveScore=math.floor(a.score/math.max(1,a.k)*100+0.5)
-        txt((good and 'СТАБИЛЬНО' or 'ВНЕ ЗОНЫ')..'  •  '..liveScore..'%',title,mid,y+54*scale,good and green or red)
-        txt(a.held and 'ПРОБЕЛ УДЕРЖИВАЕТСЯ →' or 'ПРОБЕЛ ОТПУЩЕН ←',label,mid,y+170*scale,muted)
+        txt((good and BZ.L('neural.stable') or BZ.L('neural.outside'))..'  •  '..liveScore..'%',title,mid,y+54*scale,good and green or red)
+        txt(a.held and BZ.L('neural.held') or BZ.L('neural.released'),label,mid,y+170*scale,muted)
         draw.RoundedBox(3,left,y+185*scale,span,6*scale,track)
         draw.RoundedBox(3,left,y+185*scale,span*liveScore/100,6*scale,good and green or gold)
-        txt('ТОЧНОСТЬ ЗА ПРОШЕДШЕЕ ВРЕМЯ',label,mid,y+h-14*scale,muted)
+        txt(BZ.L('neural.accuracy'),label,mid,y+h-14*scale,muted)
     end
 end

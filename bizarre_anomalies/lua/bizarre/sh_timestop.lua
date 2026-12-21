@@ -7,10 +7,6 @@ T.C={
     thresholds={0,45,105,185,285}, maxPerHit=45,
     cues={wind='wind',stop='arrest',warning='escapement',resume='release',level='ascend',fail='slip'}
 }
-T.locales={
-    ru={ready='ГОТОВО',wind='ПОДГОТОВКА',broken='ПРЕРВАНО',cool='ОТКАТ',stop='ПАУЗА',lock='ЗАМЕР',key='ВРЕМЯ'},
-    en={ready='READY',wind='WINDING',broken='BROKEN',cool='COOLDOWN',stop='STOPPED',lock='FROZEN',key='TIME'}
-}
 function T.Level(score)
     for i=#T.C.thresholds,1,-1 do if score>=T.C.thresholds[i] then return i end end
     return 1

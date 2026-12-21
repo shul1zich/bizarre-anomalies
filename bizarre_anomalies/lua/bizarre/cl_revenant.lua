@@ -51,7 +51,7 @@ local function option()
     if state and not state.dead and LocalPlayer():Alive() then
         hg.radialOptions[#hg.radialOptions+1]={function()
             if state and not state.dead then net.Start('bz_rev_return'); net.SendToServer() end
-        end,'REINCARNATION — Перерождение'}
+        end,BZ.L('revenant.revive')}
     end
 end
 

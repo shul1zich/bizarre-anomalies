@@ -1,7 +1,7 @@
 -- Only a granted owner has the input/HUD hooks; only affected clients have FX hooks.
 local C=BZ.MandomConfig; local ID='BZ.Mandom'; local granted=false; local down=false; local fx
 local camera
-local enhanced=CreateClientConVar('bz_mandom_fx_enhanced','1',true,false,'Enhanced MANDOM trails (0 = lightweight echoes)',0,1)
+local enhanced=CreateClientConVar('bz_mandom_fx_enhanced','1',true,false,BZ.L('settings.bz_mandom_fx_enhanced'),0,1)
 local pendingWeapons={}
 local cameraHooks={}
 local function stopCamera()
@@ -64,7 +64,7 @@ net.Receive('bz_mandom_sound',function()
     local grant=net.ReadBool(); surface.PlaySound(grant and 'bizarre_anomalies/mandom/yokoso.wav' or 'bizarre_anomalies/mandom/ringo.wav')
 end)
 if util.PrecacheSound then util.PrecacheSound('bizarre_anomalies/mandom/ringo.wav'); util.PrecacheSound('bizarre_anomalies/mandom/yokoso.wav') end
-local key=CreateClientConVar('bz_mandom_key',tostring(KEY_J),true,false,'MANDOM activation key (ButtonCode)',0,159)
+local key=CreateClientConVar('bz_mandom_key',tostring(KEY_J),true,false,BZ.L('settings.bz_mandom_key'),0,159)
 -- HUD uses a single existing PostRenderVGUI callback, including on the death screen.
 -- Scale/fonts are cached and regenerated only when the effective screen scale changes.
 local hudScale, hudFontSize
@@ -138,7 +138,7 @@ local function makeWatch(s,x,y,binding)
         local r=major and 39 or 44
         d.ticks[i+1]={polar(a-w,49),polar(a+w,49),polar(a+w,r),polar(a-w,r)}
     end
-    local name=binding>0 and string.upper(input.GetKeyName(binding) or '?') or 'BIND'
+    local name=binding>0 and string.upper(input.GetKeyName(binding) or '?') or BZ.L('mandom.bind')
     local width=math.Clamp(#name*10+12,26,84)
     box('accent',122,103,122+width,124)
     d.name=name; d.width=width
@@ -160,19 +160,19 @@ local function hud()
     if camera then
         progress=1-math.Clamp((RealTime()-camera.start)/camera.duration,0,1)
         seconds=progress*C.Seconds
-        status,detail,accent='ПЕРЕМОТКА','ВОЗВРАТ В ПРОШЛОЕ',palette.purple
+        status,detail,accent=BZ.L('mandom.rewinding'),BZ.L('mandom.past'),palette.purple
     elseif window<=0 then
-        status,detail,accent,progress='ОКНО ЗАКРЫТО','ИСТОРИЯ ИСТЕКЛА',palette.danger,0
+        status,detail,accent,progress=BZ.L('mandom.closed'),BZ.L('mandom.expired'),palette.danger,0
     elseif left>0 then
         seconds=left; progress=math.Clamp(1-left/C.Cooldown,0,1)
-        status,detail,accent='ПЕРЕЗАРЯДКА',string.format('ДО ГОТОВНОСТИ %.1f С',left),palette.purple
+        status,detail,accent=BZ.L('mandom.cd'),string.format(BZ.L('mandom.readyIn'),left),palette.purple
     elseif p:GetNWBool('BZ.Mandom.Ready',false) then
         progress=window/C.Seconds; seconds=window
-        status=dead and 'МОЖНО ВОСКРЕСНУТЬ' or 'ГОТОВ К ОТКАТУ'
-        detail=dead and string.format('ОСТАЛОСЬ %.1f С',window) or '7 СЕКУНД  /  40 МЕТРОВ'
+        status=dead and BZ.L('mandom.revive') or BZ.L('mandom.ready')
+        detail=dead and string.format(BZ.L('mandom.remaining'),window) or BZ.L('mandom.range')
         accent=dead and palette.danger or palette.gold
     else
-        status,detail,accent,progress='ЗАПИСЬ ПРОШЛОГО','НАКОПЛЕНИЕ ИСТОРИИ',palette.muted,0
+        status,detail,accent,progress=BZ.L('mandom.record'),BZ.L('mandom.buffering'),palette.muted,0
     end
     local binding=key:GetInt()
     if not watch or watch.key~=binding or watch.x~=x or watch.y~=y or watch.s~=s then
@@ -196,15 +196,15 @@ local function hud()
     hand(1,a,52); hand(2,a+.105,37); hand(3,a,31); hand(4,a-.105,37)
     paint(d.hand,palette.title)
     local function label(str,font,rx,ry,c,center)
-        draw.SimpleText(str,'BZ.Mandom.'..font,x+rx*s,y+ry*s,c,center and TEXT_ALIGN_CENTER or TEXT_ALIGN_LEFT,TEXT_ALIGN_CENTER)
+        BZ.DrawLabel((center and 80 or 356-rx)*s,str,'BZ.Mandom.'..font,x+rx*s,y+ry*s,c,center and TEXT_ALIGN_CENTER or TEXT_ALIGN_LEFT,TEXT_ALIGN_CENTER)
     end
     label(seconds and string.format('%02d',math.ceil(seconds)) or '--','Clock',56,69,accent,true)
-    label('СЕК','Unit',56,89,palette.dim,true)
+    label(BZ.L('mandom.seconds'),'Unit',56,89,palette.dim,true)
     label('MANDOM','Title',120,37,palette.title)
     label(status,'Status',122,73,accent)
     label(detail,'Detail',122,92,palette.dim)
     label(d.name,'Key',122+d.width/2,113,palette.black,true)
-    label(dead and window>0 and 'Вернуть себя' or 'Перемотка','Detail',131+d.width,113,palette.title)
+    label(dead and window>0 and BZ.L('mandom.return') or BZ.L('mandom.rewind'),'Detail',131+d.width,113,palette.title)
 end
 -- Input must not depend on a predicted command, an active SWEP or the
 -- replicated READY flag. The server owns all eligibility checks.

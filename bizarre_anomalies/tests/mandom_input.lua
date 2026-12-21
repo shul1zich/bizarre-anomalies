@@ -16,7 +16,9 @@ hook={Add=function(e,id,f) h[e]=h[e] or {}; h[e][id]=f end,Remove=function(e,id)
 timer={Create=function(id,d,n,f) assert(d==.02 or d==.1 or d==.05); t[id]=f end,Remove=function(id) t[id]=nil end}
 net={Receive=function(n,f) r[n]=f end,ReadBool=function() return grant end,Start=function(n) assert(n=='bz_mandom_request'); end,SendToServer=function() sent=sent+1 end}
 concommand={Add=function(n,f) commands[n]=f end}; util={PrecacheSound=noop}
-BZ={}; dofile('lua/bizarre/sh_mandom.lua'); dofile('lua/bizarre/cl_mandom.lua')
+BZ={};
+dofile('tests/fixtures/locale.lua')
+ dofile('lua/bizarre/sh_mandom.lua'); dofile('lua/bizarre/cl_mandom.lua')
 local id='BZ.Mandom.Input'; local function poll() t[id]() end
 local function tap() held=true; poll(); held=false; poll() end
 local function event(e,k) h[e][id](p,k) end

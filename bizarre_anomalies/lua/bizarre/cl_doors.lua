@@ -34,7 +34,7 @@ net.Receive(debugID,function()
                 end
             end
         end
-        draw.SimpleTextOutlined('DOOR PARADOX  /  '..#doors..' doors  /  bz_doors_visualize','DermaDefaultBold',20,20,color_white,TEXT_ALIGN_LEFT,TEXT_ALIGN_TOP,1,color_black)
+        draw.SimpleTextOutlined(BZ.L('doors.overlay',#doors),'DermaDefaultBold',20,20,color_white,TEXT_ALIGN_LEFT,TEXT_ALIGN_TOP,1,color_black)
     end)
 end)
 local finish=0

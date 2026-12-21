@@ -2,7 +2,7 @@ local T=BZ.TimeStop
 include('bizarre/timestop/cl_clock.lua')
 include('bizarre/timestop/cl_wave.lua')
 local id='BZ.TS'
-local key=CreateClientConVar('bz_ts_key','0',true,false,'TIME STOP key code. 0 = J')
+local key=CreateClientConVar('bz_ts_key','0',true,false,BZ.L('settings.bz_ts_key'))
 local function button()
     return key:GetInt()>0 and key:GetInt() or KEY_J
 end
@@ -45,7 +45,7 @@ function api.text(text,u,v,size,c)
         surface.CreateFont(name,{font='Roboto',size=pixels,weight=700,extended=true})
         fonts[pixels]=name
     end
-    draw.SimpleText(text,fonts[pixels],x+u*scale,y+v*scale,tint(c),TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
+    BZ.DrawLabel((u==238 and 134 or 74)*scale,text,fonts[pixels],x+u*scale,y+v*scale,tint(c),TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
 end
 function api.bar(u,v,w,h,c)
     surface.SetDrawColor(tint(c)); surface.DrawRect(x+u*scale,y+v*scale,w*scale,h*scale)
@@ -53,7 +53,7 @@ end
 local function hud()
     coords()
     s.q=q and not q.release and (not q.prep or q.owner==LocalPlayer():EntIndex()) and q or nil
-    T.Dial(api,s,CurTime(),GetConVar('gmod_language'):GetString())
+    T.Dial(api,s,CurTime())
 end
 local function inputTick()
     local b=button()

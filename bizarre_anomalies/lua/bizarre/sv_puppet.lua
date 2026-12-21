@@ -10,7 +10,7 @@ local function send(p,n,writer,unreliable)
     if not human(p) then return end
     net.Start(n,unreliable or false); writer(); net.Send(p)
 end
-local function tell(p,t) if human(p) then p:ChatPrint('[PUPPET MASTER] '..t) end end
+local function tell(p,t) if human(p) then BZ.Notify(p,t) end end
 local function seed() return math.random(1,2147483646) end
 for _,n in ipairs({'bz_pm_book','bz_pm_select','bz_pm_state','bz_pm_round','bz_pm_result','bz_pm_submit','bz_pm_input','bz_pm_view','bz_pm_exit','bz_pm_echo','bz_pm_engage','bz_pm_whisper','bz_pm_trial','bz_pm_board_state','bz_pm_board_move','bz_pm_reveal','bz_pm_weak','bz_pm_inventory','bz_pm_inventory_request','bz_pm_inventory_select','bz_pm_fake'}) do util.AddNetworkString(n) end
 -- Private, bounded identity reveal. Independent of the actual possession/knockout lifetime.
@@ -128,8 +128,8 @@ local function stopIdle()
 end
 local function finish(s,reason,skipUp)
     if not s or s.done then return end
-    if s.phase==2 and not skipUp and valid(s.a) and valid(s.b) and reason~='СБРОС АНОМАЛИИ' and reason~='СВЯЗЬ ПРЕРВАНА' then reveal(s,10) end
-    if s.phase==3 and reason=='СОЗНАНИЕ ВОССТАНОВЛЕНО' and valid(s.a) then send(s.a,'bz_pm_weak',function() net.WriteUInt(s.lostBlood or 0,11) end) end
+    if s.phase==2 and not skipUp and valid(s.a) and valid(s.b) and reason~='mind.reset' and reason~='mind.interrupted' then reveal(s,10) end
+    if s.phase==3 and reason=='mind.restored' and valid(s.a) then send(s.a,'bz_pm_weak',function() net.WriteUInt(s.lostBlood or 0,11) end) end
     s.done=true; sessions[s.id]=nil; if byPlayer[s.a]==s then byPlayer[s.a]=nil end; if byPlayer[s.b]==s then byPlayer[s.b]=nil end; restoreView(s)
     for _,p in ipairs({s.a,s.b}) do
         if IsValid(p) and (p~=s.b or not s.defenderDetached) then p:SetNWBool('BZ.Puppet.Busy',false); if p==s.a or not observing(s) then state(s,p,0,reason) end end
@@ -157,7 +157,7 @@ local function detachDefender(s,reason)
 end
 function P.CancelPlayer(p,why,skipUp)
     local s=byPlayer[p]; if not s then return end
-    if s.phase==3 and p==s.b then detachDefender(s,why or 'ЭХО ИСЧЕЗЛО') else finish(s,why or 'СВЯЗЬ ПРЕРВАНА',skipUp) end
+    if s.phase==3 and p==s.b then detachDefender(s,why or 'mind.echo') else finish(s,why or 'mind.interrupted',skipUp) end
 end
 local function result(s,pa,pb,winner)
     for _,p in ipairs({s.a,s.b}) do send(p,'bz_pm_result',function()
@@ -220,26 +220,26 @@ local function engage(s)
     s.phase=1; s.control=50; s.round=0; s.untilTime=CurTime()+C.MaxDuel
     s.angle=s.b:EyeAngles(); s.input=nil; s.yaw=0; s.pitch=0; s.selectSlot=nil
     s.echoAt=CurTime()+0.3; s.chaos=nil
-    state(s,s.a,1,'ВТОРЖЕНИЕ НАЧАТО'); state(s,s.b,1,'ЧУЖОЕ СОЗНАНИЕ ОБНАРУЖЕНО'); newRound(s)
+    state(s,s.a,1,'mind.begin'); state(s,s.b,1,'mind.detected'); newRound(s)
     return true
 end
 local function quietExit(s)
     if s.phase==6 and valid(s.b) then
         send(s.b,'bz_pm_whisper',function() net.WriteUInt(math.random(1,4),3) end)
     end
-    finish(s,'СВЯЗЬ РАЗОРВАНА')
+    finish(s,'mind.broken')
 end
 local function conclude(s,winner)
     if winner==1 then
         s.phase=2; s.control=100; s.untilTime=CurTime()+C.Possession; s.spec=nil
-        state(s,s.a,2,'СОЗНАНИЕ ЗАХВАЧЕНО'); state(s,s.b,2,'КОНТРОЛЬ ПОТЕРЯН')
+        state(s,s.a,2,'mind.seized'); state(s,s.b,2,'mind.lost')
     else
         s.phase=3; s.control=0; s.untilTime=CurTime()+C.Knockout; s.spec=nil; restoreView(s)
         local org=s.a.organism
         if org then
             if type(org.blood)=='number' and not s.bloodPaid then s.bloodPaid=true; local old=org.blood; org.blood=math.max(0,old-1500); s.lostBlood=math.floor(old-org.blood+0.5); end
             s.stunOrg=org; s.oldStun=org.stun or 0; s.stunSet=math.max(s.oldStun,s.untilTime); org.stun=s.stunSet; s.a.fullsend=true end
-        updatePulse(); state(s,s.a,3,'ВТОРЖЕНИЕ ОТРАЖЕНО'); state(s,s.b,4,'ВТОРЖЕНИЕ ОТРАЖЕНО'); reveal(s,60)
+        updatePulse(); state(s,s.a,3,'mind.repelled'); state(s,s.b,4,'mind.repelled'); reveal(s,60)
     end
 end
 local function closeRound(s)
@@ -253,7 +253,7 @@ end
 local function integrity(s)
     if not valid(s.a) or not IsValid(s.rag) or BZ.Body(s.a)~=s.rag or s.a:GetNWBool('BZ.Hidden',false) or protected(s.a) then return false end
     if s.phase==3 then
-        if not s.defenderDetached and (not valid(s.b) or protected(s.b)) then detachDefender(s,'ЭХО ИСЧЕЗЛО') end
+        if not s.defenderDetached and (not valid(s.b) or protected(s.b)) then detachDefender(s,'mind.echo') end
         return true
     end
     if not valid(s.b) or s.b:GetNWBool('BZ.Hidden',false) or protected(s.b) then return false end
@@ -268,14 +268,14 @@ local function update()
     local now=CurTime(); local list={}; for _,s in pairs(sessions) do list[#list+1]=s end
     for _,s in ipairs(list) do
         if not s.done then
-            if not integrity(s) then finish(s,'СВЯЗЬ ПРЕРВАНА',protected(s.a) or protected(s.b))
+            if not integrity(s) then finish(s,'mind.interrupted',protected(s.a) or protected(s.b))
             else
                 -- Native CanControlFake early-exits before synchronizing the hidden player.
                 if s.a:GetPos():DistToSqr(s.rag:GetPos())>64 then s.a:SetPos(s.rag:GetPos()) end
                 if s.phase==5 then
                     if now>=s.untilTime then
                         s.phase=6; s.arrivedAt=now+C.ArrivalTime; s.untilTime=s.arrivedAt+C.ObserveTime
-                        s.angle=s.b:EyeAngles(); s.a:SetViewEntity(s.b); state(s,s.a,6,'ТИХОЕ НАБЛЮДЕНИЕ')
+                        s.angle=s.b:EyeAngles(); s.a:SetViewEntity(s.b); state(s,s.a,6,'mind.watch')
                     end
                 elseif s.phase==6 then
                     s.angle=s.b:EyeAngles()
@@ -294,7 +294,7 @@ local function update()
                         if G.IsBoard(s.spec.kind) then if s.board.done and s.board.resultAt and now>=s.board.resultAt then closeRound(s) end
                         elseif early or now>=s.ends and (both or now>=s.deadline) then closeRound(s) end
                     end
-                elseif now>=s.untilTime then finish(s,s.phase==3 and 'СОЗНАНИЕ ВОССТАНОВЛЕНО' or 'ВРЕМЯ ЗАХВАТА ИСТЕКЛО') end
+                elseif now>=s.untilTime then finish(s,s.phase==3 and 'mind.restored' or 'mind.expired') end
                 if not s.done and not s.defenderDetached and not observing(s) and s.echoAt and now>=s.echoAt then
                     s.echoAt=nil; local bones=pose(s)
                     send(s.b,'bz_pm_echo',function() net.WriteUInt(s.id,32); net.WriteUInt(#bones,6); for _,b in ipairs(bones) do net.WriteUInt(b.i,5); net.WriteVector(b.pos); net.WriteAngle(b.ang) end end)
@@ -446,11 +446,11 @@ local function startHooks()
             return IsValid(talk) and IsValid(body) and talk:WorldSpaceCenter():DistToSqr(body:WorldSpaceCenter())<(speaker.ChatWhisper and 100 or 3000)^2 and talk:TestPVS(body),false
         end
     end)
-    add('PlayerDeath',function(p) local s=byPlayer[p]; if s then P.CancelPlayer(p,'СВЯЗЬ ПОТЕРЯНА',s.a==p) end end)
-    add('PlayerDisconnected',function(p) local s=byPlayer[p]; if s then P.CancelPlayer(p,'СВЯЗЬ ПОТЕРЯНА',s.a==p) end end)
-    add('PlayerSpawn',function(p) if not OverrideSpawn then P.CancelPlayer(p,'НОВАЯ ЖИЗНЬ',true) end end)
-    add('Player Spawn',function(p) if not OverrideSpawn then P.CancelPlayer(p,'НОВАЯ ЖИЗНЬ',true) end end)
-    add('EntityRemoved',function(e) local list={}; for _,s in pairs(sessions) do if e==s.rag then list[#list+1]=s end end; for _,s in ipairs(list) do finish(s,'СВЯЗЬ ПОТЕРЯНА',e==s.rag) end end)
+    add('PlayerDeath',function(p) local s=byPlayer[p]; if s then P.CancelPlayer(p,'mind.link',s.a==p) end end)
+    add('PlayerDisconnected',function(p) local s=byPlayer[p]; if s then P.CancelPlayer(p,'mind.link',s.a==p) end end)
+    add('PlayerSpawn',function(p) if not OverrideSpawn then P.CancelPlayer(p,'mind.respawn',true) end end)
+    add('Player Spawn',function(p) if not OverrideSpawn then P.CancelPlayer(p,'mind.respawn',true) end end)
+    add('EntityRemoved',function(e) local list={}; for _,s in pairs(sessions) do if e==s.rag then list[#list+1]=s end end; for _,s in ipairs(list) do finish(s,'mind.link',e==s.rag) end end)
     add('PreCleanupMap',function() P.Reset(true) end); add('PostCleanupMap',function() P.Reset(true) end)
     timer.Create(ID,0.05,0,function()
         local ok,err=pcall(update)
@@ -464,11 +464,11 @@ function P.Begin(w,b)
     if BZ.Suppressed and BZ.Suppressed(IsValid(w) and w:GetOwner()) then return false end
     if not IsValid(w) or w:GetClass()~=C.Class then return false end
     local a=w:GetOwner()
-    if not eligible(a) or not eligible(b) or a==b or byPlayer[a] or byPlayer[b] or not P.Authorized(a,w) or a:GetActiveWeapon()~=w then tell(a,'Сознание недоступно.'); return false end
-    local count=0; for _ in pairs(sessions) do count=count+1 end; if count>=C.MaxSessions then tell(a,'Слишком много активных связей.'); return false end
-    if not hg or not isfunction(hg.Fake) or not isfunction(hg.FakeUp) then tell(a,'Z-CITY не готов.'); return false end
+    if not eligible(a) or not eligible(b) or a==b or byPlayer[a] or byPlayer[b] or not P.Authorized(a,w) or a:GetActiveWeapon()~=w then tell(a,'mind.unavailable'); return false end
+    local count=0; for _ in pairs(sessions) do count=count+1 end; if count>=C.MaxSessions then tell(a,'mind.capacity'); return false end
+    if not hg or not isfunction(hg.Fake) or not isfunction(hg.FakeUp) then tell(a,'mind.city'); return false end
     local oldView=a:GetViewEntity(); local ok,err=pcall(hg.Fake,a,nil,true,true); local rag=a.FakeRagdoll
-    if not ok or not IsValid(rag) then tell(a,'Не удалось создать рэгдолл.'); if not ok then ErrorNoHalt(tostring(err)..'\n') end; return false end
+    if not ok or not IsValid(rag) then tell(a,'mind.rag'); if not ok then ErrorNoHalt(tostring(err)..'\n') end; return false end
     serial=(serial%4294967295)+1
     local s={id=serial,a=a,b=b,rag=rag,model=rag:GetModel() or a:GetModel(),skin=math.Clamp(rag:GetSkin(),0,255),phase=5,control=0,round=0,untilTime=CurTime()+C.EntryTime,angle=b:EyeAngles(),yaw=0,pitch=0,oldView=oldView}
     sessions[s.id]=s; byPlayer[a]=s; byPlayer[b]=s
@@ -476,9 +476,9 @@ function P.Begin(w,b)
         a:SetNWBool('BZ.Puppet.Busy',true); b:SetNWBool('BZ.Puppet.Busy',true)
         s.groups={}; for i=0,math.min(31,rag:GetNumBodyGroups()-1) do s.groups[#s.groups+1]={i=i,value=math.Clamp(rag:GetBodygroup(i),0,255)} end
         startHooks()
-        state(s,a,5,'ПОГРУЖЕНИЕ')
+        state(s,a,5,'mind.dive')
     end)
-    if not started then ErrorNoHalt('[BZR Puppet] begin: '..tostring(why)..'\n'); finish(s,'ОШИБКА ЗАХВАТА'); return false end
+    if not started then ErrorNoHalt('[BZR Puppet] begin: '..tostring(why)..'\n'); finish(s,'mind.failure'); return false end
     -- The session owns the link, not the weapon. Intentional removal cannot cancel it.
     if IsValid(w) then w:Remove() end
     return true
@@ -555,7 +555,7 @@ net.Receive('bz_pm_input',function(len,p)
 end)
 net.Receive('bz_pm_exit',function(len,p)
     local s=byPlayer[p]; if len==32 and s and s.a==p and s.phase~=3 and net.ReadUInt(32)==s.id then
-        if observing(s) then quietExit(s) else finish(s,'НЕТРАННЕР РАЗОРВАЛ СВЯЗЬ') end
+        if observing(s) then quietExit(s) else finish(s,'mind.severed') end
     end
 end)
 net.Receive('bz_pm_engage',function(len,p)
@@ -580,7 +580,7 @@ end
 function P.Reset(skipUp)
     clearFor()
     local list={}; for _,s in pairs(sessions) do list[#list+1]=s end
-    for _,s in ipairs(list) do finish(s,'СБРОС АНОМАЛИИ',skipUp==true) end
+    for _,s in ipairs(list) do finish(s,'mind.reset',skipUp==true) end
     stopIdle()
     return true
 end
@@ -588,7 +588,7 @@ hook.Add('PlayerCanPickupWeapon','BZ.Puppet.Permission',function(p,w) if IsValid
 concommand.Add('bz_puppet_status',function(p)
     if IsValid(p) and not p:IsAdmin() then return end
     local function out(t) if IsValid(p) then p:PrintMessage(HUD_PRINTCONSOLE,t..'\n') else print(t) end end
-    if not next(sessions) then out('[BZR] PUPPET MASTER: нет активных связей.') end
+    if not next(sessions) then BZ.Console(p,'mind.none') end
     for _,s in pairs(sessions) do out(string.format('#%d %s -> %s | phase=%d | round=%d | control=%d | left=%.1fs',s.id,s.a:Nick(),s.b:Nick(),s.phase,s.round,s.control,s.untilTime-CurTime())) end
 end)
 -- Explicit admin-only testing path for bots; same permission and eligibility checks.

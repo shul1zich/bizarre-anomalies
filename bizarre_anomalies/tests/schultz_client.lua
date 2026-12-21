@@ -1,6 +1,9 @@
 -- Replay the actual packet readers and HUD. These are conservative text
 -- metrics, not a claim about a particular GMod renderer or installed font.
 SERVER=false; CLIENT=true; BZ={}
+local locale=dofile('tests/fixtures/locale.lua')
+BZ.SetLanguage('en')
+
 local function no() return false end
 local function yes() return true end
 local function noop() end
@@ -94,35 +97,48 @@ local sizes={{640,480},{800,600},{1024,768},{1280,720},{1366,768},{1920,1080},{2
 local f=BZ.Schultz.Forms[1]
 assert(not events['BZ.Schultz.Hawk'] and not events.PostDrawTranslucentRenderables)
 local layouts=0
+local function russian(...)
+    BZ.SetLanguage('ru')
+    hud()
+    for _,key in ipairs({...}) do
+        assert(labels[BZ.L('schultz.'..key)],'missing RU '..key..' at '..width)
+    end
+    layouts=layouts+1
+    BZ.SetLanguage('en')
+end
 for _,res in ipairs(sizes) do
     width,height=res[1],res[2]
     for i,id in ipairs(f.order) do
         packet('state',1,i,0,0,0,0,0,0,false,false,false,'',false,1,-1,1,-1,1,0)
         hud(); layouts=layouts+1
         assert(labels[f.names[id]] and labels['INACTIVE'] and labels.READY and labels['3'] and labels['∞'] and labels[f.name])
-        assert(labels['SCHULTZ'] and labels[f.passive] and labels['ALT + WHEEL — SELECT'] and labels['E — ПРИМЕНИТЬ'])
+        assert(labels['SCHULTZ'] and labels[f.passive] and labels['ALT + WHEEL — SELECT'] and labels['E — USE'])
+        russian('inactive','ready','wheel','use')
         for n=1,6 do
             now=now+.2
             packet('state',1,i,0,now+34,0,now+20,0,2^n-1,true,false,false,'',true,1,1,1,1,1,1)
             hud(); layouts=layouts+1
-            assert(labels['ACTIVE'] and labels['ACTIVE · '..n..(n==1 and ' SHOT' or ' SHOTS')])
+            assert(labels['ACTIVE'] and labels['SHOTS · '..n])
             assert(labels[f.names[id]] and labels['QUICK DRAW'] and labels.RICOCHET)
             if id=='pipe' then assert(labels['COOLDOWN  34.0s']) end
         end
-        packet('state',1,i,0,0,0,0,0,0,false,false,false,'RELOAD REQUIRED',false,0,0,0,0,0,0)
+        packet('state',1,i,0,0,0,0,0,0,false,false,false,'schultz.reload',false,0,0,0,0,0,0)
         hud(); layouts=layouts+1
         assert(labels['0'] and labels['RELOAD REQUIRED'])
-        packet('state',1,i,0,0,now+40,0,0,0,false,false,false,'NO VISIBLE TARGET',false,1,1,1,1,1,1)
+        russian('reload')
+        packet('state',1,i,0,0,now+40,0,0,0,false,false,false,'schultz.target',false,1,1,1,1,1,1)
         hud(); layouts=layouts+1
         assert(labels['COOLDOWN  40.0s'] and labels['NO VISIBLE TARGET'])
+        russian('target')
         now=now+1.5; hud(); layouts=layouts+1
         assert(not labels['NO VISIBLE TARGET'])
         rag={}
         packet('state',1,i,0,0,0,0,0,0,false,true,false,'',false,1,1,1,1,1,1)
         hud(); layouts=layouts+1
-        assert(labels['E ×2 — ПРИМЕНИТЬ'] and labels.RAGDOLL and labels['RAGDOLL LOCKED'])
+        assert(labels['E ×2 — USE'] and labels.RAGDOLL and labels['RAGDOLL LOCKED'])
         assert(labels.CHARGED and labels['SIX IN ONE'])
         if id=='ricochet' then assert(labels['AMMO MODE CONFLICT']) end
+        russian('rag','double','ragLock','charged')
         rag=nil
         if id=='six' then
             packet('state',1,i,0,0,0,0,0,0,false,false,false,'',false,1,1,0,1,1,1)
@@ -322,29 +338,40 @@ local function revenant(slot,death,active,mask,cd)
     receive.bz_rev_state()
     assert(#data==0)
 end
+-- Cyrillic labels use the runtime font, English labels retain the original atlas.
+locale.width=function(s) return measure(s,selected) end
+function draw.SimpleTextOutlined(name,id,x,y)
+    local w,h=measure(name,id)
+    local k=locale.pushed and locale.scale or 1
+    labels[name]=true
+    boxes[#boxes+1]={s=name,x=x-w*k/2,y=y-h*k/2,w=w*k,h=h*k}
+end
 local seen=0
 for _,pair in ipairs(sizes) do
     width,height=pair[1],pair[2]
-    for stance=1,2 do
-        rag=stance==2 and {} or nil
-        for slot=1,#BZ.Revenant.C.order do
-            for _,cd in ipairs({0,now+30}) do
-                revenant(slot,0,cd==0,cd==0 and 1 or 0,cd)
-                hud()
-                now=now+.25
-                hud()
-                local rev=BZ.Revenant.C
-                local active='!'..rev.names[rev.order[slot]]
-                assert(labels['THE REVENANT'] and labels[active] and labels.bezel and labels.socket,active)
-                if slot==1 and rag then assert(labels['RAGDOLL LOCKED']) end
-                for _,box in ipairs(boxes) do
-                    assert(box.y+box.h<height*.82 and box.y>0,box.s..' leaves safe area')
-                    assert(box.x>=0 and box.x+box.w<=width,box.s..' clipped')
-                    if box.s==active then
-                        assert(box.x+box.w*.02>=width*.018+211*math.max(.59,math.min(width/1920,height/1080)),'title behind drum')
+    for _,language in ipairs({'ru','en'}) do
+        BZ.SetLanguage(language)
+        for stance=1,2 do
+            rag=stance==2 and {} or nil
+            for slot=1,#BZ.Revenant.C.order do
+                for _,cd in ipairs({0,now+30}) do
+                    revenant(slot,0,cd==0,cd==0 and 1 or 0,cd)
+                    hud()
+                    now=now+.25
+                    hud()
+                    local rev=BZ.Revenant.C
+                    local active='!'..rev.names[rev.order[slot]]
+                    assert(labels['THE REVENANT'] and labels[active] and labels.bezel and labels.socket,active)
+                    if slot==1 and rag then assert(labels[BZ.L('mori.rag')]) end
+                    for _,box in ipairs(boxes) do
+                        assert(box.y+box.h<height*.82 and box.y>0,box.s..' leaves safe area')
+                        assert(box.x>=0 and box.x+box.w<=width,box.s..' clipped')
+                        if box.s==active then
+                            assert(box.x+box.w*.02>=width*.018+211*math.max(.59,math.min(width/1920,height/1080)),'title behind drum')
+                        end
                     end
+                    seen=seen+1
                 end
-                seen=seen+1
             end
         end
     end

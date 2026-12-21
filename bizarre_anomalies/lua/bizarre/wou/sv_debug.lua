@@ -11,9 +11,12 @@ local function display(admin,line)
 end
 local function command(name,usage,fn)
     concommand.Add(name,function(admin,_,args)
-        local function out(fmt,...) display(admin,string.format(fmt,...)) end
-        if IsValid(admin) and not admin:IsAdmin() then out('Только для администратора.'); return end
-        if not W.Debugging() then out('На сервере отключён bz_wou_debug.'); return end
+        local function out(fmt,...)
+            if fmt:sub(1,5)=='woud.' then return BZ.Console(admin,fmt,...) end
+            display(admin,string.format(fmt,...))
+        end
+        if IsValid(admin) and not admin:IsAdmin() then out('woud.admin'); return end
+        if not W.Debugging() then out('woud.disabled'); return end
         if not fn(args,out) then out('%s %s',name,usage) end
     end)
 end
@@ -21,10 +24,10 @@ local function remaining(t,now) return math.max((t or 0)-now,0) end
 local function pair(args,out,create)
     local s=W.owners[user(args[1])]
     local q=user(args[2])
-    if not s or not W.Authorized(s) or not W.Live(s.p) then out('Нет живого владельца с таким UserID.'); return end
-    if not W.Live(q) or q==s.p then out('Нужен другой живой игрок с корректным UserID.'); return end
+    if not s or not W.Authorized(s) or not W.Live(s.p) then out('woud.owner'); return end
+    if not W.Live(q) or q==s.p then out('woud.other'); return end
     local a=create and W.Pair(s,q) or s.pairs[q]
-    if not a then out('Нет активной пары.'); return end
+    if not a then out('woud.pair'); return end
     return a
 end
 
@@ -32,8 +35,8 @@ command('bz_wou_status','[owner userid] [target userid]',function(args,out)
     if #args>2 then return end
     local now=CurTime()
     local owner,target=user(args[1]),user(args[2])
-    if args[1] and not W.owners[owner] then out('Владелец не найден.'); return end
-    if args[2] and not target then out('Игрок не найден.'); return end
+    if args[1] and not W.owners[owner] then out('woud.missing'); return end
+    if args[2] and not target then out('woud.player'); return end
     out('scheduler=%s incidents=%d environment scans=%d',tostring(timer.Exists('BZ.WOU')),#W.events,W.scans)
     out('temporary=%d/%d flights=%d/%d paths=%d/%d',W.CountFlights(),C.TempGlobal,#W.flights,C.MaxFlights,W.paths,C.MaxPaths)
     local cars=0
@@ -45,7 +48,7 @@ command('bz_wou_status','[owner userid] [target userid]',function(args,out)
                 remaining(s.omenCD,now),remaining(s.fate,now),remaining(s.fateCD,now))
             local _,mine=W.CountFlights(p)
             out('firearm decisions=%d denied=%d temporary=%d/%d',s.attempts,s.successes,mine,C.TempOwner)
-            if target and not s.pairs[target] then out('Нет наблюдений для выбранной пары.') end
+            if target and not s.pairs[target] then out('woud.data') end
             for q,a in pairs(s.pairs) do
                 if W.Live(p) and W.Live(q) and (not target or target==q) then
                     local v=W.victims[q] or {}
@@ -169,29 +172,29 @@ command('bz_wou_director_stats','<owner userid> <target userid>',function(args,o
 end)
 
 local descriptions={
-    stumble='идёт по земле',cough='может кашлять',dizziness='нет сильной дезориентации',
-    hand_spasm='целится из HG',loss_of_balance='бежит',leg_failure='в движении',
-    bad_landing='в воздухе, затем приземление',wound_reopening='есть открытая рана',
-    loss_of_grip='лестница или перенос предмета',blackout='уже есть кровопотеря, боль или шок',
-    steering_slip='водитель движущегося Glide',misfire='заряженный HG, следующая попытка выстрела',magazine_failure='заряженный магазин',empty_hope='заряженный магазин, поддерживаемый резерв',
-    weapon_jam='заряженный HG, следующая попытка выстрела',
-    reload_failure='идёт штатная перезарядка HG',weapon_drop='доступный предмет в инвентаре HG',
-    accidental_discharge='заряженный HG, в том числе PhysBullet',
-    door_slam='открытая дверь на пути или попытка открыть дверь',
-    breaking_glass='рядом разрушаемое стекло',
-    falling_object='свободная траектория падения',heavy_object_fall='свободное место для тяжёлого предмета',
-    flying_disaster='свободная дуга полёта',road_accident='ровная полоса под открытым небом',
-    unfortunate_discharge='заряженный HG, выпадение и выстрел',loose_weapon='заряженное свободное огнестрельное оружие рядом',
-    return_to_sender='бросок гранаты HG',returning_weapon='бросок ent_throwable (топор/копьё)' ,chain_reaction='свободная траектория для серии предметов',
-    grenade_slip='обычный бросок HG',medicine_drop='медикамент HG в руках',
-    friendly_fire='третий игрок с заряженным HG без недавнего конфликта',
-    tripping_object='бег рядом с малым предметом',rolling_object='физический предмет на свободной траектории',
-    explosive_accident='недавно задетый объект карты без посторонних рядом'
+    stumble='woud.walk',cough='woud.cough',dizziness='woud.alert',
+    hand_spasm='woud.aim',loss_of_balance='woud.run',leg_failure='woud.move',
+    bad_landing='woud.landing',wound_reopening='woud.wound',
+    loss_of_grip='woud.grip',blackout='woud.shock',
+    steering_slip='woud.driver',misfire='woud.shot',magazine_failure='woud.mag',empty_hope='woud.reserve',
+    weapon_jam='woud.shot',
+    reload_failure='woud.reload',weapon_drop='woud.inventory',
+    accidental_discharge='woud.bullet',
+    door_slam='woud.door',
+    breaking_glass='woud.glass',
+    falling_object='woud.falling',heavy_object_fall='woud.heavy',
+    flying_disaster='woud.arc',road_accident='woud.road',
+    unfortunate_discharge='woud.looseShot',loose_weapon='woud.looseGun',
+    return_to_sender='woud.grenade',returning_weapon='woud.thrown' ,chain_reaction='woud.chain',
+    grenade_slip='woud.toss',medicine_drop='woud.medicine',
+    friendly_fire='woud.third',
+    tripping_object='woud.trip',rolling_object='woud.rolling',
+    explosive_accident='woud.explosive'
 }
 command('bz_wou_list','',function(args,out)
     if #args>0 then return end
     out('incidents=%d',#W.events)
-    for _,e in ipairs(W.events) do out('%s [%d] %s',e.id,e.min,descriptions[e.id] or e.category) end
+    for _,e in ipairs(W.events) do out('woud.entry',e.id,e.min,descriptions[e.id] and {key=descriptions[e.id]} or e.category) end
     return true
 end)
 
@@ -199,9 +202,9 @@ local function test(force)
     return function(args,out)
         if #args~=3 and not (force and #args==4 and args[3]=='friendly_fire') then return end
         local actor=args[4] and user(args[4])
-        if args[4] and not actor then out('Нет третьего участника с таким UserID.'); return true end
+        if args[4] and not actor then out('woud.invalidThird'); return true end
         local e=W.registry[args[3]]
-        if not e then out('Неизвестное бедствие. См. bz_wou_list.'); return end
+        if not e then out('woud.unknown'); return end
         local a=pair(args,out,force)
         if not a then return end
         local v=W.Victim(a.q)
@@ -212,14 +215,14 @@ local function test(force)
             if why=='execution refused' and e.category=='world' and a.pathRefusal then why=a.pathRefusal end
             out('%s refused / %s',e.id,tostring(why))
         elseif e.trigger then
-            local action=e.trigger=='shot' and 'попытка выстрела' or 'приземление'
+            local action=e.trigger=='shot' and 'woud.fire' or 'woud.land'
             if e.trigger=='grenade' then
-                action=e.id=='grenade_slip' and 'бросок гранаты HG' or 'бросок гранаты HG в сторону владельца'
-            elseif e.trigger=='throwable' then action='метание оружия HG'
-            elseif e.trigger=='friendly' then
-                action='естественное наведение игрока '..v.pending.obj.p:UserID()..' на преследователя'
+                action=e.id=='grenade_slip' and 'woud.grenade' or 'woud.atOwner'
+            elseif e.trigger=='throwable' then action='woud.throw'
             end
-            out('%s armed / ожидается %s, до %.1f с',e.id,action,v.pending.expires-CurTime())
+            if e.trigger=='friendly' then
+                out('woud.armedThird',e.id,v.pending.obj.p:UserID(),v.pending.expires-CurTime())
+            else out('woud.armed',e.id,{key=action},v.pending.expires-CurTime()) end
         elseif e.physical or e.id=='unfortunate_discharge' then
             out('%s / %s',e.id,a.path or 'prepared')
         elseif e.id=='medicine_drop' or e.id=='weapon_drop' then out('%s / hg.drop requested',e.id)

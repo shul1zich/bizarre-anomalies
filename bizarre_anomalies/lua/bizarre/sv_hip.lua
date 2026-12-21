@@ -131,13 +131,13 @@ local function finish(s,outcome,keepGrant)
     if valid(host) and outcome then
         if outcome=='captive' then
             local ok,n=guarded('host amputation',Z.Amputate,host,{'lleg','rleg'}); guarded('host pain',Z.Pain,host,p)
-            if not ok or type(n)~='number' or n<2 then host:ChatPrint('[BZR] Ошибка ампутации: см. серверную консоль.') end
+            if not ok or type(n)~='number' or n<2 then BZ.Notify(host,'hip.amputation') end
         end
     end
-    if valid(p) and outcome then p:ChatPrint(outcome=='captive' and '[BZR] Вы выиграли.' or '[BZR] Вы проиграли.') end
+    if valid(p) and outcome then BZ.Notify(p,outcome=='captive' and 'hip.won' or 'hip.lost') end
     if not outcome then
-        if valid(p) then p:ChatPrint('[BZR] Дуэль отменена. Эффект снят.') end
-        if valid(host) then host:ChatPrint('[BZR] Дуэль отменена. Эффект снят.') end
+        if valid(p) then BZ.Notify(p,'hip.cancelled') end
+        if valid(host) then BZ.Notify(host,'hip.cancelled') end
     end
 end
 local function sendScore(s)

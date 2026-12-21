@@ -1,5 +1,7 @@
 -- Server mock: real router, authoritative timing, collision sweep and cleanup.
 SERVER=true; CLIENT=false; BZ={}; local now=10; function CurTime() return now end
+dofile('tests/fixtures/locale.lua')
+
 local function noop() end
 function IsValid(v) return type(v)=='table' and not v.invalid end
 function isfunction(v) return type(v)=='function' end

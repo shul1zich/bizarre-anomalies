@@ -3,7 +3,7 @@
 local R=BZ.Revenant
 local id='BZ.Revenant.Descent'
 local lite=CreateClientConVar('bz_rev_requiem_lite','0',true,false,
-    'Reduce FINAL REQUIEM layers and disable framebuffer distortion',0,1)
+    BZ.L('settings.bz_rev_requiem_lite'),0,1)
 local score='schultz/requiem/descent.wav'
 local textures={}
 local scene,screen,start,voice

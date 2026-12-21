@@ -3,6 +3,8 @@
 if os.getenv('BZ_FORM_I_ONLY') then return end
 SERVER=true; CLIENT=false
 BZ={}
+dofile('tests/fixtures/locale.lua')
+
 local now=100
 function CurTime() return now end
 local function no() return false end
@@ -689,7 +691,7 @@ for _,resolution in ipairs({{800,600},{1280,720},{1920,1080},{3440,1440}}) do
     for i=1,3 do
         s.choice=i; P.Sync(s); play(lastOwnerFrame())
         for _,lang in ipairs({'en','ru'}) do
-            language=lang; drawHUD()
+            BZ.SetLanguage(lang); drawHUD()
             check(labels[P.names[i]],'translated labels on screen')
         end
     end
@@ -735,7 +737,7 @@ do
     check(utility(-130,350)==P.replace and utility(128,350)==P.dismiss,'choose slot, replace or dismiss')
     s.slots[2].inv=true; s.slots[2].order=0
     P.Sync(s); play(lastOwnerFrame()); drawHUD()
-    check(labels[P.locale.ru.immortal] and utility(0,80)==P.dismiss,'immortal HUD and dedicated cancel')
+    check(labels[BZ.Words('pp').immortal] and utility(0,80)==P.dismiss,'immortal HUD and dedicated cancel')
     s.slots[2].inv=false; s.slots[2].order=P.O.MIMIC
     P.Sync(s); play(lastOwnerFrame())
     local old=halo.Add
@@ -748,7 +750,7 @@ do
     halo.Add=old
 end
 p.lock=true; P.Suppress(p); play(lastOwnerFrame()); drawHUD()
-check(not enabled and labels[P.locale.ru.lock],'suppression stops input')
+check(not enabled and labels[BZ.Words('pp').lock],'suppression stops input')
 p.lock=nil; P.Remove(p); play(lastOwnerFrame())
 check(not hooks.PreDrawHalos and not hooks.HUDPaint and not enabled,'remove client hooks')
 -- Invoke the real client callbacks with a one-bone model. Exercise late

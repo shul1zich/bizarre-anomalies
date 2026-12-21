@@ -12,22 +12,6 @@ P.C=BZ.Config.ParallelParadox
 P.names={'PARALLEL INVASION','DEAD DOUBLE','DIMENSIONAL SWAP'}
 P.orders={'FOLLOW','HOLD','MOVE','HUNT','ENGAGE','MIMIC'}
 P.dismiss,P.replace=7,8
-P.locale={
-    ru={full='Освободите слот через СКМ',hunt='Отменить погоню',remove='Убрать',replace='Пересоздать',
-        noPath='Нет пути',free='Свободно',immortal='Бессмертен',orders='СКМ   ·   ПРИКАЗЫ',point='СКМ — точка',enemy='СКМ — противник',back='ПКМ — отмена',
-        echo='Эхо',ordersHelp={'Идти следом','Ждать на месте','Бежать к точке','Атаковать взрывом','Имитировать огонь','Вести себя обычно'},
-        ready='ГОТОВО',use='Применить',target='Нужна цель',empty='Нет двойника',space='Нет безопасного места',
-        aim='Выберите двойника',chase='Погоня',idle='Ожидает',focus='Выбран',cancel='Отзыв',
-        fusion='Слияние',busy='Недоступно',warning='Подрыв',paused='Пауза',wheel='Выбор',
-        redirect='Цель / отзыв',bound='Цель изменена',lock='Подавлено',},
-    en={full='Free a slot via MMB',hunt='Cancel pursuit',remove='Dismiss',replace='Recreate',
-        noPath='No route',free='Free',immortal='Immortal',orders='MMB   ·   ORDERS',point='MMB — location',enemy='MMB — target',back='RMB — cancel',
-        echo='Echo',ordersHelp={'Follow me','Stay here','Move to point','Detonate near target','Simulate gunfire','Blend in'},
-        ready='READY',use='Use',target='Target required',empty='No double',space='Unsafe position',
-        aim='Aim at a double',chase='Pursuit',idle='Idle',focus='Selected',cancel='Recalled',
-        fusion='Fusion',busy='Unavailable',warning='Detonating',paused='Paused',wheel='Cycle',
-        redirect='Target / recall',bound='Target changed',lock='Suppressed',}
-}
 P.events={birth=1,fall=2,warning=3,fusion=4,breakup=5,explode=6,merge=7,dismiss=8}
 P.sounds={'rift','dissolve','warning','fusion','breakup',nil,'collapse','dissolve'}
 -- Shared prediction only during the latch. Leave aiming and the trigger alone.

@@ -22,9 +22,13 @@ local function command(name,fn)
             return
         end
         local s=S.owners[find(args[1])]
-        if not s then out(admin,'Укажите UserID владельца SCHULTZ'); return end
+        if not s then BZ.Console(admin,'schultz.owner'); return end
         local result=fn(s,args)
-        out(admin,type(result)=='string' and result or result and 'OK' or 'Отказ • '..(s.refusal or 'условия не выполнены'))
+        if not result then
+            return BZ.Console(admin,'schultz.refused',{key=S.RefusalKey(s.refusal)})
+        end
+        if result=='schultz.invalid' or result=='schultz.user' then return BZ.Console(admin,result) end
+        out(admin,type(result)=='string' and result or 'OK')
     end)
 end
 command('debug_set')
@@ -50,10 +54,10 @@ command('reset',function(s) return S.Remove(s.p) end)
 command('force',function(s,args)
     local id=args[2]
     local a=find(args[3])
-    if args[3] and not S.Live(a) then return 'Цель недоступна' end
+    if args[3] and not S.Live(a) then return 'schultz.invalid' end
     if id=='stance' or id=='quick' and not a then return S.Use(s,'quick',CurTime()) end
     if id=='quick' or id=='instinct' or id=='approach' then
-        if not S.Live(a) then return 'Укажите UserID цели' end
+        if not S.Live(a) then return 'schultz.user' end
         return S.React(s,id,a,CurTime())
     end
     if not S.active[id] then return 'stance quick instinct approach pipe ricochet disarm six' end

@@ -35,7 +35,7 @@ local function keycap(x,y,key,label)
     local h=26*scale; local w=(key=='R' and 32 or 58)*scale
     poly(x,y,w,h,gold,5*scale)
     draw.SimpleText(key,'BZ.Mirror.Text',x+w/2,y+h/2,dark,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
-    draw.SimpleText(label,'BZ.Mirror.Small',x+w+9*scale,y+h/2,white,TEXT_ALIGN_LEFT,TEXT_ALIGN_CENTER)
+    BZ.DrawLabel(151*scale,label,'BZ.Mirror.Small',x+w+9*scale,y+h/2,white,TEXT_ALIGN_LEFT,TEXT_ALIGN_CENTER)
 end
 local function fit(text,font,maxW)
     text=utf8.force(text)
@@ -66,13 +66,13 @@ function SWEP:DrawHUD()
     poly(x-4*s,y-4*s,w+8*s,h+8*s,purple,19*s)
     poly(x,y,w,h,dark,17*s)
     poly(x+13*s,y+8*s,w-26*s,38*s,violetDark,11*s)
-    local text=recalling and 'ОТЗЫВ' or active and 'СВЯЗЬ АКТИВНА' or left>0 and 'ПЕРЕЗАРЯДКА' or (busy or ownBusy) and 'ЗАНЯТО' or 'ГОТОВО'
+    local text=recalling and BZ.L('mirror.recall') or active and BZ.L('mirror.active') or left>0 and BZ.L('mirror.cd') or (busy or ownBusy) and BZ.L('mirror.busy') or BZ.L('mirror.ready')
     draw.SimpleText('MIRROR DAMAGE','BZ.Mirror.Title',x+26*s,y+12*s,gold)
-    draw.SimpleText(text,'BZ.Mirror.Small',x+w-26*s,y+27*s,active and gold or muted,TEXT_ALIGN_RIGHT,TEXT_ALIGN_CENTER)
-    local line=active and ('Зеркало: '..target:Nick()) or ownBusy and 'Ты уже являешься зеркалом' or left>0 and string.format('Следующее зеркало через %.1f с',left) or busy and 'Цель уже связана' or IsValid(aimed) and ('Цель: '..aimed:Nick()) or 'Наведи прицел на живого игрока'
+    BZ.DrawLabel(w*.35,text,'BZ.Mirror.Small',x+w-26*s,y+27*s,active and gold or muted,TEXT_ALIGN_RIGHT,TEXT_ALIGN_CENTER)
+    local line=active and (BZ.L('mirror.name')..target:Nick()) or ownBusy and BZ.L('mirror.bound') or left>0 and string.format(BZ.L('mirror.next'),left) or busy and BZ.L('mirror.occupied') or IsValid(aimed) and (BZ.L('mirror.target')..aimed:Nick()) or BZ.L('mirror.aim')
     draw.SimpleText(fit(line,'BZ.Mirror.Text',w-52*s),'BZ.Mirror.Text',x+26*s,y+54*s,white)
-    draw.SimpleText(recalling and string.format('ОТЗЫВ  %.1f / %.0f с  •  СВЯЗЬ АКТИВНА',elapsed,BZ.MirrorConfig.Recall) or active and 'ВХОДЯЩИЙ УРОН  ↔  ЗЕРКАЛО' or 'ОДНО ЗЕРКАЛО  /  ДВА ТЕЛА','BZ.Mirror.Small',x+26*s,y+79*s,muted)
-    keycap(x+26*s,y+104*s,'ЛКМ','Установить'); keycap(x+w*0.55,y+104*s,'R','Удерживать 10 с')
+    BZ.DrawLabel(w-52*s,recalling and string.format(BZ.L('mirror.recalling'),elapsed,BZ.MirrorConfig.Recall) or active and BZ.L('mirror.transfer') or BZ.L('mirror.motto'),'BZ.Mirror.Small',x+26*s,y+79*s,muted)
+    keycap(x+26*s,y+104*s,BZ.L('mirror.lmb'),BZ.L('mirror.set')); keycap(x+w*0.55,y+104*s,'R',BZ.L('mirror.hold'))
     if recalling then
         surface.SetDrawColor(113,64,178,200); surface.DrawRect(x+20*s,y+h-5*s,w-40*s,5*s)
         surface.SetDrawColor(gold); surface.DrawRect(x+20*s,y+h-5*s,(w-40*s)*elapsed/BZ.MirrorConfig.Recall,5*s)

@@ -1,5 +1,8 @@
 -- Mocked adapter tests. No real engine, GPU, network or Z-City runtime.
 BZ={Config={HitArc=53,GreenFraction=1/3,YellowFraction=2/3,ZoneMinTravel=130,ZoneMaxTravel=220},Puppet={},PuppetConfig={Class='weapon_bz_puppet',FinalPause=3}}
+dofile('tests/fixtures/locale.lua')
+function include(name) return dofile('lua/'..name) end
+
 dofile('lua/bizarre/sh_neural_games.lua'); dofile('lua/bizarre/sh_neural_trials.lua'); dofile('lua/bizarre/sh_neural_boards.lua')
 local G=BZ.NeuralGames
 local now=0; function CurTime() return now end; function SysTime() return now end; function IsValid(v) return type(v)=='table' and not v.invalid end

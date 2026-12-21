@@ -5,16 +5,16 @@ local white,red,green=Color(235,235,235),Color(225,65,65),Color(150,225,170)
 local muted,amber,track=Color(155,155,160),Color(239,187,115),Color(70,70,75)
 local missColor=Color(110,110,120)
 local tierColors={[0]=missColor,[1]=red,[2]=amber,[3]=green}
-local tierLabels={[0]='ПРОМАХ · 0',[1]='ПОПАДАНИЕ · +1',[2]='ТОЧНО · +2',[3]='ИДЕАЛЬНО · +3'}
+local tierLabels={[0]='hip.miss',[1]='hip.hit',[2]='hip.good',[3]='hip.perfect'}
 local gradDown,gradUp
 local function ensureVisuals()
     if gradDown then return end
 gradDown=Material('gui/gradient_down')
 gradUp=Material('gui/gradient_up')
-surface.CreateFont('BZ.Duel.Large',{font='Roboto',size=46,weight=900})
-surface.CreateFont('BZ.Duel.Label',{font='Roboto',size=14,weight=700})
-surface.CreateFont('BZ.Duel.Title',{font='Roboto',size=28,weight=800})
-surface.CreateFont('BZ.Duel.Small',{font='Roboto',size=19,weight=600})
+surface.CreateFont('BZ.Duel.Large',{font='Roboto',extended=true,size=46,weight=900})
+surface.CreateFont('BZ.Duel.Label',{font='Roboto',extended=true,size=14,weight=700})
+surface.CreateFont('BZ.Duel.Title',{font='Roboto',extended=true,size=28,weight=800})
+surface.CreateFont('BZ.Duel.Small',{font='Roboto',extended=true,size=19,weight=600})
 end
 local function stop()
     mode,target,aim,s=0,nil,nil,nil
@@ -57,8 +57,8 @@ local function background(w,h,now)
 end
 local function scoreBar(x,y,w)
     local left=x-w/2; local right=x+w/2
-    draw.SimpleText('ВЫ','BZ.Duel.Label',left,y,muted,TEXT_ALIGN_LEFT,TEXT_ALIGN_CENTER)
-    draw.SimpleText(IsValid(target) and string.sub(target:Nick(),1,60) or 'СОПЕРНИК','BZ.Duel.Label',right,y,muted,TEXT_ALIGN_RIGHT,TEXT_ALIGN_CENTER)
+    draw.SimpleText(BZ.L('hip.you'),'BZ.Duel.Label',left,y,muted,TEXT_ALIGN_LEFT,TEXT_ALIGN_CENTER)
+    draw.SimpleText(IsValid(target) and string.sub(target:Nick(),1,60) or BZ.L('hip.opponent'),'BZ.Duel.Label',right,y,muted,TEXT_ALIGN_RIGHT,TEXT_ALIGN_CENTER)
     draw.SimpleText(s.mine..'  :  '..s.theirs,'BZ.Duel.Title',x,y,white,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
     local bw=w/2-8; local ratio=math.Clamp(s.mine/math.max(s.mine+s.theirs,1),0,1)
     surface.SetDrawColor(42,43,47); surface.DrawRect(left,y+23,bw,4); surface.DrawRect(x+8,y+23,bw,4)
@@ -69,24 +69,24 @@ local function hud()
     local now=RealTime(); local w,h=ScrW(),ScrH(); local x,y=w/2,h*0.52
     background(w,h,now)
     local r=math.Clamp(h*0.125,50,125)
-    local heading=s.round>C.Rounds and ('РАУНД '..s.round..'  /  ДОП.') or ('РАУНД '..math.max(s.round,1)..' / '..C.Rounds)
-    draw.SimpleText('THICC ASS  /  ПРОТИВОСТОЯНИЕ','BZ.Duel.Label',x,y-r-112,muted,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
+    local heading=s.round>C.Rounds and (BZ.L('hip.round')..s.round..BZ.L('hip.extra')) or (BZ.L('hip.round')..math.max(s.round,1)..' / '..C.Rounds)
+    draw.SimpleText(BZ.L('hip.title'),'BZ.Duel.Label',x,y-r-112,muted,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
     draw.SimpleText(heading,'BZ.Duel.Title',x,y-r-83,s.round>C.Rounds and amber or white,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
     scoreBar(x,y-r-44,math.min(w*0.66,430))
     if s.round==0 then
         draw.SimpleText(tostring(math.max(0,math.ceil(s.begin-now))),'BZ.Duel.Large',x,y,white,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
-        draw.SimpleText('ПРИГОТОВЬСЯ','BZ.Duel.Small',x,y+50,muted,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER); return
+        draw.SimpleText(BZ.L('hip.prepare'),'BZ.Duel.Small',x,y+50,muted,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER); return
     end
     if s.waiting then
-        local msg=s.scored and (s.roundResult==1 and 'РАУНД ВЫИГРАН' or s.roundResult==2 and 'РАУНД ПРОИГРАН' or 'НИЧЬЯ') or 'ОЖИДАНИЕ СОПЕРНИКА'
+        local msg=s.scored and (s.roundResult==1 and BZ.L('hip.win') or s.roundResult==2 and BZ.L('hip.loss') or BZ.L('hip.draw')) or BZ.L('hip.wait')
         local color=s.scored and (s.roundResult==1 and green or s.roundResult==2 and red or amber) or white
         draw.SimpleText(msg,'BZ.Duel.Title',x,y,color,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
         if s.scored then
-            draw.SimpleText('Попадания: '..s.hits..' : '..s.otherHits,'BZ.Duel.Small',x,y+36,white,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
-            draw.SimpleText('Точность: '..s.points..' : '..s.otherPoints,'BZ.Duel.Small',x,y+61,amber,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
-            if s.roundResult==0 then draw.SimpleText('НИЧЬЯ — ЕЩЁ ОДИН РАУНД','BZ.Duel.Label',x,y+91,amber,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER) end
+            draw.SimpleText(BZ.L('hip.hits')..s.hits..' : '..s.otherHits,'BZ.Duel.Small',x,y+36,white,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
+            draw.SimpleText(BZ.L('hip.precision')..s.points..' : '..s.otherPoints,'BZ.Duel.Small',x,y+61,amber,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
+            if s.roundResult==0 then draw.SimpleText(BZ.L('hip.again'),'BZ.Duel.Label',x,y+91,amber,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER) end
         else
-            draw.SimpleText('Попадания: '..s.hits..' / '..#s.zones..'  ·  Очки: '..s.points,'BZ.Duel.Small',x,y+36,muted,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
+            draw.SimpleText(BZ.L('hip.hits')..s.hits..' / '..#s.zones..BZ.L('hip.score')..s.points,'BZ.Duel.Small',x,y+36,muted,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
         end
         return
     end
@@ -111,17 +111,17 @@ local function hud()
     local a=math.rad(s.angle-90); surface.SetDrawColor(white)
     for i=-1,1 do surface.DrawLine(x+math.cos(a)*(r-22)+i,y+math.sin(a)*(r-22),x+math.cos(a)*(r+14)+i,y+math.sin(a)*(r+14)) end
     draw.SimpleText(s.hits..' / '..#s.zones,'BZ.Duel.Title',x,y-8,white,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
-    draw.SimpleText('ТОЧНОСТЬ  '..s.points..' / '..(#s.zones*3),'BZ.Duel.Label',x,y+19,amber,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
-    if s.round>=C.SpeedupRound then draw.SimpleText(string.format('УСКОРЕНИЕ  %.2f об/с',s.speed),'BZ.Duel.Label',x,y+42,muted,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER) end
+    draw.SimpleText(BZ.L('hip.accuracy')..s.points..' / '..(#s.zones*3),'BZ.Duel.Label',x,y+19,amber,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
+    if s.round>=C.SpeedupRound then draw.SimpleText(string.format(BZ.L('hip.boost'),s.speed),'BZ.Duel.Label',x,y+42,muted,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER) end
     for i=1,#s.zones do
         local col=tierColors[s.outcomes[i]] or (i==s.index and white or track)
         draw.RoundedBox(2,x-#s.zones*12+(i-1)*24,y+r+20,19,4,col)
     end
-    draw.SimpleText('ПРОБЕЛ  /  ПОПАДИ В ЦВЕТНУЮ ЗОНУ','BZ.Duel.Label',x,y+r+42,white,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
-    draw.SimpleText('КРАСНАЯ +1','BZ.Duel.Label',x-115,y+r+62,red,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
-    draw.SimpleText('ЖЁЛТАЯ +2','BZ.Duel.Label',x,y+r+62,amber,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
-    draw.SimpleText('ЗЕЛЁНАЯ +3','BZ.Duel.Label',x+115,y+r+62,green,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
-    if s.feedback and now<s.feedbackUntil then draw.SimpleText(s.feedback,'BZ.Duel.Small',x,y+r+85,s.feedbackColor,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER) end
+    draw.SimpleText(BZ.L('hip.guide'),'BZ.Duel.Label',x,y+r+42,white,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
+    BZ.DrawLabel(110,BZ.L('hip.red'),'BZ.Duel.Label',x-115,y+r+62,red,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
+    BZ.DrawLabel(110,BZ.L('hip.yellow'),'BZ.Duel.Label',x,y+r+62,amber,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
+    BZ.DrawLabel(110,BZ.L('hip.green'),'BZ.Duel.Label',x+115,y+r+62,green,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
+    if s.feedback and now<s.feedbackUntil then draw.SimpleText(BZ.L(s.feedback),'BZ.Duel.Small',x,y+r+85,s.feedbackColor,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER) end
 end
 net.Receive('bz_hip_state',function()
     local incoming=net.ReadUInt(2); local other=net.ReadEntity(); local token=net.ReadUInt(32); stop()

@@ -1,6 +1,6 @@
 local R,C=BZ.Rage,BZ.RageConfig
 local ID='BZ.Rage.Client'; local granted=false; local hands={}; local down=false
-local key=CreateClientConVar('bz_rage_key',tostring(KEY_O),true,false,'BLOOD RAGE wound key (ButtonCode)',0,159)
+local key=CreateClientConVar('bz_rage_key',tostring(KEY_O),true,false,BZ.L('settings.bz_rage_key'),0,159)
 local scale,bucket
 local hotPink=Color(255,69,155); local cyan=Color(54,229,237); local yellow=Color(255,213,112)
 local purple=Color(94,38,122); local hotDark=Color(25,12,37,240); local shadow=Color(11,7,21,230)
@@ -117,8 +117,8 @@ local function markAttacker(p,s,now)
         surface.DrawLine(a,b+radius,a-radius,b); surface.DrawLine(a-radius,b,a,b-radius)
     end
     diamond(d+2*s,shadow,1,1); diamond(d,hotPink); diamond(d*0.63,cyan)
-    draw.SimpleText('AGGRESSOR',ID..'Hunter',x+1,y-d-20*s+1,shadow,TEXT_ALIGN_CENTER,TEXT_ALIGN_TOP)
-    draw.SimpleText('AGGRESSOR',ID..'Hunter',x,y-d-20*s,warmWhite,TEXT_ALIGN_CENTER,TEXT_ALIGN_TOP)
+    draw.SimpleText(BZ.L('rage.hunter'),ID..'Hunter',x+1,y-d-20*s+1,shadow,TEXT_ALIGN_CENTER,TEXT_ALIGN_TOP)
+    draw.SimpleText(BZ.L('rage.hunter'),ID..'Hunter',x,y-d-20*s,warmWhite,TEXT_ALIGN_CENTER,TEXT_ALIGN_TOP)
 end
 local function drawHUD()
     local p=active(); if not p then visualLevel(nil); return end
@@ -177,6 +177,8 @@ local function drawHUD()
     local offset=(0.45+1.12*hudEnergy+2.6*punch)*(1-loss)
     local fold=loss*16+recoil*8
     local function label(str,f,a,b,co,align)
+        local maxWidth=f=='NeonSmall' and 229 or f=='Small' and not align and 303
+        if maxWidth then return BZ.DrawLabel(maxWidth*s,str,ID..f,x+a*s,y+b*s,co,TEXT_ALIGN_LEFT,TEXT_ALIGN_TOP) end
         draw.SimpleText(str,ID..f,x+a*s,y+b*s,co,align or TEXT_ALIGN_LEFT,TEXT_ALIGN_TOP)
     end
     local function panel(a,b,w,h,slant,co)
@@ -191,13 +193,13 @@ local function drawHUD()
         surface.SetDrawColor(co)
         surface.DrawPoly(quad)
     end
-    local detail=peak and string.format('ПИК  %.1f с  /  КРОВЬ УХОДИТ',left)
-        or fade and string.format('СПАД  %.1f с  /  БОЛЬ ВОЗВРАЩАЕТСЯ',left)
-        or phase==4 and (left>0 and string.format('КД  %.1f с  /  ЛЕЧЕНИЕ',left) or 'НЕОБХОДИМО ВОСПОЛНИТЬ КРОВЬ')
-        or ('['..string.upper(input.GetKeyName(key:GetInt()) or '?')..'] — РАНА  /  '..(p:GetNWFloat('BZ.Rage.SacrificeAt',0)>now and string.format('КД %.1f с',p:GetNWFloat('BZ.Rage.SacrificeAt',0)-now) or 'ГОТОВО'))
-    local state=fade and 'CRASH  //  РАСПЛАТА' or peak and 'OVERDRIVE  //  NO PAIN'
-        or phase==4 and 'RECOVERY  //  COOLDOWN' or r>=0.75 and 'OVERDRIVE  //  IGNITION'
-        or r>=C.StableAt and 'BREAK LIMIT  //  20+' or phase==1 and 'ADRENALINE  //  RISING' or 'STANDBY  //  READY'
+    local detail=peak and string.format(BZ.L('rage.peak'),left)
+        or fade and string.format(BZ.L('rage.fade'),left)
+        or phase==4 and (left>0 and string.format(BZ.L('rage.cd'),left) or BZ.L('rage.restore'))
+        or ('['..string.upper(input.GetKeyName(key:GetInt()) or '?')..BZ.L('rage.wound')..(p:GetNWFloat('BZ.Rage.SacrificeAt',0)>now and string.format(BZ.L('rage.wait'),p:GetNWFloat('BZ.Rage.SacrificeAt',0)-now) or BZ.L('rage.ready')))
+    local state=fade and BZ.L('rage.crash') or peak and BZ.L('rage.overdrive')
+        or phase==4 and BZ.L('rage.recovery') or r>=0.75 and BZ.L('rage.ignite')
+        or r>=C.StableAt and BZ.L('rage.limit') or phase==1 and BZ.L('rage.rise') or BZ.L('rage.standby')
     draw.NoTexture()
     panel(5,5,344,128-fold,16,shadow)
     panel(0,0,344,128-fold,16,hotDark)
@@ -215,7 +217,7 @@ local function drawHUD()
     label(string.format('%d%%',math.floor(r*100+0.5)),'NeonValue',326,3-punch*2,col,TEXT_ALIGN_RIGHT)
     label(state,'NeonSmall',19,41,col)
     local bloodCol=blood<=C.CriticalBlood and crash or mix(dim,second,0.48+beat*0.5)
-    label(string.format('%.0f мл',blood),'Small',321,41,bloodCol,TEXT_ALIGN_RIGHT)
+    label(string.format(BZ.L('rage.ml'),blood),'Small',321,41,bloodCol,TEXT_ALIGN_RIGHT)
     panel(251,56,70,2,1,basePanel)
     panel(251,56,70*math.Clamp(blood/C.MaxBlood,0,1),2,1,bloodCol)
     if fade then trail=math.max(r,trail-dt*0.48) else trail=r end
@@ -236,7 +238,7 @@ local function drawHUD()
     panel(14+304*C.StableAt,88-fold*0.62,5,3,1,ink)
     panel(14+304*0.75,88-fold*0.62,5,3,1,col)
     label(detail,'Small',15,93-fold*0.72,ink)
-    if blood<=C.CriticalBlood then label('КРИТИЧЕСКАЯ КРОВОПОТЕРЯ','Small',13,108-fold*0.72,crash) end
+    if blood<=C.CriticalBlood then label(BZ.L('rage.critical'),'Small',13,108-fold*0.72,crash) end
     panel(3,124-fold,math.max(6,70+shownR*140-45*loss),4,2,col)
     -- A small ECG folds almost flat as the last of the blood drains away.
     local lift=math.min(10,(2+4*hudEnergy+5*punch)*(1-loss*0.96))

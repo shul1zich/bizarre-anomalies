@@ -155,6 +155,7 @@ return function(api,C,glyph,cue)
     end
     local function text(id,x,y,h,c,a,limit)
         if a<=0 then return end
+        if api.caption and api.caption(id,ox+x*k,oy+y*k,h*k,c,sat(a),(limit or 400)*k) then return end
         local g=glyph[id]
         local scale=min(h/g[4],(limit or 400)/g[3])
         local w,hh=(g[3]+16)*scale*k,(g[4]+16)*scale*k

@@ -1,4 +1,20 @@
-# Bizarre Anomalies v0.17.0 — PARALLEL PARADOX · MAJOR REWORK
+# Bizarre Anomalies v0.18.0 — English & Russian
+
+Bizarre Anomalies is a multiplayer addon for **Garry’s Mod with Z-City**. Stop time, fight for control of another player's mind in a series of skill checks, or send a double ahead while you slip away. The powers interact with Z-City’s weapons, injuries and ragdolls. This build includes both forms of SCHULTZ, TIME STOP, PARALLEL PARADOX and the server-wide Door Paradox event.
+
+### Getting started
+
+1. Install Z-City separately. Put the `bizarre_anomalies` folder in `garrysmod/addons/` and restart the server. Update the server and client files together.
+2. Type `!bzr` in chat. Admins can select a player, grant weapons, toggle anomalies and run events. Hover over an entry for its controls. PARALLEL PARADOX requires a map with a NavMesh.
+3. Choose **EN** or **RU** in the top right. Everyone can change their own language, including players without admin rights. Right-click either flag to follow the game again. In automatic mode, Russian uses RU and all other settings use EN. Your choice stays on this device across restarts and server changes.
+
+### Язык интерфейса
+
+Введите `!bzr` в чат. В правом верхнем углу нажмите **EN** или **RU**. ПКМ по любому флагу возвращает автоматический выбор. Если в игре выбран русский, BZR использует русский. Для остальных языков и при отсутствии настройки включается английский. Без прав администратора откроется только выбор языка.
+
+То же самое можно сделать в клиентской консоли командами `bz_language ru`, `bz_language en` и `bz_language auto`. Выбор сохраняется на этом компьютере после перезапуска и при смене сервера.
+
+## PARALLEL PARADOX
 
 **15 — PARALLEL PARADOX** требует Z-City и карту с готовой NavMesh. Без неё меню `!bzr` объяснит причину отказа. Способность несовместима с обеими формами SCHULTZ у одного игрока.
 

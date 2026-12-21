@@ -35,9 +35,9 @@ BZ.RegisterAnomaly('mandom','05 — MANDOM',BZ.Mandom.Apply,BZ.Mandom.Remove,BZ.
 BZ.RegisterAnomaly('debt','06 — DEBT',BZ.Debt.Apply,BZ.Debt.Remove,BZ.Debt.Reset)
 BZ.RegisterAnomaly('rage','08 — BLOOD RAGE',BZ.Rage.Apply,BZ.Rage.Remove,BZ.Rage.Reset)
 BZ.RegisterAnomaly('evade','09 — STYLISH EVADE',BZ.Evade.Apply,BZ.Evade.Remove,BZ.Evade.Reset)
-BZ.RegisterEvent('door_paradox','Door Paradox','Одиннадцать случайных типов дверей. E — взаимодействие, R с кулаками — стук.',{
-    {id='mode',title='Масштаб',choices={{'rare','Редкие · около 20%'},{'all','Все двери · 100%'}}},
-    {id='revenge',title='Разрушение дверей',choices={{'off','Неразрушимые двери'},{'on','Разрушимые · реакция по типу'}}}
+BZ.RegisterEvent('door_paradox','Door Paradox','admin.doors',{
+    {id='mode',title='admin.scale',choices={{'rare','admin.rare'},{'all','admin.all'}}},
+    {id='revenge',title='admin.breaking',choices={{'off','admin.unbreakable'},{'on','admin.breakable'}}}
 },function(opts) return BZ.Doors.Start(opts.mode,opts.revenge=='on') end,BZ.Doors.Stop)
 -- Reset each module independently: a failure in one must not block others.
 function BZ.ResetAllAnomalies()
@@ -74,7 +74,7 @@ end)
 for _,n in ipairs({'bz_admin_open','bz_admin_action','bz_admin_reply'}) do util.AddNetworkString(n) end
 local function allowed(p) return IsValid(p) and p:IsPlayer() and p:IsAdmin() end
 local function open(p)
-    if not allowed(p) then if IsValid(p) then p:ChatPrint('[BZR] Только администратор.') end; return end
+    if not allowed(p) then if IsValid(p) then BZ.Notify(p,'admin.denied') end; return end
     if (p.BZRNextMenu or 0)>CurTime() then return end; p.BZRNextMenu=CurTime()+0.5
     net.Start('bz_admin_open')
     for _,kind in ipairs({'weapon','anomaly','event'}) do
@@ -99,50 +99,56 @@ end
 hook.Add('PlayerSay','BZ.Admin.Chat',function(p,msg) if string.Trim(string.lower(msg))=='!bzr' then open(p); return '' end end)
 hook.Add('HG_PlayerSay','BZ.Admin.ZChat',function(p,tbl,msg) if string.Trim(string.lower(msg or ''))=='!bzr' then tbl[1]=''; open(p) end end)
 concommand.Add('bzr',function(p) open(p) end)
-local function reply(p,msg,success) net.Start('bz_admin_reply'); net.WriteString(msg); net.WriteBool(success==true); net.Send(p) end
+local function reply(p,msg,success,n,total)
+    net.Start('bz_admin_reply')
+    net.WriteString(msg)
+    net.WriteBool(success==true)
+    if msg=='doors.started' then net.WriteUInt(n,16); net.WriteUInt(total,16) end
+    net.Send(p)
+end
 net.Receive('bz_admin_action',function(_,p)
     if not allowed(p) or (p.BZRNextAction or 0)>CurTime() then return end; p.BZRNextAction=CurTime()+0.35
     local kind,id,target=net.ReadUInt(2),net.ReadString(),net.ReadEntity()
     if #id>128 then return end
-    if kind==3 then local success=BZ.ResetAllAnomalies(); reply(p,success and 'Все эффекты сброшены.' or 'Часть эффектов не сброшена. Проверь консоль.',success); return end
-    if kind~=2 and (not IsValid(target) or not target:IsPlayer() or (not target:Alive() and not (kind==1 and (id=='mandom' or id=='schultz_ii') and BZ.AnomalyActive(target,id)))) then reply(p,'Выбери живого игрока.'); return end
-    local ok,result,msg
+    if kind==3 then local success=BZ.ResetAllAnomalies(); reply(p,success and 'admin.cleared' or 'admin.partial',success); return end
+    if kind~=2 and (not IsValid(target) or not target:IsPlayer() or (not target:Alive() and not (kind==1 and (id=='mandom' or id=='schultz_ii') and BZ.AnomalyActive(target,id)))) then reply(p,'admin.living'); return end
+    local ok,result,msg,n,total
     if kind==0 then
-        if not A.weapon[id] then reply(p,'Оружие не зарегистрировано в BZR.'); return end
-        if not weapons.GetStored(id) then reply(p,'SWEP ещё не загружен.'); return end
+        if not A.weapon[id] then reply(p,'admin.badWeapon'); return end
+        if not weapons.GetStored(id) then reply(p,'admin.loading'); return end
         local entry=A.weapon[id]
         if isfunction(entry.give) then ok,result=pcall(entry.give,target,p)
         else
             ok,result=pcall(target.Give,target,id)
             result=ok and (IsValid(result) or target:HasWeapon(id))
         end
-        msg='Оружие выдано.'
+        msg='admin.given'
     elseif kind==1 then
-        local entry=A.anomaly[id]; if not entry then reply(p,'Неизвестная аномалия.'); return end
+        local entry=A.anomaly[id]; if not entry then reply(p,'admin.unknown'); return end
         local on=BZ.AnomalyActive(target,id)
         if not on and id=='parallel_paradox' and not BZ.Paradox.HasMesh() then
-            return reply(p,'PARALLEL PARADOX недоступен. На карте отсутствует NavMesh.')
+            return reply(p,'admin.mesh')
         end
         ok,result=pcall(on and entry.remove or entry.apply,target,p)
-        msg=on and 'Эффект снят.' or 'Эффект применён.'
+        msg=on and 'admin.removed' or 'admin.applied'
     elseif kind==2 then
-        local entry=A.event[id]; if not entry then reply(p,'Событие не зарегистрировано.'); return end
+        local entry=A.event[id]; if not entry then reply(p,'admin.missingEvent'); return end
         local stop=net.ReadBool()
         if stop then ok,result,msg=pcall(entry.reset)
         else
             local opts={}
-            if net.ReadUInt(8)~=#entry.options then reply(p,'Некорректные настройки.'); return end
+            if net.ReadUInt(8)~=#entry.options then reply(p,'admin.options'); return end
             for _,o in ipairs(entry.options) do
                 local choice=net.ReadString(); local valid=false
                 for _,c in ipairs(o.choices) do if c[1]==choice then valid=true; break end end
-                if not valid then reply(p,'Некорректная опция.'); return end
+                if not valid then reply(p,'admin.option'); return end
                 opts[o.id]=choice
             end
-            ok,result,msg=pcall(entry.start,opts,p)
+            ok,result,msg,n,total=pcall(entry.start,opts,p)
         end
-        msg=isstring(msg) and msg or (ok and result and 'Событие выполнено.' or nil)
+        msg=isstring(msg) and msg or (ok and result and 'admin.done' or nil)
     else return end
     if not ok then ErrorNoHalt('[BZR] admin action: '..tostring(result)..'\n') end
     local success=ok and result~=false and result~=nil
-    reply(p,(success or (kind==2 and ok and isstring(msg))) and msg or 'Не удалось выполнить. Проверь состояние игрока и консоль.',success)
+    reply(p,(success or (kind==2 and ok and isstring(msg))) and msg or 'admin.failed',success,n,total)
 end)

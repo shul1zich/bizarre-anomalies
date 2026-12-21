@@ -656,10 +656,10 @@ concommand.Add('bz_evade',function(p) E.Activate(p) end)
 local function status(p)
     local s=owners[p]; local router,rebinds=D.Status()
     local c=captures[p]
-    if not s then return '[BZR EVADE] not granted; captured='..tostring(c~=nil)..' router='..router end
-    return string.format('[BZR EVADE] phase=%d test=%s hits=%d remaining=%.2f clip=%d router=%s/%d seen=%d blocked=%d attempts=%d captures=%d reason=%s',
+    if not s then return 'evade.notGranted',tostring(c~=nil),router end
+    return 'evade.status',
         s.phase,tostring(s.test==true),s.hits,math.max(0,s.deadline-CurTime()),s.capture and s.capture.clip or -1,router,rebinds,
-        s.seen or 0,s.blocked or 0,s.attempts or 0,s.capturesStarted or 0,s.lastReason or 'not armed (press ALT)')
+        s.seen or 0,s.blocked or 0,s.attempts or 0,s.capturesStarted or 0,s.lastReason or {key='evade.notArmed'}
 end
 concommand.Add('bz_evade_status',function(p,_,args)
     local target=p; local query=args and args[1]
@@ -671,7 +671,6 @@ concommand.Add('bz_evade_status',function(p,_,args)
         end
     end
     if not IsValid(target) then return end
-    local msg=status(target)
-    if IsValid(p) then p:ChatPrint(msg); if p.PrintMessage and HUD_PRINTCONSOLE then p:PrintMessage(HUD_PRINTCONSOLE,msg) end
-    else print(msg) end
+    if IsValid(p) then BZ.Notify(p,status(target)) end
+    BZ.Console(p,status(target))
 end)

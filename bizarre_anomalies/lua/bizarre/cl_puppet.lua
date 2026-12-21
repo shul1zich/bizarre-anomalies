@@ -1,8 +1,8 @@
 local P,C,G=BZ.Puppet,BZ.PuppetConfig,BZ.NeuralGames
 local ID='BZ.Puppet.Client'; local F='BZ.Puppet.'; local state,round,book,ghost,inventory
 local oldHooks={}; local scaleBucket,scale=0,1
-local hudScale=CreateClientConVar('bz_puppet_hud_scale','1',true,false,'Puppet HUD size multiplier',0.75,1.5)
-local fxScale=CreateClientConVar('bz_puppet_fx','1',true,false,'Puppet visual effects intensity',0,1)
+local hudScale=CreateClientConVar('bz_puppet_hud_scale','1',true,false,BZ.L('settings.bz_puppet_hud_scale'),0.75,1.5)
+local fxScale=CreateClientConVar('bz_puppet_fx','1',true,false,BZ.L('settings.bz_puppet_fx'),0,1)
 local col=G.Colors; local bg=Color(14,11,16,235); local edge=Color(99,67,79,220); local paper=Color(204,190,165); local ink=Color(46,32,31); local dim=Color(40,31,37); local white=col.white
 local function fonts()
     local s=math.min(math.max(0.55,math.min(ScrH()/1080,ScrW()/1280))*math.Clamp(hudScale:GetFloat(),0.75,1.5),ScrW()/720,ScrH()/570); local bucket=math.floor(s*100+0.5)
@@ -14,7 +14,7 @@ local function fonts()
     end
     return scale
 end
-local function txt(t,font,x,y,c,a) draw.SimpleText(t,F..font,x,y,c,a or TEXT_ALIGN_LEFT,TEXT_ALIGN_CENTER) end
+local function txt(t,font,x,y,c,a) BZ.DrawLabel(ScrW()*.94,t,F..font,x,y,c,a or TEXT_ALIGN_LEFT,TEXT_ALIGN_CENTER) end
 local function closeBook() if IsValid(book) then book:Remove() end; book=nil end
 local function closeInventory() if IsValid(inventory) then inventory:Remove() end; inventory=nil end
 local function removeGhost() if IsValid(ghost) then ghost:Remove() end; ghost=nil end
@@ -248,24 +248,24 @@ local function hud()
         if CurTime()<state.arrivedAt then return end
         local yy=ScrH()-126*s
         draw.RoundedBox(6,x,yy,w,96*s,bg)
-        txt('ТИХОЕ НАБЛЮДЕНИЕ','Title',mid,yy+22*s,col.gold,TEXT_ALIGN_CENTER)
-        txt('SPACE — НАЧАТЬ ЗАХВАТ   •   F6 — ТИХО ВЫЙТИ','Label',mid,yy+53*s,white,TEXT_ALIGN_CENTER)
-        txt('СВЯЗЬ '..math.max(0,math.ceil(state.untilTime-CurTime()))..' СЕК','Label',mid,yy+77*s,col.muted,TEXT_ALIGN_CENTER)
+        txt(BZ.L('puppet.observe'),'Title',mid,yy+22*s,col.gold,TEXT_ALIGN_CENTER)
+        txt(BZ.L('puppet.takeover'),'Label',mid,yy+53*s,white,TEXT_ALIGN_CENTER)
+        txt(BZ.L('puppet.link')..math.max(0,math.ceil(state.untilTime-CurTime()))..BZ.L('puppet.seconds'),'Label',mid,yy+77*s,col.muted,TEXT_ALIGN_CENTER)
         return
     end
     if state.mode==3 then
         if gui.IsGameUIVisible() or gui.IsConsoleVisible() then return end
-        surface.SetDrawColor(0,0,0,255); surface.DrawRect(0,0,ScrW(),ScrH()); txt('СОЗНАНИЕ РАЗРУШЕНО','Large',ScrW()/2,ScrH()*0.48,col.red,TEXT_ALIGN_CENTER)
-        txt(string.format('ВОССТАНОВЛЕНИЕ  %02d СЕК',math.max(0,math.ceil(state.untilTime-CurTime()))),'Title',ScrW()/2,ScrH()*0.54,white,TEXT_ALIGN_CENTER); return
+        surface.SetDrawColor(0,0,0,255); surface.DrawRect(0,0,ScrW(),ScrH()); txt(BZ.L('puppet.broken'),'Large',ScrW()/2,ScrH()*0.48,col.red,TEXT_ALIGN_CENTER)
+        txt(string.format(BZ.L('puppet.recovery'),math.max(0,math.ceil(state.untilTime-CurTime()))),'Title',ScrW()/2,ScrH()*0.54,white,TEXT_ALIGN_CENTER); return
     end
     if state.mode==4 then
-        draw.RoundedBox(4,x,y+h-55*s,w,55*s,bg); txt('ВТОРЖЕНИЕ ОТРАЖЕНО','Title',mid,y+h-35*s,col.cyan,TEXT_ALIGN_CENTER)
-        txt('ЭХО НЕТРАННЕРА • '..math.max(0,math.ceil(state.untilTime-CurTime()))..' СЕК','Label',mid,y+h-13*s,col.muted,TEXT_ALIGN_CENTER); return
+        draw.RoundedBox(4,x,y+h-55*s,w,55*s,bg); txt(BZ.L('puppet.repelled'),'Title',mid,y+h-35*s,col.cyan,TEXT_ALIGN_CENTER)
+        txt(BZ.L('puppet.echo')..math.max(0,math.ceil(state.untilTime-CurTime()))..BZ.L('puppet.seconds'),'Label',mid,y+h-13*s,col.muted,TEXT_ALIGN_CENTER); return
     end
     if state.mode==2 then
         if state.role==1 then surface.SetDrawColor(col.gold); surface.DrawRect(ScrW()/2-1,ScrH()/2-1,2,2) end
-        draw.RoundedBox(4,x,y+h-81*s,w,81*s,bg); txt(state.role==1 and 'СОЗНАНИЕ ЗАХВАЧЕНО' or 'КОНТРОЛЬ ПОТЕРЯН','Title',mid,y+h-59*s,col.red,TEXT_ALIGN_CENTER)
-        txt(string.format('%02d СЕК  •  %s',math.max(0,math.ceil(state.untilTime-CurTime())),state.role==1 and 'T — ОРУЖИЕ • F8 — РЭГДОЛЛ • F6 — ВЫХОД' or 'ТЫ НАБЛЮДАЕШЬ • F9 — ГОЛОС'), 'Small',mid,y+h-31*s,white,TEXT_ALIGN_CENTER)
+        draw.RoundedBox(4,x,y+h-81*s,w,81*s,bg); txt(state.role==1 and BZ.L('puppet.seized') or BZ.L('puppet.lost'),'Title',mid,y+h-59*s,col.red,TEXT_ALIGN_CENTER)
+        txt(string.format(BZ.L('puppet.time'),math.max(0,math.ceil(state.untilTime-CurTime())),state.role==1 and BZ.L('puppet.attacker') or BZ.L('puppet.spectate')), 'Small',mid,y+h-31*s,white,TEXT_ALIGN_CENTER)
         if state.role==1 and IsValid(state.weapon) then local n=state.weapon:Clip1(); txt((state.weapon:GetPrintName() or state.weapon:GetClass())..(n>=0 and '  •  '..n or ''),'Label',mid,y+h-12*s,col.muted,TEXT_ALIGN_CENTER) end
         return
     end
@@ -287,32 +287,32 @@ local function hud()
         surface.DrawRect(xx,yy,W*0.012+1,H-yy*2); surface.DrawRect(W-xx-W*0.012,yy,W*0.012+1,H-yy*2)
     end
     local margin=math.max(W*0.09,36*s); local bw=W-2*margin; local top=H*0.065; local display=math.floor(a+0.5)
-    txt('PUPPET MASTER  /  '..(state.role==1 and 'НЕТРАННЕР' or 'ЗАЩИТНИК'),'Label',margin,top-19*s,col.white)
-    txt('РАУНД '..(resting and r.number or current)..' / '..G.MaxRounds,'Label',W-margin,top-19*s,col.gold,TEXT_ALIGN_RIGHT)
-    txt(display..'%  НЕТРАННЕР','Title',margin,top+14*s,col.red); txt('ЖЕРТВА  '..(100-display)..'%','Title',W-margin,top+14*s,col.cyan,TEXT_ALIGN_RIGHT)
+    txt('PUPPET MASTER  /  '..(state.role==1 and BZ.L('puppet.runner') or BZ.L('puppet.defender')),'Label',margin,top-19*s,col.white)
+    txt(BZ.L('puppet.round')..(resting and r.number or current)..' / '..G.MaxRounds,'Label',W-margin,top-19*s,col.gold,TEXT_ALIGN_RIGHT)
+    txt(display..BZ.L('puppet.runnerBar'),'Title',margin,top+14*s,col.red); txt(BZ.L('puppet.victimBar')..(100-display)..'%','Title',W-margin,top+14*s,col.cyan,TEXT_ALIGN_RIGHT)
     draw.RoundedBox(3,margin,top+38*s,bw,8*s,col.cyan); if a>0 then draw.RoundedBox(3,margin,top+38*s,bw*a/100,8*s,col.red) end
     local footer=H*0.95
     if resting then
         local final=r.winner~=0; local left=math.max(0,r.untilTime-now); local yy=H*0.42
-        txt(final and 'ИТОГ СХВАТКИ' or 'РЕЗУЛЬТАТ РАУНДА','Title',mid,yy-70*s,col.white,TEXT_ALIGN_CENTER)
+        txt(final and BZ.L('puppet.final') or BZ.L('puppet.result'),'Title',mid,yy-70*s,col.white,TEXT_ALIGN_CENTER)
         txt(r.a..'%','Huge',mid-W*0.17,yy,col.red,TEXT_ALIGN_CENTER); txt(r.b..'%','Huge',mid+W*0.17,yy,col.cyan,TEXT_ALIGN_CENTER)
-        local who=r.delta>0 and 'НЕТРАННЕР +'..r.delta or r.delta<0 and 'ЖЕРТВА +'..(-r.delta) or 'НИЧЬЯ'
-        txt(who..(r.delta~=0 and ' п.п.' or ''),'Title',mid,yy+68*s,r.delta>0 and col.red or r.delta<0 and col.cyan or col.gold,TEXT_ALIGN_CENTER)
-        txt(final and (r.winner==1 and 'СОЗНАНИЕ ЗАХВАЧЕНО' or 'ВТОРЖЕНИЕ ОТРАЖЕНО') or 'ДАЛЕЕ  /  '..(round and G.Names[round.sim.spec.kind] or '…'),'Large',mid,yy+130*s,white,TEXT_ALIGN_CENTER)
+        local who=r.delta>0 and BZ.L('puppet.runnerScore')..r.delta or r.delta<0 and BZ.L('puppet.victimScore')..(-r.delta) or BZ.L('puppet.draw')
+        txt(who..(r.delta~=0 and BZ.L('puppet.points') or ''),'Title',mid,yy+68*s,r.delta>0 and col.red or r.delta<0 and col.cyan or col.gold,TEXT_ALIGN_CENTER)
+        txt(final and (r.winner==1 and BZ.L('puppet.seized') or BZ.L('puppet.repelled')) or BZ.L('puppet.next')..(round and BZ.L('trialName.'..round.sim.spec.kind) or '…'),'Large',mid,yy+130*s,white,TEXT_ALIGN_CENTER)
         txt(string.format('%.1f',left),'Title',mid,yy+177*s,col.gold,TEXT_ALIGN_CENTER)
     elseif round then
         local sp=round.sim.spec; local lead=round.start-now; local dur=sp.steps/G.Hz
-        txt(G.Names[sp.kind],'Large',mid,H*0.18,white,TEXT_ALIGN_CENTER)
-        if lead>0 then txt(string.format('ПРИГОТОВЬСЯ  %.1f',lead),'Huge',mid,H*0.48,col.gold,TEXT_ALIGN_CENTER)
-        elseif round.sent and (sp.kind<=2 or not round.sim.done and not round.timedOut) then txt('СИНХРОНИЗАЦИЯ…','Title',mid,H*0.5,col.muted,TEXT_ALIGN_CENTER)
+        txt(BZ.L('trialName.'..sp.kind),'Large',mid,H*0.18,white,TEXT_ALIGN_CENTER)
+        if lead>0 then txt(string.format(BZ.L('puppet.prepare'),lead),'Huge',mid,H*0.48,col.gold,TEXT_ALIGN_CENTER)
+        elseif round.sent and (sp.kind<=2 or not round.sim.done and not round.timedOut) then txt(BZ.L('puppet.syncing'),'Title',mid,H*0.5,col.muted,TEXT_ALIGN_CENTER)
         elseif sp.kind<=2 then
             local gs=math.min(H/540,W/900)*math.Clamp(hudScale:GetFloat(),0.75,1.5); gs=math.min(gs,H/440,W/770)
             local gw=math.min(W*0.86,760*gs); local gh=230*gs; G.Draw(round.sim,mid-gw/2,H*0.5-gh/2,gw,gh,gs,F,(now-round.start)*G.Hz)
         else G.DrawTrial(round,F,s) end
-        if sp.kind~=8 and sp.kind~=4 and not G.IsBoard(sp.kind) then txt(lead>0 and '' or round.sent and 'ОЖИДАНИЕ СОПЕРНИКА' or string.format('%.1f СЕК',math.Clamp(round.start+dur-now,0,dur)),'Small',W-margin,H*0.18,col.gold,TEXT_ALIGN_RIGHT) end
-        txt(G.Instructions[sp.kind],'Small',mid,footer-34*s,white,TEXT_ALIGN_CENTER)
+        if sp.kind~=8 and sp.kind~=4 and not G.IsBoard(sp.kind) then txt(lead>0 and '' or round.sent and BZ.L('puppet.wait') or string.format(BZ.L('puppet.clock'),math.Clamp(round.start+dur-now,0,dur)),'Small',W-margin,H*0.18,col.gold,TEXT_ALIGN_RIGHT) end
+        txt(BZ.L('instruction.'..sp.kind),'Small',mid,footer-34*s,white,TEXT_ALIGN_CENTER)
     end
-    txt(state.role==1 and 'F6 — ВЫХОД  /  F9 — ГОЛОС' or 'F9 — ГОЛОС  /  СОХРАНИ СОЗНАНИЕ','Label',mid,footer,col.muted,TEXT_ALIGN_CENTER)
+    txt(state.role==1 and BZ.L('puppet.exit') or BZ.L('puppet.defend'),'Label',mid,footer,col.muted,TEXT_ALIGN_CENTER)
 
 end
 local function startHooks()
@@ -384,8 +384,8 @@ net.Receive('bz_pm_inventory',function()
     local id,n=net.ReadUInt(32),net.ReadUInt(7); local list={}
     for i=1,n do list[i]={class=net.ReadString(),name=net.ReadString(),clip=net.ReadInt(16)} end
     if not state or state.id~=id or state.mode~=2 or state.role~=1 then return end
-    closeInventory(); local s=fonts(); local frame=vgui.Create('DFrame'); inventory=frame; frame:SetSize(math.min(ScrW()*0.80,640*s),math.min(ScrH()*0.80,650*s)); frame:Center(); frame:SetTitle('ОРУЖИЕ ЗАХВАЧЕННОГО ТЕЛА'); frame:MakePopup(); frame:SetDraggable(false)
-    frame.Paint=function(self,W,H) draw.RoundedBox(4,0,0,W,H,Color(17,19,23,245)); surface.SetDrawColor(col.cyan); surface.DrawOutlinedRect(0,0,W,H); txt('ВЫБЕРИ ОРУЖИЕ','Title',W/2,51*s,col.white,TEXT_ALIGN_CENTER) end
+    closeInventory(); local s=fonts(); local frame=vgui.Create('DFrame'); inventory=frame; frame:SetSize(math.min(ScrW()*0.80,640*s),math.min(ScrH()*0.80,650*s)); frame:Center(); BZ.BindText(frame,'SetTitle','puppet.inventory'); frame:MakePopup(); frame:SetDraggable(false)
+    frame.Paint=function(self,W,H) draw.RoundedBox(4,0,0,W,H,Color(17,19,23,245)); surface.SetDrawColor(col.cyan); surface.DrawOutlinedRect(0,0,W,H); txt(BZ.L('puppet.select'),'Title',W/2,51*s,col.white,TEXT_ALIGN_CENTER) end
     local scroll=vgui.Create('DScrollPanel',frame); scroll:SetPos(16*s,82*s); scroll:SetSize(frame:GetWide()-32*s,frame:GetTall()-100*s)
     for _,row in ipairs(list) do local b=scroll:Add('DButton'); b:Dock(TOP); b:DockMargin(0,0,0,4*s); b:SetTall(47*s); b:SetText(''); b.Paint=function(self,W,H) draw.RoundedBox(2,0,0,W,H,self:IsHovered() and Color(57,80,89) or Color(29,34,41)); txt(row.name,'Small',12*s,H/2,col.white); if row.clip>=0 then txt(tostring(row.clip),'Label',W-12*s,H/2,col.gold,TEXT_ALIGN_RIGHT) end end; b.DoClick=function() net.Start('bz_pm_inventory_select'); net.WriteUInt(id,32); net.WriteString(row.class); net.SendToServer(); closeInventory() end end
 end)
@@ -418,7 +418,7 @@ local function traceHUD()
             if not point.visible and point.x>=0 and point.x<=W and point.y>=0 and point.y<=H then X=point.x<W/2 and 48*s or W-48*s end
             surface.SetDrawColor(c); local a=13*s+2*s*math.sin(now*4); surface.DrawLine(X-a,Y,X,Y-a); surface.DrawLine(X,Y-a,X+a,Y); surface.DrawLine(X+a,Y,X,Y+a); surface.DrawLine(X,Y+a,X-a,Y)
             txt(r.name,'Small',X,Y+27*s,c,TEXT_ALIGN_CENTER)
-            txt('ОТПЕЧАТОК СОЗНАНИЯ  /  '..math.ceil(r.ends-now)..' СЕК','Label',W/2,H*0.12+(slot-1)*21*s,c,TEXT_ALIGN_CENTER)
+            txt(BZ.L('puppet.imprint')..math.ceil(r.ends-now)..BZ.L('puppet.seconds'),'Label',W/2,H*0.12+(slot-1)*21*s,c,TEXT_ALIGN_CENTER)
         end
     end
     if weak then
@@ -426,8 +426,8 @@ local function traceHUD()
         elseif not ply.organism or not ply.organism.otrub then
             weak.at=weak.at or now; local age=now-weak.at
             if age>=9 then weak=nil else local a=math.floor(230*math.min(1,age*2,(9-age)*0.7)); local c=Color(215,187,190,a)
-                txt('Что со мной?..','Title',W/2,H*0.22,c,TEXT_ALIGN_CENTER)
-                txt('СЛЕД ВТОРЖЕНИЯ  •  ПОТЕРЯ КРОВИ '..weak.blood..' МЛ','Label',W/2,H*0.22+32*s,c,TEXT_ALIGN_CENTER)
+                txt(BZ.L('puppet.what'),'Title',W/2,H*0.22,c,TEXT_ALIGN_CENTER)
+                txt(BZ.L('puppet.trace')..weak.blood..BZ.L('puppet.ml'),'Label',W/2,H*0.22+32*s,c,TEXT_ALIGN_CENTER)
             end
         end
     end
@@ -454,8 +454,8 @@ function P.DrawWeaponHUD(w)
     if state or not IsValid(LocalPlayer()) then return end
     local s=fonts(); local x,y=ScrW()-302*s,ScrH()*0.53
     draw.RoundedBox(4,x,y,278*s,81*s,bg); txt('PUPPET MASTER','Title',x+13*s,y+19*s,white)
-    txt('ЛКМ — ТЕТРАДЬ СОЗНАНИЙ','Small',x+13*s,y+47*s,col.gold)
-    txt('ОДНОРАЗОВОЕ ПРИМЕНЕНИЕ','Label',x+13*s,y+68*s,col.muted)
+    txt(BZ.L('puppet.notebook'),'Small',x+13*s,y+47*s,col.gold)
+    txt(BZ.L('puppet.once'),'Label',x+13*s,y+68*s,col.muted)
 
 end
 net.Receive('bz_pm_book',function()
@@ -468,7 +468,7 @@ net.Receive('bz_pm_book',function()
         draw.RoundedBox(8,0,0,W,H,Color(13,11,13)); surface.SetDrawColor(83,52,48); surface.DrawOutlinedRect(7,7,W-14,H-14,2)
         txt('PUPPET MASTER','Book',W/2,42*s,white,TEXT_ALIGN_CENTER); txt('THE BOOK OF CONSCIOUSNESS','Label',W/2,75*s,col.muted,TEXT_ALIGN_CENTER)
         draw.RoundedBox(3,22*s,100*s,W-44*s,H-170*s,paper); surface.SetDrawColor(142,119,99); surface.DrawLine(W/2,106*s,W/2,H-77*s)
-        txt('ОДНОРАЗОВОЕ ПРИМЕНЕНИЕ','Label',W/2,H-54*s,col.gold,TEXT_ALIGN_CENTER)
+        txt(BZ.L('puppet.once'),'Label',W/2,H-54*s,col.gold,TEXT_ALIGN_CENTER)
     end
     local close=vgui.Create('DButton',frame); close:SetSize(36*s,30*s); close:SetPos(frame:GetWide()-48*s,12*s); close:SetText(''); close.Paint=function(self,W,H) txt('×','Title',W/2,H/2,white,TEXT_ALIGN_CENTER) end; close.DoClick=closeBook
     local scroll=vgui.Create('DScrollPanel',frame); scroll:SetPos(32*s,112*s); scroll:SetSize(frame:GetWide()-64*s,frame:GetTall()-202*s)
@@ -479,34 +479,35 @@ net.Receive('bz_pm_book',function()
             line.Paint=function(self,W,H)
                 local valid=IsValid(row.p) and row.p:Alive() and row.available and not row.p:GetNWBool('BZ.Puppet.Busy',false)
                 if selected==row.p or self:IsHovered() and valid then draw.RoundedBox(3,0,0,W,H,Color(157,122,105,145)) end
-                txt(IsValid(row.p) and ((row.p:IsBot() and '[BOT] ' or '')..string.sub(row.p:Nick(),1,50)) or 'НЕДОСТУПЕН','Serif',10*s,H/2,valid and ink or Color(123,111,106))
-                txt(valid and 'ДОСТУПЕН' or 'ЗАКРЫТ','Label',W-10*s,H/2,valid and Color(85,57,51) or Color(130,113,106),TEXT_ALIGN_RIGHT)
+                txt(IsValid(row.p) and ((row.p:IsBot() and BZ.L('puppet.bot') or '')..string.sub(row.p:Nick(),1,50)) or BZ.L('puppet.unavailable'),'Serif',10*s,H/2,valid and ink or Color(123,111,106))
+                txt(valid and BZ.L('puppet.available') or BZ.L('puppet.closed'),'Label',W-10*s,H/2,valid and Color(85,57,51) or Color(130,113,106),TEXT_ALIGN_RIGHT)
                 surface.SetDrawColor(151,128,107,130); surface.DrawLine(5,H-1,W-5,H-1)
             end
             line.DoClick=function() if IsValid(row.p) and row.p:Alive() and row.available then selected=row.p; surface.PlaySound('buttons/button15.wav') end end
         end
     end
     local start=vgui.Create('DButton',frame); start:SetPos(24*s,frame:GetTall()-41*s); start:SetSize(frame:GetWide()-48*s,30*s); start:SetText('')
-    start.Paint=function(self,W,H) local ok=IsValid(selected) and selected:Alive(); draw.RoundedBox(3,0,0,W,H,ok and Color(91,38,47) or dim); txt('ПРОНИКНУТЬ В СОЗНАНИЕ','Small',W/2,H/2,ok and white or col.muted,TEXT_ALIGN_CENTER) end
+    start.Paint=function(self,W,H) local ok=IsValid(selected) and selected:Alive(); draw.RoundedBox(3,0,0,W,H,ok and Color(91,38,47) or dim); txt(BZ.L('puppet.enter'),'Small',W/2,H/2,ok and white or col.muted,TEXT_ALIGN_CENTER) end
     start.DoClick=function() if not IsValid(selected) or not selected:Alive() then return end; net.Start('bz_pm_select'); net.WriteEntity(w); net.WriteEntity(selected); net.SendToServer(); closeBook() end
     frame.Think=function() if not IsValid(w) or not p:Alive() or p:GetActiveWeapon()~=w then closeBook() end end
 end)
 
 local whispers={
-    'Странно... На секунду показалось, что я смотрю на мир с заднего сиденья собственной головы.',
-    'Кто-то только что коснулся моей души. Я чувствую чужой взгляд изнутри.',
-    'Словно сквозь меня прошли насквозь — и на миг увидели всё, что вижу я.',
-    'Внутри стало холодно. Будто кто-то невидимый заглянул мне в глаза с обратной стороны.'
+    'puppet.whisper1',
+    'puppet.whisper2',
+    'puppet.whisper3',
+    'puppet.whisper4'
 }
 local whisperID='BZ.Puppet.Whisper'
 net.Receive('bz_pm_whisper',function()
-    local text=whispers[net.ReadUInt(3)]; if not text then return end
-    local start=RealTime(); local lines,sw,ss
+    local id=whispers[net.ReadUInt(3)]; if not id then return end
+    local start=RealTime(); local lines,sw,ss,text
     hook.Add('PostRenderVGUI',whisperID,function()
         local age=RealTime()-start; if age>=7 then hook.Remove('PostRenderVGUI',whisperID); return end
         local lp=LocalPlayer(); if not IsValid(lp) or not lp:Alive() then hook.Remove('PostRenderVGUI',whisperID); return end
         local s=fonts(); local alpha=math.Clamp(math.min(age/0.75,(7-age)/1.25),0,1); alpha=alpha*alpha*(3-2*alpha)
-        if sw~=ScrW() or ss~=s then
+        if sw~=ScrW() or ss~=s or text~=BZ.L(id) then
+            text=BZ.L(id)
             sw,ss=ScrW(),s; lines={}; surface.SetFont(F..'Small'); local line=''; local width=math.min(sw*0.78,720*s)
             for word in text:gmatch('%S+') do
                 local nextLine=line=='' and word or line..' '..word

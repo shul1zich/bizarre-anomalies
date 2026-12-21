@@ -33,7 +33,9 @@ DrawColorModify=noop
 local built,drawn,sparks,freed,passes=0,0,0,0,0
 render={SetMaterial=noop,SetColorModulation=noop,SetBlend=noop,SuppressEngineLighting=noop,MaterialOverride=noop,DrawSprite=function() sparks=sparks+1 end}
 halo={Add=function(group) assert(#group<=8); passes=passes+1 end}
-BZ={}; dofile('lua/bizarre/sh_mandom.lua'); dofile('lua/bizarre/cl_mandom.lua')
+BZ={};
+dofile('tests/fixtures/locale.lua')
+ dofile('lua/bizarre/sh_mandom.lua'); dofile('lua/bizarre/cl_mandom.lua')
 r.bz_mandom_owner()
 local function check(text,num)
     hud={}; h.PostRenderVGUI['BZ.Mandom.HUD'](); assert(hud[text] and hud[num])

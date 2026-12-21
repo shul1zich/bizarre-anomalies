@@ -107,7 +107,7 @@ function S.React(s,id,a,t,confirmed)
     if not shot then return S.Reject(s,why) end
     s.threat=a; s.reaction=id
     if s.six then
-        s.notice='SIX IN ONE CHARGED'
+        s.notice='schultz.six'
         S.Sync(s)
         return S.Reject(s,'six charged')
     end

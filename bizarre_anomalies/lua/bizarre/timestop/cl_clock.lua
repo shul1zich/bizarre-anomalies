@@ -4,13 +4,13 @@ local ivory,brass,red,patina='fff0cf','efbb64','ff8962','584736'
 local ranks={'I','II','III','IV','V'}
 local function clamp(v) return math.max(0,math.min(1,v)) end
 local function ease(x) x=clamp(x); return x*x*(3-2*x) end
-function T.Dial(api,s,t,lang)
+function T.Dial(api,s,t)
     local c=T.C
     local level=T.Level(s.score)
     local seconds=c.duration[level]
     local progress=T.Progress(s.score)
-    local txt=T.locales[lang] or T.locales.en
-    local label,value,color=txt.ready,seconds..(lang=='ru' and ' с' or ' s'),ivory
+    local txt=BZ.Words('clock')
+    local label,value,color=txt.ready,seconds..txt.unit,ivory
     local glow=clamp(1-(t-(s.raised or -10))/1.2)
     local clock=t*6
     local angle=clock%360

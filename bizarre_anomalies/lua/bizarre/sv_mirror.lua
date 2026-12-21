@@ -12,8 +12,8 @@ local ExitID='BZ.Mirror.VirtualExit'
 local function valid(p)
     return IsValid(p) and p:IsPlayer() and p:Alive() and type(p.organism)=='table' and p.organism.owner==p
 end
-local function msg(p,s)
-    if IsValid(p) and p:IsPlayer() and not p:IsBot() then p:ChatPrint('[Mirror] '..s) end
+local function msg(p,s,...)
+    if IsValid(p) and p:IsPlayer() and not p:IsBot() then BZ.Notify(p,s,...) end
 end
 local function setReady(p,t)
     if p==nil then return end
@@ -58,7 +58,7 @@ end
 function M.ReleaseWeapon(w,why) return release(byWeapon[w],why,true) end
 function M.Reset()
     local list={}; for _,s in pairs(byWeapon) do list[#list+1]=s end
-    for _,s in ipairs(list) do release(s,'Связь сброшена.',false) end
+    for _,s in ipairs(list) do release(s,'mirror.reset',false) end
     for p in pairs(ready) do setReady(p,0) end
     stopIfIdle()
     return true
@@ -99,13 +99,13 @@ local function intercept(original,ent,dmg)
     local p=M.PlayerOf(ent)
     local s=p and byPlayer[p]
     if not s or redirecting[p] then return original(ent,dmg) end
-    if not linkValid(s) then release(s,'Связь потеряна.',true); return original(ent,dmg) end
+    if not linkValid(s) then release(s,'mirror.lost',true); return original(ent,dmg) end
     -- These paths are ignored by Z-CITY or use a separate direct physiology API.
     if dmg:GetDamage()<=0 or dmg:IsDamageType(DMG_DISSOLVE) or dmg:IsDamageType(DMG_CRUSH) or p.organism.godmode then return original(ent,dmg) end
     local q=p==s.owner and s.target or s.owner
     local from,to=BZ.Body(p),BZ.Body(q)
     if not IsValid(from) or not IsValid(to) or type(to.organism)~='table' then
-        release(s,'Не найдено тело зеркала.',true); return original(ent,dmg)
+        release(s,'mirror.noBody',true); return original(ent,dmg)
     end
     -- Hip Anomaly's captive render flag also marks a body that should not receive redirected hits.
     -- Let the regular pipeline handle that immunity rather than changing the Hip class.
@@ -116,7 +116,7 @@ local function intercept(original,ent,dmg)
     local ok,pos,force,reported,bone=pcall(M.MapHit,from,to,dmg,group)
     if not ok or not pos then
         if not ok then ErrorNoHalt('[BZR] Mirror map: '..tostring(pos)..'\n') end
-        release(s,'Не удалось сопоставить кости. Связь снята.',true)
+        release(s,'mirror.noBones',true)
         return original(ent,dmg)
     end
     -- Do not allocate a second DamageInfo inside a damage hook (GMod reuses it).
@@ -140,7 +140,7 @@ local function intercept(original,ent,dmg)
     if not applied then
         ErrorNoHalt('[BZR] Mirror native damage ('..tostring(bone)..'): '..tostring(err)..'\n')
         -- It might already have applied part of an injury. Do not retry on either body.
-        release(s,'Ошибка обработки травмы; связь снята.',true)
+        release(s,'mirror.error',true)
     end
     return true
 end
@@ -170,14 +170,14 @@ local function start()
             s.recallStart=nil; if IsValid(s.weapon) then s.weapon:SetNWFloat('BZ.Mirror.RecallStart',0) end
         end
     end)
-    local function gone(p) local s=byPlayer[p]; if s then release(s,'Связь потеряна.',true) end; setReady(p,0) end
+    local function gone(p) local s=byPlayer[p]; if s then release(s,'mirror.lost',true) end; setReady(p,0) end
     hook.Add('PlayerDeath',ID,gone); hook.Add('PlayerDisconnected',ID,gone)
     local function spawned(p) if not OverrideSpawn then gone(p) end end
     hook.Add('PlayerSpawn',ID,spawned); hook.Add('Player Spawn',ID,spawned)
     hook.Add('PreCleanupMap',ID,function() M.Reset() end); hook.Add('PostCleanupMap',ID,function() M.Reset() end)
     timer.Create(ID,0.5,0,function()
         local list={}; for _,s in pairs(byWeapon) do if not linkValid(s) then list[#list+1]=s end end
-        for _,s in ipairs(list) do release(s,'Связь потеряна.',true) end
+        for _,s in ipairs(list) do release(s,'mirror.lost',true) end
     end)
     return true
 end
@@ -190,29 +190,29 @@ function M.Select(w)
     local p=w:GetOwner()
     if BZ.Suppressed and BZ.Suppressed(p) then return false end
     if not valid(p) or not M.Authorized(p,w) or p:GetActiveWeapon()~=w then return false end
-    if byWeapon[w] then msg(p,'Сначала удерживай R 10 секунд, чтобы отозвать зеркало.'); return false end
+    if byWeapon[w] then msg(p,'mirror.first'); return false end
     if (ready[p] or 0)>CurTime() then return false end
-    if byPlayer[p] then msg(p,'Ты уже участвуешь в зеркальной связи.'); return false end
+    if byPlayer[p] then msg(p,'mirror.already'); return false end
     local q=M.AimTarget(p)
-    if not valid(q) then msg(p,'Наведи прицел на живого игрока.'); return false end
-    if byPlayer[q] then msg(p,'Этот игрок уже участвует в зеркальной связи.'); return false end
+    if not valid(q) then msg(p,'mirror.point'); return false end
+    if byPlayer[q] then msg(p,'mirror.linked'); return false end
     local body=BZ.Body(q)
     if not IsValid(body) or body:GetMaterial()=='NULL' or type(body.organism)~='table' then return false end
-    if not start() then msg(p,'Обработчик травм Z-CITY не найден.'); return false end
+    if not start() then msg(p,'mirror.noHandler'); return false end
     local s={owner=p,target=q,weapon=w}
     byPlayer[p]=s; byPlayer[q]=s; byWeapon[w]=s
     p:SetNWEntity('BZ.Mirror.Partner',q); q:SetNWEntity('BZ.Mirror.Partner',p)
     w:SetNWEntity('BZ.Mirror.Target',q)
     setReady(p,0)
     if BZ.MirrorArrival then BZ.MirrorArrival(p,q) end
-    msg(p,'Зеркало установлено: '..q:Nick())
+    msg(p,'mirror.established',q:Nick())
     return true
 end
 function M.Recall(w)
     if not IsValid(w) then return false end
     local p=w:GetOwner(); local s=byWeapon[w]
     if not s or s.owner~=p or not M.Authorized(p,w) or p:GetActiveWeapon()~=w or not s.recallStart or CurTime()-s.recallStart<C.Recall then return false end
-    return release(s,'Зеркало отозвано.',true)
+    return release(s,'mirror.recalled',true)
 end
 function M.Give(p)
     -- Called only through the server-authorized BZR admin registry.
@@ -236,7 +236,7 @@ function M.Equip(w,p)
 end
 function M.OwnerChanged(w)
     local s=byWeapon[w]
-    if s and w:GetOwner()~=s.owner then release(s,'Оружие потеряно. Связь снята.',true) end
+    if s and w:GetOwner()~=s.owner then release(s,'mirror.gone',true) end
     if w.BZMirrorAuthorized and w.BZMirrorAuthorized~=w:GetOwner() then w.BZMirrorAuthorized=nil end
 end
 -- Permission hook is event-only. Even if a third-party pickup hook bypasses it,
@@ -250,14 +250,14 @@ concommand.Add('bz_mirror_status',function(p)
     local function out(text)
         if IsValid(p) then p:PrintMessage(HUD_PRINTCONSOLE,text..'\n') else print(text) end
     end
-    if not next(byWeapon) then out('[BZR] Mirror: нет активных связей.'); return end
+    if not next(byWeapon) then BZ.Console(p,'mirror.none'); return end
     local status,rebinds=BZ.Damage.Status(); out(string.format('[BZR] Mirror handler: %s | rebinds: %d',status,rebinds))
     for _,s in pairs(byWeapon) do
         if linkValid(s) then
             local a,b=s.owner,s.target
             out(string.format('[BZR] %s <-> %s | blood: %s / %s ml',a:Nick(),b:Nick(),tostring(a.organism.blood),tostring(b.organism.blood)))
             if s.last then local l=s.last
-                out(string.format('  Последний перенос: %s -> %s | %s | %.2f входящего урона | %.1f сек назад',l.from:Nick(),l.to:Nick(),tostring(l.bone),l.amount,CurTime()-l.time))
+                BZ.Console(p,'mirror.transferLog',l.from:Nick(),l.to:Nick(),tostring(l.bone),l.amount,CurTime()-l.time)
             end
         end
     end

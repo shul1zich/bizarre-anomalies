@@ -1,7 +1,7 @@
 -- TIME ERASURE. All projection and post-processing is local to the owner.
 -- Keep Source's world, depth, collision and HUD. No second view or BSP scan.
 local E=BZ.Erasure
-local mode=CreateClientConVar('bz_erasure_void','1',true,false,'Crimson void (0: normal map with crimson filter)',0,1)
+local mode=CreateClientConVar('bz_erasure_void','1',true,false,BZ.L('settings.bz_erasure_void'),0,1)
 local state,space,rt,rtMat,rtW,rtH,scene
 local SHATTER=0.58
 local SKY='BZ.Erasure.VoidSky'
@@ -77,8 +77,8 @@ function E.KCGrade()
 end
 
 -- Radius to the last joined shard, then the width of the broken edge (Source units).
-local radius=CreateClientConVar('bz_erasure_floor_radius','112',true,false,'Restored floor radius',72,172)
-local transition=CreateClientConVar('bz_erasure_floor_transition','88',true,false,'Floor fracture width',40,116)
+local radius=CreateClientConVar('bz_erasure_floor_radius','112',true,false,BZ.L('settings.bz_erasure_floor_radius'),72,172)
+local transition=CreateClientConVar('bz_erasure_floor_transition','88',true,false,BZ.L('settings.bz_erasure_floor_transition'),40,116)
 local STEP,RING=48,8
 local function smooth(k)
     k=math.Clamp(k,0,1)

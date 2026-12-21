@@ -281,7 +281,7 @@ local function poly(points,col)
     surface.DrawPoly(points)
 end
 local function label(txt,font,x,y,col)
-    draw.SimpleText(txt,'BZ.WOU.'..font,d.cx+x*d.s,d.cy+y*d.s,col,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
+    BZ.DrawLabel((x==0 and 144 or 171)*d.s,txt,'BZ.WOU.'..font,d.cx+x*d.s,d.cy+y*d.s,col,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
 end
 local function line(x1,y1,x2,y2,col)
     surface.SetDrawColor(col)
@@ -292,7 +292,7 @@ local function wing(side,action,key,ends,cd,duration,reload,now)
     local ready=cd<=now
     local tint=on and rose or ready and gold or dim
     local fraction=on and (ends-now)/duration or 1-math.Clamp((cd-now)/reload,0,1)
-    local text=on and string.format('%.1f с',ends-now) or ready and 'ГОТОВО' or string.format('КД %.1f с',cd-now)
+    local text=on and string.format(BZ.L('wou.time'),ends-now) or ready and BZ.L('wou.ready') or string.format(BZ.L('wou.cd'),cd-now)
     local x=side*178
     poly(d.wings[side][1],tint)
     poly(d.wings[side][2],ink)
@@ -306,14 +306,14 @@ function W.DrawHUD()
     if not d or d.sw~=ScrW() or d.sh~=ScrH() then d=layout(ScrW(),ScrH()) end
     local now=CurTime()
     draw.NoTexture()
-    wing(-1,'OMEN','ЛКМ',owner.omen,owner.omenCD,C.Omen,C.OmenCD,now)
-    wing(1,owner.fate>now and 'INEVITABLE FATE' or 'CALAMITY MARK','ПКМ',owner.fate,owner.fateCD,C.Fate,C.FateCD,now)
+    wing(-1,'OMEN',BZ.L('wou.lmb'),owner.omen,owner.omenCD,C.Omen,C.OmenCD,now)
+    wing(1,owner.fate>now and 'INEVITABLE FATE' or 'CALAMITY MARK',BZ.L('wou.rmb'),owner.fate,owner.fateCD,C.Fate,C.FateCD,now)
     poly(d.rim,owner.fate>now and rose or gold)
     poly(d.core,plum)
     label('WONDER OF U','title',0,-2,paper)
     local marked=owner.mark>now
-    local stamp=marked and 'СКРЫТАЯ МЕТКА' or 'CALAMITY'
-    if owner.omen>now then stamp=owner.strength>0 and 'ПРЕДЧУВСТВИЕ' or 'ТИШИНА' end
+    local stamp=marked and BZ.L('wou.mark') or 'CALAMITY'
+    if owner.omen>now then stamp=owner.strength>0 and BZ.L('wou.threat') or BZ.L('wou.quiet') end
     label(stamp,'sub',0,16,marked and rose or gold)
     for i=-2,2 do
         local h=5-math.abs(i)*1.5

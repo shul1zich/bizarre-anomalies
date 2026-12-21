@@ -1,5 +1,8 @@
 -- Client mock: no idle polling, exact native screen callbacks, raw O input.
 CLIENT=true; SERVER=false; BZ={}
+dofile('tests/fixtures/locale.lua')
+BZ.SetLanguage('en')
+
 local function noop() end
 local now=1; function CurTime() return now end
 local frame=0; function FrameNumber() return frame end; function RealFrameTime() return 0.05 end
@@ -72,7 +75,7 @@ p.nw['BZ.Rage.Level']=.02; labels={}; h.HUDPaint[ID](); assert(labels['ADRENALIN
 p.nw['BZ.Rage.Phase']=2; p.nw['BZ.Rage.Level']=1; r.bz_rage_hunter(); labels={}; now=5; h.HUDPaint[ID](); assert(labels['OVERDRIVE  //  NO PAIN'] and labels.AGGRESSOR and sounds==1 and lines>0 and traces==1)
 h.HUDPaint[ID](); assert(sounds==1 and traces==1)
 obstruction=true; now=5.2; labels={}; h.HUDPaint[ID](); assert(not labels.AGGRESSOR and traces==2)
-p.nw['BZ.Rage.Phase']=3; p.nw['BZ.Rage.End']=8.7; p.nw['BZ.Rage.FadeFrom']=1; p.nw['BZ.Rage.FadeDuration']=3.5; labels={}; h.HUDPaint[ID](); assert(labels['CRASH  //  РАСПЛАТА'] and sounds==2 and not labels.AGGRESSOR); h.HUDPaint[ID](); assert(sounds==2)
+p.nw['BZ.Rage.Phase']=3; p.nw['BZ.Rage.End']=8.7; p.nw['BZ.Rage.FadeFrom']=1; p.nw['BZ.Rage.FadeDuration']=3.5; labels={}; h.HUDPaint[ID](); assert(labels['CRASH  //  PAYBACK'] and sounds==2 and not labels.AGGRESSOR); h.HUDPaint[ID](); assert(sounds==2)
 p.nw['BZ.Rage.Phase']=4; p.nw['BZ.Rage.Level']=0; h['Post Post Processing'].ItHurts(); h['Post Post Pre Post Processing']['organism-effects'](); assert(native==3 and hg.CalculateConsciousnessMul()==.4)
 -- Music stage threshold and cleanup, with no additional timer.
 local played,stopped,volumes={},0,{}

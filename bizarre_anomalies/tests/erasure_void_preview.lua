@@ -1,4 +1,6 @@
 CLIENT=true; SERVER=false; BZ={}; local now=10
+dofile('tests/fixtures/locale.lua')
+
 local function noop() end
 function CurTime() return now end; RealTime=CurTime
 function FrameTime() return .016 end

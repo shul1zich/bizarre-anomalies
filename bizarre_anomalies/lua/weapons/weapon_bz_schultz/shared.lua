@@ -10,7 +10,8 @@ SWEP.NoDrop=true
 SWEP.BZVirtualReserve=true
 SWEP.AutoSwitchTo=false
 SWEP.CantFireFromCollision=true
-SWEP.Instructions='ALT + WHEEL — выбор, E — приём, R — перезарядка'
+SWEP.BZInstructions='weapon.schultz'
+if CLIENT and BZ and BZ.L then SWEP.Instructions=BZ.L(SWEP.BZInstructions) end
 function SWEP:ShouldDropOnDie() return false end
 
 -- Keep the native timing, animations, ejection and ReloadEnd. Only the

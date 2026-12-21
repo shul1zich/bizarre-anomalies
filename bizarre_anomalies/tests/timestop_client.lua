@@ -1,6 +1,8 @@
 -- Simulate state/phase packets, predicted input, shell motion and lost release.
 if os.getenv('BZ_FORM_I_ONLY') then return end
 BZ={}; CLIENT=true; SERVER=false
+dofile('tests/fixtures/locale.lua')
+
 local now=100
 local function noop() end
 local function yes() return true end
