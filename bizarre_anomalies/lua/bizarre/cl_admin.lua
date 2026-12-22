@@ -1,6 +1,7 @@
 local frame,status
 local function click() surface.PlaySound("buttons/lightswitch2.wav") end
 local function soft() surface.PlaySound("buttons/blip1.wav") end
+local betaFill,betaText=Color(86,68,122),Color(239,227,255)
 local palette={active=Color(44,91,67),neutral=Color(47,50,56),hover=Color(63,68,76),text=Color(235,237,240),muted=Color(170,177,185),green=Color(146,228,175)}
 -- No external icons or emoji font required. The flag remains legible at 1x.
 local function flag(us,x,y)
@@ -201,11 +202,26 @@ local function open(catalog)
                     local row=scroll:Add('DButton'); row:Dock(TOP); row:DockMargin(0,0,0,5); row:SetTall(52); row:SetText('')
                     local help=kind==1 and ('help.'..id) or ('weapon.'..id:sub(11))
                     if BZ.L(help)~=help then BZ.BindText(row,'SetTooltip',help) end
+                    local beta=kind==1 and (id=='parallel_paradox' or id=='schultz_ii')
+                    local titleWidth,badgeWidth
+                    if beta then
+                        surface.SetFont('DermaDefaultBold')
+                        titleWidth=surface.GetTextSize(name)
+                        badgeWidth=surface.GetTextSize('BETA')+12
+                    end
                     row.Paint=function(self,w,h)
                         local target=selected(); local on=kind==1 and BZ.AnomalyActive(target,id)
                         draw.RoundedBox(5,0,0,w,h,on and palette.active or self:IsHovered() and palette.hover or palette.neutral)
                         if on then draw.RoundedBox(2,0,4,4,h-8,palette.green) end
-                        draw.SimpleText(name,'DermaDefaultBold',12,10,palette.text)
+                        if beta then
+                            local limit=math.max(1,w-32-badgeWidth)
+                            BZ.DrawLabel(limit,name,'DermaDefaultBold',12,10,palette.text)
+                            local x=20+math.min(titleWidth,limit)
+                            draw.RoundedBox(4,x,8,badgeWidth,18,betaFill)
+                            draw.SimpleText('BETA','DermaDefaultBold',x+6,10,betaText)
+                        else
+                            draw.SimpleText(name,'DermaDefaultBold',12,10,palette.text)
+                        end
                         local sub=kind==1 and (not IsValid(target) and BZ.L('menu.choose') or on and BZ.L('menu.remove') or BZ.L('menu.give')) or id
                         if item.missing and not on then sub=BZ.L('menu.missing') end
                         BZ.DrawLabel(w-24,sub,'DermaDefault',12,30,on and palette.green or palette.muted)

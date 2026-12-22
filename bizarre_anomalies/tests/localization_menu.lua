@@ -13,7 +13,7 @@ function ScrW() return 800 end
 function ScrH() return 600 end
 function Color(...) return {...} end
 unpack=unpack or table.unpack
-surface={PlaySound=noop}
+surface={PlaySound=noop,SetFont=noop,GetTextSize=function(v) return #v*7 end}
 chat={AddText=noop}
 hook={Add=function(key,id,fn)
     s.events[key]=s.events[key] or {}
@@ -69,7 +69,7 @@ local function find(kind,attr,val)
     error(kind..' not found: '..tostring(val))
 end
 dofile('lua/bizarre/cl_admin.lua')
-receive('bz_admin_open',1,'weapon_bz_wou','11 — WONDER OF U',1,'parallel_paradox','15 — PARALLEL PARADOX',false,
+receive('bz_admin_open',1,'weapon_bz_wou','11 — WONDER OF U',3,'parallel_paradox','15 — PARALLEL PARADOX',false,'schultz_ii','13 — SCHULTZ II · THE REVENANT','schultz','SCHULTZ',
     1,'door_paradox','Door Paradox','admin.doors',2,'mode','admin.scale',2,'rare','admin.rare','all','admin.all',
     'revenge','admin.breaking',2,'off','admin.unbreakable','on','admin.breakable')
 receive('bz_admin_reply','doors.started',true,4,10)
@@ -84,7 +84,19 @@ local function check(lang)
     find('column','Name',BZ.L('menu.player'))
     find('DTab','Text',BZ.L('menu.events'))
     find('DButton','Tooltip',BZ.L('weapon.wou'))
-    find('DButton','Tooltip',BZ.L('help.parallel_paradox'))
+    for _,key in ipairs({'help.parallel_paradox','help.schultz_ii','help.schultz','weapon.wou'}) do
+        local row=find('DButton','Tooltip',BZ.L(key))
+        row.IsHovered=yes
+        local count=0
+        draw={RoundedBox=noop,SimpleText=function(text,_,x,y)
+            if text=='BETA' then
+                count=count+1
+                assert(x>100 and x+28<=420 and y==10)
+            end
+        end}
+        row:Paint(420,52)
+        assert(count==((key=='help.parallel_paradox' or key=='help.schultz_ii') and 1 or 0))
+    end
     find('DLabel','Text',BZ.L('doors.started',4,10))
     find('DLabel','Text',BZ.L('admin.scale'))
     find('DLabel','Text',BZ.L('admin.doors'))
