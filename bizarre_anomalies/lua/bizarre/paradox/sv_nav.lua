@@ -64,40 +64,18 @@ end
 
 -- Only inspect the next segment of an active follower. Leave moving
 -- doors, scripted locks and doors owned by an anomaly alone.
-local doorKinds={prop_door_rotating=true,func_door=true,func_door_rotating=true}
-local function closed(e)
-    if not IsValid(e) or not doorKinds[e:GetClass()] or e:GetNoDraw() or e.LockedDoor or e.LockedDoorNail
-        or e.DuctTape or istable(e.Nails) and next(e.Nails) or IsValid(e:GetParent()) or BZ.Doors.Manages(e)
-        or BZ.Mandom.IsProtected(e) or BZ.TimeStop.Frozen(e) or BZ.WOU and BZ.WOU.doorJobs and BZ.WOU.doorJobs[e] then return false end
-    local lock=e:GetInternalVariable('m_bLocked')
-    local brush=e:GetInternalVariable('m_bIsLocked')
-    if lock==1 or lock==true or brush==1 or brush==true then return false end
-    if e:GetClass()=='prop_door_rotating' then return e:GetInternalVariable('m_eDoorState')==0 end
-    return e:GetInternalVariable('m_toggle_state')==1
-end
-local blows=setmetatable({},{__mode='k'})
-local function canBreak(x,e,hit)
-    if e:GetClass()~='prop_door_rotating' or not hgIsDoor(e) or e.NoBreak or e.Indestructible
-        or e:GetName()~='' or e:GetInternalVariable('m_bForceClosed')==true
-        or not util.IsValidProp(e:GetModel()) then return false end
-    return hook.Run('hg_CanDestroyDoor',e,x.s.p,hit,1,1)~=false
-end
-function P.StrikeDoor(x,tr,t)
-    local e=tr.Entity
-    if not closed(e) or (blows[e] or 0)>t or not canBreak(x,e,tr.HitPos) then return end
-    blows[e]=t+P.C.double.kickCD
-    e.HP=(e.HP or 200)-(tr.MatType==MAT_METAL and 10 or 20)
-    e:EmitSound('physics/wood/wood_crate_impact_hard'..math.random(1,4)..'.wav')
-    if e.HP<=0 then hgBlastThatDoor(e,x.e:GetForward()*125) end
-end
+include('bizarre/paradox/sv_passage.lua')
 local function ahead(x,t,blockedGoal)
-    if t<(x.inspect or 0) or P.traces<1 or x.carry or x.warn then return end
+    if x.entry or x.kick or t<(x.inspect or 0) or P.traces<1 or x.carry or x.warn then return end
     x.inspect=t+.21
     local e,path=x.e,x.path
     local goal=not blockedGoal and path:GetCurrentGoal()
     local point=blockedGoal or goal and goal.pos
     if not point then return end
     local delta=point-e:GetPos()
+    if blockedGoal and x.avoidPoint and IsValid(x.avoid) then
+        delta=x.avoidPoint-e:WorldSpaceCenter()
+    end
     local stairs=math.abs(delta.z)>9 or e.loco:IsUsingLadder()
     if stairs~=x.stairs then
         x.stairs=stairs
@@ -109,15 +87,8 @@ local function ahead(x,t,blockedGoal)
     local src=e:WorldSpaceCenter()
     P.traces=P.traces-1
     local tr=util.TraceLine({start=src,endpos=src+dir*78,mask=MASK_SHOT,filter=e})
-    local door=tr.Entity
-    if not closed(door) then x.door=nil; return end
-    if x.door==door and t>=x.tryKick and t>=(x.kickAt or 0) and (blows[door] or 0)<=t and canBreak(x,door,tr.HitPos) then
-        P.Kick(x,door,t)
-    elseif x.door~=door or t>=(x.openAgain or 0) then
-        x.door=door; x.openAgain=t+3; x.tryKick=t+1.05
-        door:Fire('Open','',0,e,e)
-        x.progress=t+1.7
-    end
+    if not blockedGoal and tr.Entity==x.avoid and IsValid(x.avoid) then return end
+    return P.Obstacle(x,tr,t,blockedGoal or x.finish,blockedGoal~=nil)
 end
 function P.Travel(x,goal,t,dt,desired,stopAt,look)
     local e=x.e
@@ -165,10 +136,12 @@ function P.Travel(x,goal,t,dt,desired,stopAt,look)
             return true
         end
         path:SetGoalTolerance(tolerance)
-        if not path:Compute(e,dest) or not path:IsValid() then
+        if not P.Route(x,path,dest) then
             -- A nav blocker on the closed door can prevent a complete
             -- route. Probe only the immediate approach, never walk a partial.
+            local avoiding=x.avoid
             ahead(x,t,dest)
+            if x.entry or x.avoid~=avoiding then return false end
             failed(x,t)
             return false
         end
@@ -184,7 +157,10 @@ function P.Travel(x,goal,t,dt,desired,stopAt,look)
         local rem=math.max(delta:Length2D(),math.abs(delta.z))
         desired=math.min(desired,math.sqrt(1800*math.max(1,rem-tolerance)))
     end
-    ahead(x,t)
+    if ahead(x,t) then
+        if x.drive then failed(x,t) end
+        return false
+    end
     if x.stairs and not x.inv and not x.carry then desired=math.min(desired,155) end
     e.loco:SetDesiredSpeed(x.inv and x.speed or desired)
     return false

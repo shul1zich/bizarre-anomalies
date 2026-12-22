@@ -38,7 +38,7 @@ function P.Spawn(s,slot,target,t,invasion,replace)
     if not IsValid(e) then return end
     local yaw=s.p:EyeAngles().y
     serial=serial%65535+1
-    local x={s=s,e=e,slot=slot,serial=serial,inv=invasion==true,original=original,target=target,
+    local x={s=s,e=e,slot=slot,serial=serial,inv=invasion==true,mode=P.standard,original=original,target=target,
         hp=invasion and 0 or C.double.hp,side=slot==1 and 1 or -1,
         base=yaw,yaw=yaw,turn=0,tilt=0,glance=t,duck=t+math.Rand(3,6),up=0,seqs={},last=t}
     local ok,err=pcall(function()
@@ -199,8 +199,21 @@ function P.Broken(x,d)
     if d then reveal(x,d) end
     P.Destroy(x,'broken')
 end
+-- Source routes VPhysics impact damage through the same callback as
+-- bullets. Only ignore the dive's own contacts, never a weapon hit.
+local function diveImpact(x,d)
+    local dive=x.dive
+    if not dive then return false end
+    local kind=d:GetDamageType()
+    if kind~=DMG_CRUSH and kind~=DMG_FALL and kind~=DMG_CRUSH+DMG_PREVENT_PHYSICS_FORCE then return false end
+    local source=d:GetInflictor()
+    if not IsValid(source) or source:IsWorld() or source==dive.rag or source==x.e then return true end
+    if source:IsWeapon() or source.ishggrenade then return false end
+    if source==dive.target or source==BZ.Body(dive.target) then return true end
+    return source:GetMoveType()==MOVETYPE_NONE and not source:IsPlayer()
+end
 function P.Hurt(x,d)
-    if x.dead or d:GetDamage()<=0 then return end
+    if x.dead or d:GetDamage()<=0 or diveImpact(x,d) then return end
     if x.inv then P.Spark(x,d); return end
     x.hp=math.max(0,x.hp-d:GetDamage())
     if x.hp<=0 then P.Broken(x,d); return end
@@ -273,9 +286,10 @@ function P.Update(x,t)
     if BZ.TimeStop.world or BZ.Mandom.TemporalBusy() then
         if x.dive then
             local d=x.dive
-            d.release=d.release+elapsed; d.stand=d.stand+elapsed; d.expiry=d.expiry+elapsed
+            d.release=d.release+elapsed; d.stand=d.stand+elapsed; d.widen=d.widen+elapsed
         end
-        x.kick=nil; x.transition=nil
+        x.kick=nil; x.transition=nil; x.entry=nil
+        if x.laugh then x.laugh.ends=x.laugh.ends+elapsed end
         for _,k in ipairs(paused) do if x[k] then x[k]=x[k]+elapsed end end
         if not x.frozen then
             x.frozen=true; cancel(x); P.ClearPath(x)
@@ -297,11 +311,21 @@ function P.Update(x,t)
         if t<x.rising then P.Rest(x,dt,nil,nil,true); return end
         x.rising=nil; x.low=nil; e:SetNetVar('BZ.PP.Down',false)
     end
-    if target and (P.Protected(target) or P.Protected(s.p)) then x.kick=nil; cancel(x); P.Rest(x,dt); return end
+    if target and (P.Protected(target) or P.Protected(s.p)) then x.kick=nil; x.laugh=nil; x.entry=nil; cancel(x); P.Rest(x,dt); return end
     P.StepKick(x,t)
+    if x.laugh then
+        if t<x.laugh.ends then
+            local body=IsValid(x.laugh.body) and x.laugh.body or BZ.Body(target)
+            local yaw=P.Look(x,body:WorldSpaceCenter())
+            P.Rest(x,dt,yaw,x.aimPitch)
+            return
+        end
+        x.laugh=nil
+    end
     if not x.inv and x.order~=P.O.HUNT then P.Behave(x,t,dt); return end
     if t>=(x.visual or 0) then P.Dress(x); x.visual=t+.25 end
     local b=BZ.Body(target)
+    if x.entry and P.Passage(x,t,dt) then return end
     if x.inv then
         P.Watch(x,t)
         fuse(x,t,dt,b)

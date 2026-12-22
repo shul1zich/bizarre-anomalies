@@ -27,7 +27,7 @@ local function command(op)
             say('lastHit='..tostring(P.LastHit(s)))
             for i,x in pairs(s.slots) do
                 say(('#%d seen=%s mimic=%s grenade=%s diving=%s diveCD=%.1f kickCD=%.1f'):format(i,
-                    tostring(x.seen),x.roam and x.roam.react or '-',x.grenade and x.grenade.class or '-',
+                    tostring(x.seen),(P.profiles[x.mode] or '-')..'/'..(x.roam and x.roam.react or '-')..'/'..(x.entry and 'door' or x.laugh and 'laugh' or x.avoid and 'detour' or '-'),x.grenade and x.grenade.class or '-',
                     tostring(x.dive~=nil),math.max(0,(x.diveAt or 0)-t),math.max(0,(x.kickAt or 0)-t)))
                 say(('#%d %s %s target=%s path=%s speed=%.1f/%.1f seq=%d cycle=%.2f rate=%.2f fuse=%.2f'):format(
                     i,x.inv and 'IMMORTAL' or math.ceil(x.hp)..' HP',P.orders[x.order] or 'INVASION',
@@ -57,7 +57,11 @@ local function command(op)
                 P.Sync(s,msg)
                 return BZ.Console(admin,'pp.'..msg)
             end
-            if op=='swap' then
+            if op=='mimic' then
+                local mode=({standard=6,shy=11,curious=12})[string.lower(args[3] or 'standard')]
+                if not mode then return say('bz_pp_mimic <UserID> <1|2> <standard|shy|curious>') end
+                P.Command(x,mode)
+            elseif op=='swap' then
                 local plan=P.SwapPlan(s,x)
                 if t<s.swap or not plan then return BZ.Console(admin,'paradox.wait') end
                 if not P.Exchange(s,x,plan,t,false) then return BZ.Console(admin,'paradox.rise') end
@@ -70,4 +74,4 @@ local function command(op)
         P.Sync(s); say('ok')
     end)
 end
-for _,op in ipairs({'give','remove','clone','invasion','swap','redirect','dismiss','replace','last','status','nav','frag','flash'}) do command(op) end
+for _,op in ipairs({'give','remove','clone','invasion','swap','redirect','dismiss','replace','last','status','nav','frag','flash','mimic'}) do command(op) end

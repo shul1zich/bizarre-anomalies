@@ -1,8 +1,8 @@
-# Bizarre Anomalies v0.19.0 — PARALLEL PARADOX: IMMORTAL PURSUIT
+# Bizarre Anomalies v0.19.1 — PARALLEL PARADOX: BEHAVIOR & POLISH
 
 Bizarre Anomalies is a multiplayer addon for **Garry’s Mod with Z-City**. Stop time, fight for control of another player's mind in a series of skill checks, or send a double ahead while you slip away. The powers interact with Z-City’s weapons, injuries and ragdolls. This build includes both forms of SCHULTZ, TIME STOP, PARALLEL PARADOX and the server-wide Door Paradox event.
 
-**Immortal Pursuit** · Aim at a player or use your last confirmed hit to send an immortal double after them. It slows down when they watch it. Ordinary doubles can wander, kick and dive. Press the middle mouse button while aiming at your double to give it orders or hand over a frag or flashbang from your inventory. Z-City and a working map navmesh are required.
+**Behavior & Polish** · Aim at your double and press the middle mouse button. Choose MIMIC to make it hide from strangers (SHY), roam and react to weapons (STANDARD), or follow someone it spots (CURIOUS). In HUNT, a double can kick down an unlocked door, tackle an opponent or deploy a flashbang you handed it. A locked door buys you time against an immortal pursuer. If it can't find another way in, listen for three knocks.
 
 ### Getting started
 
@@ -24,7 +24,7 @@ Bizarre Anomalies is a multiplayer addon for **Garry’s Mod with Z-City**. Stop
 
 **PARALLEL INVASION** занимает один слот. Противник под прицелом имеет приоритет. Если его нет, целью становится последний живой игрок, в которого вы попали выстрелом. Преследователь замедляется до шага Alt под взглядом жертвы. При контакте тела схлопываются. Тревожный звук слышит только цель. Повторное E на этом приёме отменяет погоню.
 
-**DEAD DOUBLE** в MIMIC гуляет и реагирует на оружие. В HUNT двойник бьёт ногой и сбивает с разбега. Через СКМ можно передать ему одну осколочную или светошумовую гранату. Предмет расходуется из вашего инвентаря при передаче.
+**DEAD DOUBLE** · Нажмите СКМ на двойнике и выберите **MIMIC**. По умолчанию STANDARD реагирует на оружие. SHY прячется от посторонних, а CURIOUS подходит и следует за заинтересовавшим его игроком. В HUNT двойник выбивает незапертую дверь и обходит запертую. Бессмертный преследователь сначала ищет обход, затем трижды стучит и срывает мешающую дверь с петель. Через СКМ можно передать ему одну осколочную или светошумовую гранату. Предмет расходуется из вашего инвентаря при передаче.
 
 Для бесшумного **DIMENSIONAL SWAP** и пассивного спасения **LAST CHANCE** подходят только обычные двойники. Спасение расходует одного из них, возвращает максимум HP за 2 000 мл крови и уходит на откат 300 с. Старые травмы остаются.
 

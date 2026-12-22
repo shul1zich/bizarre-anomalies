@@ -31,7 +31,7 @@ local function handProp(body)
     local gun=body.fakeGun
     if IsValid(gun) and IsValid(gun.fakeOwner) and gun.fakeOwner.fakeGun==gun then return gun end
 end
-function P.Aim(p,order)
+function P.Aim(p,order,exact,redirect)
     local b=BZ.Body(p)
     local src=S.Eyes(p)
     local dir=p:EyeAngles():Forward()
@@ -39,20 +39,22 @@ function P.Aim(p,order)
     local gun=handProp(b)
     if gun then filter[#filter+1]=gun end
     if order then for _,x in pairs(P.owners[p].slots) do filter[#filter+1]=x.e end end
-    local tr=util.TraceLine({start=src,endpos=src+dir*P.C.targetRange,filter=filter,mask=MASK_SHOT})
-    local target=BZ.PlayerOfBody(tr.Entity)
-    if target==p or not S.Live(target) then target=nil end
+    local own=not order and P.Select(P.owners[p].slots,src,dir) or 0
+    local target,tr=P.Pick(p,src,dir,filter,not exact and not (redirect and own>0))
     if order then return target,tr end
-    return target,P.Select(P.owners[p].slots,src,dir)
+    return target,own
 end
 -- A dive has one visible position: the physics body. Stand only over
 -- navigable support with a clear cylinder and no wall between it and the rag.
-function P.Landing(x,fallback)
+local footing={vector_origin,Vector(34,0,0),Vector(-34,0,0),Vector(0,34,0),Vector(0,-34,0),
+    Vector(35,35,0),Vector(-35,35,0),Vector(35,-35,0),Vector(-35,-35,0)}
+function P.Landing(x,wide)
     local rag=x.dive.rag
     if not IsValid(rag) then return end
-    local src=fallback or rag:WorldSpaceCenter()
+    local src=rag:WorldSpaceCenter()
     local filter={rag,x.e}
-    for _,offset in ipairs({vector_origin,Vector(34,0,0),Vector(-34,0,0),Vector(0,34,0),Vector(0,-34,0)}) do
+    for i=1,wide and #footing or 5 do
+        local offset=footing[i]
         local dest=ground(src+offset,filter,18,72)
         if dest and not solid(dest,P.mins,P.maxs,filter) and P.OnMesh(dest) then
             local tr=util.TraceLine({start=src,endpos=dest+up*30,filter=filter,mask=MASK_PLAYERSOLID})

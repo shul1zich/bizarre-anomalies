@@ -22,7 +22,8 @@ function P.GiveGrenade(x,kind)
                 and not w:GetNWBool('PlacedTrap',false) and (w.CoolDown or 0)<=CurTime()
                 and w:GetShowPin() and w:GetShowGrenade() and scripted_ents.GetStored(projectile) then
                 local inv=p.inventory and p.inventory.Weapons
-                x.grenade={kind=kind,class=projectile,model=w.WorldModel}
+                x.grenade={kind=kind,class=projectile,model=w.WorldModel,
+                    offset=kind==2 and w.HoldPos or nil,angle=kind==2 and w.HoldAng or nil}
                 x.loadout=nil; x.visual=0; x.s.dirty=true
                 w.count=w.count-1
                 if w.count==0 then
@@ -40,6 +41,24 @@ function P.GiveGrenade(x,kind)
     return false,found and 'pin' or 'noGrenade'
 end
 
+-- Native M84 tests visibility to the grenade origin. A hand can be under
+-- the torso or embedded in the floor on contact. Use a short clear arc
+-- from the hand, with both a world sweep and a free endpoint.
+local shell=Vector(3,3,3)
+local function flashPoint(d,hand)
+    local side=Vector(-d.dir.y,d.dir.x,0)
+    local start=d.rag:WorldSpaceCenter()
+    local filter={d.rag,d.target,BZ.Body(d.target)}
+    for _,offset in ipairs({up*18+side*14,up*24-side*16,up*31,up*10-d.dir*18}) do
+        local pos=hand+offset
+        local path=util.TraceHull({start=start,endpos=pos,mins=-shell,maxs=shell,filter=filter,mask=MASK_SOLID})
+        if not path.StartSolid and not path.Hit then
+            local room=util.TraceHull({start=pos,endpos=pos,mins=-shell,maxs=shell,mask=MASK_SHOT})
+            if not room.StartSolid and not room.Hit then return pos end
+        end
+    end
+end
+
 -- Arm at contact (or on landing after a miss). Z-City owns the actual
 -- projectile, fuse, shrapnel, visibility and flashbang network effect.
 local function release(x,d,t)
@@ -47,26 +66,43 @@ local function release(x,d,t)
     d.released=true
     local g=x.grenade
     local pos=IsValid(d.hand) and d.hand:GetPos() or d.rag:WorldSpaceCenter()
+    if g.kind==2 then
+        pos=flashPoint(d,pos)
+        if not pos then return end -- still carrying it, never spawn through a wall
+    end
     local ent=ents.Create(g.class)
     if not IsValid(ent) then return end
     ent:SetOwner(x.s.p)
     ent.owner=x.s.p; ent.owner2=x.s.p; ent.shouldBoom=true
+    if g.kind==2 then
+        ent.Owner=x.s.p
+        ent:SetAngles(d.dir:Angle())
+    end
     ent:SetPos(pos); ent:Spawn()
-    if not IsValid(ent) or not ent.Explode or not ent.timeToBoom then
+    if not IsValid(ent) or not ent.Explode or not ent.timeToBoom or g.kind==2 and not ent.Arm then
         if IsValid(ent) then ent:Remove() end
         return
     end
     x.grenade=nil; x.s.dirty=true; x.loadout=nil
     x.e:SetNWBool('BZ.PP.Cargo',false)
-    ent.timer=t-ent.timeToBoom+C.warning
+    local fuse=t-ent.timeToBoom+C.warning
     local ph=ent:GetPhysicsObject()
-    if IsValid(ph) then ph:SetVelocity(d.dir*26) end
-    ent:EmitSound('weapons/m67/handling/m67_pinpull.wav',65)
+    if g.kind==2 then
+        -- Arm ejects the spoon. The inherited Think calls M84:Explode
+        -- exactly once, including hg.isVisible and the flashbang packet.
+        ent:Arm(fuse)
+        if IsValid(ph) then ph:SetVelocity(d.dir*42+up*112) end
+    else
+        ent.timer=fuse
+        if IsValid(ph) then ph:SetVelocity(d.dir*26) end
+        ent:EmitSound('weapons/m67/handling/m67_pinpull.wav',65)
+    end
 end
 
 local function knock(p,dir,dive)
     if not S.Live(p) or p:InVehicle() or P.Protected(p) then return end
-    if BZ.Body(p)==p then
+    local standing=BZ.Body(p)==p
+    if standing then
         p:SetVelocity(dir*150)
         if dive or math.random(5)>1 then hg.Fake(p) end
     end
@@ -74,6 +110,7 @@ local function knock(p,dir,dive)
     if b~=p then
         local root=b:GetPhysicsObject()
         if IsValid(root) and root:IsMotionEnabled() then root:ApplyForceCenter(dir*root:GetMass()*150) end
+        return standing and b==p.FakeRagdoll and b:IsRagdoll()
     end
 end
 
@@ -94,7 +131,14 @@ local foot=Vector(5,5,5)
 function P.StepKick(x,t)
     local k=x.kick
     if not k then return end
-    if t>=k.ends or not IsValid(k.target) then x.kick=nil; return end
+    if not IsValid(k.target) then x.kick=nil; return end
+    if t>=k.ends then
+        x.kick=nil
+        if IsValid(k.fell) and x.target==k.target and BZ.Body(k.target)==k.fell then
+            P.Laugh(x,k.fell,t)
+        end
+        return
+    end
     if k.done or t<k.hit then return end
     k.done=true
     local e=x.e
@@ -105,7 +149,7 @@ function P.StepKick(x,t)
     if tr.StartSolid or not tr.Hit or not IsValid(tr.Entity) then return end
     if k.target:IsPlayer() then
         if k.target~=x.target or tr.Entity~=BZ.Body(k.target) then return end
-        knock(k.target,dir,false)
+        k.fell=knock(k.target,dir,false) and k.target.FakeRagdoll or nil
     elseif tr.Entity==k.target then P.StrikeDoor(x,tr,t)
     else return end
     e:EmitSound('player/shove_0'..math.random(1,5)..'.wav',65)
@@ -120,7 +164,7 @@ local function startDive(x,t,dir)
     local e=x.e
     local rag=ents.Create('prop_ragdoll')
     if not IsValid(rag) then return false end
-    local d={rag=rag,dir=dir,target=x.target,origin=e:GetPos(),release=t+.68,stand=t+1.25,expiry=t+2.35}
+    local d={rag=rag,dir=dir,target=x.target,release=t+.68,stand=t+1.25,widen=t+2.35}
     x.dive=d
     rag.dontPickup=true
     rag:SetModel(e:GetModel()); rag:SetPos(e:GetPos()); rag:SetAngles(e:GetAngles())
@@ -236,12 +280,13 @@ function P.StepDive(x,t)
     else d.released=true end
     d.last=pos
     if t<d.stand then return end
-    local landing=P.Landing(x)
+    local wide=t>=d.widen
+    local landing=P.Landing(x,wide)
     if landing then getUp(x,d,landing,t)
-    elseif t>d.expiry then
-        -- The landing can be inside an occupied lift or outside the mesh.
-        local fallback=P.Landing(x,d.origin)
-        if fallback then getUp(x,d,fallback,t) else P.Destroy(x,'dismiss') end
+    else
+        -- An occupied doorway can clear. Keep the same vulnerable body
+        -- and retry near it, never back at the launch point.
+        d.stand=t+(wide and P.C.retry or .24)
     end
 end
 function P.Hunt(x,t,dt,b)

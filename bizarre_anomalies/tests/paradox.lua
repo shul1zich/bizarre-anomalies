@@ -45,7 +45,7 @@ function Angle(x,y,z) local v=Vector(x,y,z); v.p=x or 0; return v end
 vector_origin=Vector()
 IN_RELOAD=8; IN_ATTACK=1; IN_ATTACK2=2; IN_USE=4
 MASK_SOLID_BRUSHONLY=16395; MASK_SHOT=1174421507; MOVETYPE_WALK=2; MOVETYPE_LADDER=9; MOVETYPE_NONE=0
-DMG_BULLET=1; DMG_BUCKSHOT=2; DMG_CLUB=4; DMG_SLASH=8
+DMG_FALL=32; DMG_CRUSH=64; DMG_PREVENT_PHYSICS_FORCE=128; DMG_BULLET=1; DMG_BUCKSHOT=2; DMG_CLUB=4; DMG_SLASH=8
 local count=0
 local function check(x,msg)
     assert(x,msg)
@@ -123,6 +123,7 @@ local proto={valid=true,IsPlayer=no,IsRagdoll=no,IsWorld=no,IsBot=no,IsAdmin=no,
 proto.GetWalkSpeed=function() return 150 end
 proto.GetFOV=function() return 90 end
 proto.GetForward=function(self) return self.view:Forward() end
+proto.IsDormant=no; proto.IsWeapon=no; proto.GetKeyValues=noop; proto.GetActiveWeapon=noop
 proto.IsOnFire=no; proto.EmitSound=noop; proto.DrawShadow=noop; proto.GetNoDraw=no
 proto.SetSequence=proto.ResetSequence
 proto.GetSequenceGroundSpeed=function() return 0 end
@@ -177,7 +178,7 @@ end
 local objects={}
 function Entity(i) return objects[i] end
 function Player(i) return objects[i] end
-ents={FindInSphere=function() return {} end,Create=function(name)
+ents={FindAlongRay=function() return {} end,FindInSphere=function() return {} end,Create=function(name)
     local obj=setmetatable({class=name,id=#objects+1,pos=Vector(),view=Angle(),hp=63},
         {__index=function(_,k) return cls[name] and cls[name][k] or proto[k] end})
     if cls[name] then
@@ -215,7 +216,7 @@ local function person(pos)
 end
 local p,q,r=person(Vector()),person(Vector(660,0,0)),person(Vector(360,0,0))
 local function damage(d)
-    return {n=d,IsBulletDamage=no,GetInflictor=noop,GetAttacker=noop,GetDamage=function(self) return self.n end,SetDamage=function(self,n) self.n=n end,SetDamageForce=noop}
+    return {n=d,GetDamageType=function() return DMG_BULLET end,IsBulletDamage=no,GetInflictor=noop,GetAttacker=noop,GetDamage=function(self) return self.n end,SetDamage=function(self,n) self.n=n end,SetDamageForce=noop}
 end
 function DamageInfo() return damage(0) end
 include('bizarre/sh_config.lua')
@@ -355,6 +356,7 @@ do
     proto.GetPhysicsObject=function(e) return {valid=true,SetVelocity=noop} end
     proto.AddCallback=function(e,k,f) e[k]=f; return k end
     proto.RemoveCallback=function(e,_,k) e[k]=nil end
+    proto.Arm=function(e,t) e.armed=(e.armed or 0)+1; e.timer=t end
     proto.timeToBoom=3
     q.SetVelocity=function(u,v) u.velocity=v end
     local function launch(t)
@@ -376,27 +378,55 @@ do
     wall=false
     local rag=launch(t)
     check(IsValid(rag) and bomb.diveAt>=t+12 and bomb.diveAt<=t+15,'run-up creates one physical rag with cooldown')
+    local world=ents.Create('worldspawn')
+    world.IsWorld=yes
+    local collision=damage(150)
+    collision.GetDamageType=function() return DMG_CRUSH end
+    collision.GetInflictor=function() return q end
+    hooks.EntityTakeDamage(rag,collision)
+    check(bomb.hp==60 and collision.n==0 and bomb.dive,'tackle ignores own contact')
+    local shot=damage(13)
+    shot.IsBulletDamage=yes
+    hooks.EntityTakeDamage(rag,shot)
+    check(bomb.hp==47 and bomb.dive,'live weapon damage during flight')
     rag:PhysicsCollide({Speed=210,HitEntity=q})
     P.StepDive(bomb,t+.12)
     local first=objects[#objects]
     check(tackled==1 and q.velocity.x==150 and first.class==frag.ENT and first.owner==p,'contact knockdown and correct native projectile')
     check(not bomb.grenade and math.abs(first.timer+first.timeToBoom-t-.60)<.001,'one short native fuse')
+    local landing=damage(220)
+    landing.GetDamageType=function() return DMG_FALL end
+    landing.GetInflictor=function() return world end
+    hooks.EntityTakeDamage(rag,landing)
+    check(bomb.hp==47 and not bomb.dead,'landing preserves remaining HP')
     P.StepDive(bomb,t+.85)
     check(tackled==1 and first==objects[#objects],'no second grenade or hit during recovery')
     P.StepDive(bomb,t+1.4)
     check(not IsValid(rag) and not bomb.dive and bomb.target==q,'stand and retain hunt')
     check(not launch(t+2),'dive cooldown')
     check(P.GiveGrenade(bomb,2) and sync==1 and not IsValid(flash) and not p.inventory.Weapons[flash.class],'last flashbang removed from inventory')
+    P.Dress(bomb)
+    check(bomb.e['BZ.PP.Model']==flash.WorldModel,'correct M84 proxy')
+    local full=os.getenv('BZ_ZCITY_FULL_ROOT')
+    local nativeFlash=full and dofile('tests/fixtures/paradox_flash.lua')(full,objects,q,check)
     t=t+16; rag=launch(t)
     P.StepDive(bomb,t+.69)
-    check(objects[#objects].class==flash.ENT and not bomb.grenade and tackled==1,'miss releases real flashbang without knockdown')
+    local released=objects[#objects]
+    check(released.class==flash.ENT and not bomb.grenade and tackled==1,'miss releases real flashbang without knockdown')
+    check(released.armed==1 and released.Owner==p and released.pos.z>rag:WorldSpaceCenter().z,'M84 armed once in free space')
+    if nativeFlash then nativeFlash(t+.69) end
     P.StepDive(bomb,t+1.5)
     check(P.GiveGrenade(bomb,1) and not IsValid(frag),'final frag in stack spent once')
     t=t+16; rag=launch(t)
     P.Retarget(bomb,nil,P.O.HOLD)
     P.StepDive(bomb,t+.7)
     check(bomb.grenade and objects[#objects]==rag,'order change cancels pending use')
-    P.StepDive(bomb,t+1.4)
+    local onMesh=P.OnMesh
+    P.OnMesh=no
+    P.StepDive(bomb,t+2.4)
+    check(IsValid(rag) and bomb.dive and not bomb.dead,'no support keeps the vulnerable rag in place')
+    P.OnMesh=onMesh
+    P.StepDive(bomb,t+4.1)
     check(not IsValid(rag) and bomb.order==P.O.HOLD,'new order survives get-up')
     P.Retarget(bomb,q)
     bomb.kickAt=0
@@ -413,8 +443,27 @@ do
     check(q.velocity and q.velocity.x==150,'native kick impulse on first hit')
     util.TraceHull=traceKick
     P.StepKick(bomb,t+9)
+    check(not bomb.laugh,'kick without knockdown does not taunt')
+    local victim=ents.Create('prop_ragdoll')
+    victim.IsRagdoll=yes; victim.GetPhysicsObject=noop; victim.pos=q.pos
+    local rand=math.random
+    math.random=function(n,...) if n==5 then return 5 end return rand(n,...) end
+    hg.Fake=function(u) u.FakeRagdoll=victim end
+    util.TraceHull=function() return {Hit=true,Entity=q} end
+    bomb.e.SequenceDuration=function() return 2.8 end
+    P.Kick(bomb,q,t+14); P.StepKick(bomb,t+14.35)
+    P.Update(bomb,t+14.75)
+    check(bomb.laugh and not bomb.drive and bomb.e.rate==1.4 and bomb.laugh.ends==t+16.75,'confirmed knockdown pauses for accelerated native taunt')
+    P.Update(bomb,t+16.8)
+    check(not bomb.laugh and bomb.target==q,'pursuit resumes after native laugh')
+    bomb.e.LookupSequence=function() return -1 end
+    P.Laugh(bomb,victim,t+18)
+    check(not bomb.laugh.animated and bomb.laugh.ends==t+18.8,'missing laugh sequence uses brief rest')
+    P.Retarget(bomb,nil)
+    check(not bomb.laugh,'new order cancels pause')
+    bomb.e.LookupSequence=nil; q.FakeRagdoll=nil; math.random=rand; util.TraceHull=traceKick
     hg=oldHg; proto.AddCallback=nil; proto.RemoveCallback=nil; proto.GetPhysicsObject=nil
-    proto.LookupBone=nil; proto.timeToBoom=nil
+    proto.LookupBone=nil; proto.timeToBoom=nil; proto.Arm=nil
     p.GetWeapons=nil; p.GetActiveWeapon=nil; p.SetNetVar=nil; p.inventory=nil
     q.velocity=nil; q.SetVelocity=nil; q.pos=Vector(810,0,0)
     first:Remove()
@@ -441,6 +490,78 @@ do
     P.Behave(bomb,now,.08)
     P.Behave(bomb,now+2,.08)
     check(bomb.roam.dest and bomb.drive,'unarmed MIMIC leaves idle via navmesh')
+end
+do
+    local find=ents.FindInSphere
+    local oldq,oldr=q.pos,r.pos
+    local pos=bomb.e.pos
+    q.pos=pos+Vector(240,0,0); r.pos=pos+Vector(-40,0,0)
+    P.paths=20; P.traces=80
+    for _,command in ipairs({6,11,12}) do
+        P.Command(bomb,command)
+        ents.FindInSphere=function() return {p} end
+        P.Behave(bomb,now,.08)
+        check(not bomb.roam.person and not bomb.roam.look,'ignore own master in mode '..command)
+    end
+    ents.FindInSphere=function() return {p,q} end
+    P.Behave(bomb,now+.5,.08)
+    check(bomb.mode==P.curious and bomb.roam.person==q and bomb.drive,'CURIOUS approaches unarmed stranger')
+    q.pos=pos+Vector(70,0,0)
+    ents.FindInSphere=function() return {q,r} end
+    P.Behave(bomb,now+1,.08)
+    check(bomb.roam.person==q and not bomb.drive and bomb.roam.rest,'CURIOUS stops and stays with the first player')
+    q.pos=pos+Vector(99,0,0)
+    P.Behave(bomb,now+1.15,.08)
+    check(not bomb.drive,'comfortable following distance has hysteresis')
+    q.pos=pos+Vector(160,0,0)
+    P.Behave(bomb,now+1.5,.08)
+    check(bomb.drive,'follows departing player')
+    wall=true; P.Behave(bomb,now+2.9,.08); wall=false
+    check(not bomb.roam.person,'CURIOUS loses occluded subject')
+    P.Command(bomb,11)
+    ents.FindInSphere=find
+    P.Behave(bomb,now,.08); P.Behave(bomb,now+2,.08)
+    check(bomb.drive and bomb.e.loco.speed<=p:GetSlowWalkSpeed(),'SHY uses slow gait before a sighting')
+    ents.FindInSphere=function() return {p,q} end
+    P.Behave(bomb,now+2.35,.08)
+    check(bomb.roam.person==q and bomb.roam.react=='flee' and bomb.roam.fast,'SHY runs from unarmed stranger')
+    wall=true; P.Behave(bomb,now+3,.08)
+    check(bomb.roam.hide and not bomb.drive and bomb.low,'SHY holds cover out of sight')
+    P.Behave(bomb,now+7.5,.08); wall=false
+    check(not bomb.roam.person and not bomb.roam.hide,'SHY returns to roaming')
+    P.Behave(bomb,now+8,.08)
+    wall=true; P.Behave(bomb,now+8.8,.08); wall=false
+    local org=q.organism
+    q.organism=nil
+    P.Behave(bomb,now+9.3,.08)
+    check(not bomb.roam.hide and not bomb.roam.person,'SHY releases a lost subject during hiding')
+    q.organism=org
+    q.pos,r.pos=oldq,oldr; ents.FindInSphere=find
+end
+do
+    local src=Vector(0,0,58)
+    local dir=Angle():Forward()
+    local oldq,oldr,oldAim=q.pos,r.pos,aim
+    local find=ents.FindAlongRay
+    local function pick() return P.Pick(p,src,dir,{p},true) end
+    q.pos=Vector(400,29,0); r.pos=Vector(600,-25,0)
+    ents.FindAlongRay=function() return {p,q,r} end
+    aim=q; check(pick()==q,'direct player hit has priority')
+    aim=nil; check(pick()==r,'best angle beats first candidate')
+    wall=true; check(not pick(),'no soft lock through wall'); wall=false
+    util.TraceLine=function(ray)
+        if ray.endpos.x==600 then return {Hit=true} end
+        return trace(ray)
+    end
+    check(pick()==q,'nearer visible alternative when center candidate occluded')
+    util.TraceLine=trace
+    check(not P.Pick(p,src,dir,{p},false),'exact MOVE trace ignores soft selection')
+    q.pos=Vector(-130,0,0); r.pos=Vector(40,40,0)
+    check(not pick(),'side and rear excluded')
+    q.pos=Vector(2410,0,0)
+    check(not pick(),'range preserved')
+    q.pos,r.pos,aim=oldq,oldr,oldAim
+    ents.FindAlongRay=find
 end
 do
     local door=ents.Create('prop_door_rotating')
@@ -473,6 +594,84 @@ do
     hook.Run=noop
     P.StrikeDoor(bomb,contact,now+8)
     check(blasts==1,'native door break when eligible')
+    local key=true
+    door.GetInternalVariable=function(_,name)
+        if name=='m_eDoorState' then return 0 end
+        if name=='m_bLocked' then return key end
+    end
+    door.OBBMins=function() return Vector(-2,-30,0) end
+    door.OBBMaxs=function() return Vector(2,30,80) end
+    local knocks=0
+    door.EmitSound=function() knocks=knocks+1 end
+    local start=bomb.e.pos
+    contact.HitPos=door.pos+Vector(0,0,36)
+    q.pos=start+Vector(210,0,0); bomb.e.view=Angle()
+    P.Retarget(bomb,q)
+    local testAt=now+120
+    P.traces=50; P.paths=20
+    P.Travel(bomb,q.pos,testAt,.08,240,18)
+    check(bomb.avoid==door and not bomb.drive,'HUNT requests bypass for key lock')
+    local direct=util.IntersectRayWithOBB
+    util.IntersectRayWithOBB=function(src,delta,pos)
+        if src.x<=pos.x and src.x+delta.x>=pos.x and math.abs(src.y-pos.y)<31 then return pos end
+    end
+    local detour=false
+    bomb.path.GetAllSegments=function()
+        if detour then return {{pos=start+Vector(0,80,0)},{pos=q.pos+Vector(0,80,0)}} end
+        return {{pos=q.pos}}
+    end
+    P.Travel(bomb,q.pos,testAt+.25,.08,240,18)
+    check(not bomb.drive and bomb.retry and not bomb.kick and not bomb.entry,'locked HUNT waits on unreachable route')
+    local before=computes
+    P.Travel(bomb,q.pos,testAt+.8,.08,240,18)
+    check(computes==before and bomb.e.pos==start,'retry throttle and no displacement')
+    detour=true
+    P.Travel(bomb,q.pos,testAt+2,.08,240,18)
+    check(bomb.drive and bomb.nav=='mesh' and opens==1,'locked HUNT uses alternate segments')
+    key=false; P.Retarget(bomb,q)
+    P.Travel(bomb,q.pos,testAt+4,.08,240,18)
+    check(bomb.entry and not bomb.drive and not bomb.kick,'closed ordinary panel stops HUNT')
+    P.Passage(bomb,testAt+4.1,.08)
+    P.StepKick(bomb,testAt+4.46)
+    check(blasts==2 and not bomb.entry and not bomb.laugh and opens==1,'confirmed foot contact breaks unlocked door with no laugh')
+    P.Command(bomb,12)
+    P.Travel(bomb,q.pos,testAt+6,.08,150,18)
+    check(bomb.avoid==door and not bomb.kick and opens==1,'CURIOUS never opens an unlocked door')
+    key=true; P.Retarget(bomb,q)
+    bomb.inv=true; bomb.order=0
+    P.Travel(bomb,q.pos,testAt+10,.08,150,18)
+    P.Travel(bomb,q.pos,testAt+10.3,.08,150,18)
+    check(bomb.drive and not bomb.entry and knocks==1,'immortal takes real detour before breaching')
+    local function blocked(t)
+        detour=false; P.ClearPath(bomb)
+        bomb.avoid=nil; bomb.inspect=nil
+        P.Travel(bomb,q.pos,t,.08,150,18)
+        P.Travel(bomb,q.pos,t+.25,.08,150,18)
+    end
+    blocked(testAt+12)
+    check(bomb.entry and not bomb.drive,'immortal recognizes sealed route')
+    knocks=0
+    for _,stepTime in ipairs({.3,.6,1.12,2.1,2.65}) do P.Passage(bomb,testAt+12+stepTime,.08) end
+    check(knocks==3 and blasts==2 and bomb.entry and not bomb.drive,'three spaced knocks with a final pause')
+    hook.Run=no
+    P.Passage(bomb,testAt+15,.08)
+    check(blasts==2 and not bomb.entry,'late native protection vetoes breach')
+    hook.Run=noop
+    blocked(testAt+16)
+    for _,stepTime in ipairs({.3,1.11,2.1,2.9}) do P.Passage(bomb,testAt+16+stepTime,.08) end
+    check(knocks==6 and blasts==3 and not bomb.entry and not bomb.kick,'immortal tears key-locked door off its hinges')
+    door.Indestructible=true
+    blocked(testAt+21)
+    check(not bomb.entry and not bomb.drive and blasts==3,'indestructible door left intact')
+    door.Indestructible=nil; BZ.Doors.Manages=yes
+    blocked(testAt+24)
+    check(not bomb.entry and not bomb.drive,'anomaly-controlled door left intact')
+    BZ.Doors.Manages=no; door.GetName=function() return 'mission_door' end
+    blocked(testAt+27)
+    check(not bomb.entry and not bomb.drive,'map-named door left intact')
+    util.IntersectRayWithOBB=direct
+    bomb.inv=false; P.Retarget(bomb,nil)
+    q.pos=Vector(810,0,0)
     hook.Run=old; util.TraceLine=trace; util.TraceHull=trace
 end
 issue(bomb,P.dismiss)
@@ -845,6 +1044,12 @@ do
     for _ in pairs(g.falls) do n=n+1 end
     check(n==1,'one temporary rag per slot')
     P.Use(g,now)
+    local down=ents.Create('prop_ragdoll')
+    down.IsRagdoll=yes; down.BZParallel=g.slots[1]
+    g.slots[1].dive={rag=down,target=t}
+    hooks.EntityTakeDamage(down,damage(80))
+    check(not g.slots[1] and not down.BZParallel and g.falls[down],'lethal bullet kills diving double once and reuses body')
+    P.Use(g,now)
     local vbody=ents.Create('prop_ragdoll')
     vbody.IsRagdoll=yes; vbody.pos=u.pos+Vector(0,0,7); u.FakeRagdoll=vbody
     hg.RagdollOwner=function(b) if b==vbody then return u end end
@@ -945,6 +1150,10 @@ do
         mouseX=width*.5+math.sin(a)*210; mouseY=height*.5-math.cos(a)*210
         panel:Paint()
         panel:OnMousePressed(MOUSE_LEFT)
+        if i==6 then
+            check(#sent==5 and panel.valid,'MIMIC opens a choice without sending an order')
+            panel:Paint(); panel:OnMousePressed(MOUSE_LEFT)
+        end
         if i>=3 and i<=5 then
             check(#sent==i-1,'wait for in-world aim')
             btn=MOUSE_MIDDLE; hooks.Think(); hooks.Think()
@@ -958,6 +1167,12 @@ do
         mouseX=width*.5+dx; mouseY=height*.5+dy
         panel:Paint(); panel:OnMousePressed(MOUSE_LEFT)
         return sent[#sent][4]
+    end
+    for _,row in ipairs({-1,1}) do
+        utility(-182,-105)
+        mouseX=width*.5; mouseY=height*.5+row*107
+        panel:Paint(); panel:OnMousePressed(MOUSE_LEFT)
+        check(sent[#sent][4]==(row<0 and 11 or 12),'SHY and CURIOUS use distinct MIMIC orders')
     end
     check(utility(-130,350)==P.replace and utility(128,350)==P.dismiss,'choose slot, replace or dismiss')
     check(utility(-130,-358)==P.frag and utility(128,-358)==P.flash,'two supply actions')
@@ -1096,6 +1311,15 @@ do
     check(reads==5 and b.gaze:Distance(q:EyePos())==0 and b[0]==.83,'cached rig, clamped permanent smile and gaze')
     local c=face('noFlex',0); c:SetNWBool('BZ.PP.Grin',true)
     P.Face(c); check(reads==5 and not c[0],'unsupported rig still draws')
+    local rig={'left_smile','right_smile','jaw_drop','left_part','right_part','left_lid_raiser','right_lid_raiser','left_outer_raiser','right_outer_raiser'}
+    local full=face('citizen',#rig)
+    full.GetFlexName=function(_,i) return rig[i+1] end
+    full.GetFlexBounds=function() return 0,1 end
+    full.SetFlexWeight=function(u,i,v) u[i]=v end
+    full:SetNWBool('BZ.PP.Immortal',true)
+    P.Face(full)
+    check(full[0]>1 and full[1]>1 and full[0]~=full[1] and full[2]>.85 and full[3]>.85
+        and full[5]>=1 and full[6]>=1 and full[7]~=full[8],'asymmetric grin and widened eyes on compatible rig')
 end
 do
     local starts,stops,gain=0,0,0

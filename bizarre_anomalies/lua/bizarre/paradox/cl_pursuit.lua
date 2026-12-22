@@ -45,42 +45,55 @@ end)
 -- Valve citizen rigs have left/right controllers. Other models may use
 -- combined sliders or ARKit names. Pick one family per movement and side.
 local faces={}
+-- Target, signed left/right difference, aliases. Keep the cheeks low so
+-- they don't close the lids. Part, mouth drop and lower lip are distinct
+-- on Z-City citizen faces and together expose both rows of teeth.
 local curves={
-    {1,'smile','smiler','mouthsmile','lipcornerpuller','grin'},
-    {.62,'cheekraiser','cheekraise','cheeksquint'},
-    {.42,'mouthstretch','lipstretcher','stretch'},
-    {.66,'part','lipspart','mouthpart'},
-    {.51,'upperlipraiser','upperlipraise','mouthupperup','upperlip'},
-    {.29,'lowerlipdepressor','lowerlip','mouthlowerdown','mouthdrop'},
-    {.21,'jawdrop','jawopen'},
-    {.94,'raiser','upperlidraiser','eyewide','eyeswide','lidraiser'},
-    {.76,'outerraiser','outerbrowraiser','browouterup','browraise'},
-    {.44,'innerraiser','innerbrowraiser','browinnerup'},
-    {0,'blink','eyeblink'},{0,'halfclosed'},{0,'wrinkler'}
+    {1.32,.095,'smile','smiler','mouthsmile','lipcornerpuller','grin'},
+    {.31,-.06,'cheekraiser','cheekraise','cheeksquint'},
+    {.85,.08,'mouthstretch','lipstretcher','stretch'},
+    {.95,.04,'part','lipspart','mouthpart'},
+    {.81,-.08,'upperlipraiser','upperlipraise','mouthupperup','upperlip'},
+    {.59,.05,'lowerlipdepressor','lowerlip','mouthlowerdown'},
+    {.54,-.055,'mouthdrop'},
+    {.89,0,'jawdrop','jawopen'},
+    {1.12,-.035,'lidraiser','upperlidraiser','eyewide','eyeswide','raiser'},
+    {1.08,.085,'outerraiser','outerbrowraiser','browouterup','browraise'},
+    {.82,-.09,'innerraiser','innerbrowraiser','browinnerup'},
+    {0,0,'blink','eyeblink'},{0,0,'halfclosed'},{0,0,'wrinkler'}
 }
 local function discover(e)
     local model=e:GetModel()
     if faces[model] then return faces[model] end
     local found,profile={},{}
-    local count=e:GetFlexNum()
+    local count=math.min(96,e:GetFlexNum())
     if count==0 then faces[model]=profile; return profile end
     for i=0,count-1 do
         local name=(e:GetFlexName(i) or ''):lower():gsub('[^a-z0-9]','')
         found[name]=i
     end
+    local citizen=found.jawdrop and found.leftpart and found.rightpart
+    local paired=found.jawopen and found.mouthsmileleft and found.mouthsmileright
     for _,curve in ipairs(curves) do
-        for j=2,#curve do
+        for j=3,#curve do
             local name=curve[j]
             local l=found['left'..name] or found[name..'left'] or found[name..'l']
             local r=found['right'..name] or found[name..'right'] or found[name..'r']
             if l or r or found[name] then
-                local function add(i)
+                local function add(i,side)
                     if not i then return end
                     local lo,hi=e:GetFlexBounds(i)
-                    local weight=math.Clamp(curve[1],math.max(0,lo),math.min(hi,1))
+                    if not lo or not hi or hi<=0 or hi<=lo then return end
+                    local peak=math.min(hi,1.45)
+                    -- Overshoot only familiar paired unit-range sliders.
+                    -- Nonstandard rigs retain their model-defined bounds.
+                    if lo==0 and hi==1 and l and r and (citizen or paired) then
+                        peak=curve[3]=='smile' and 1.42 or 1.16
+                    end
+                    local weight=math.Clamp(curve[1]+curve[2]*side,math.max(0,lo),peak)
                     profile[#profile+1]={i,weight}
                 end
-                if l or r then add(l); add(r) else add(found[name]) end
+                if l or r then add(l,1); add(r,-1) else add(found[name],0) end
                 break
             end
         end

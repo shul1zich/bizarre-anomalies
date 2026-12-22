@@ -13,6 +13,9 @@ P.C=BZ.Config.ParallelParadox
 P.names={'PARALLEL INVASION','DEAD DOUBLE','DIMENSIONAL SWAP'}
 P.orders={'FOLLOW','HOLD','MOVE','HUNT','ENGAGE','MIMIC'}
 P.dismiss,P.replace,P.frag,P.flash=7,8,9,10
+P.standard,P.shy,P.curious=1,2,3
+P.variants={[6]=P.standard,[11]=P.shy,[12]=P.curious}
+P.profiles={'STANDARD','SHY','CURIOUS'}
 P.events={birth=1,fall=2,warning=3,fusion=4,breakup=5,explode=6,merge=7,dismiss=8}
 P.sounds={'rift','dissolve','warning','fusion','breakup',nil,'collapse','dissolve'}
 -- Shared prediction only during the latch. Leave aiming and the trigger alone.
@@ -49,6 +52,51 @@ function P.Select(slots,src,dir,all)
         end
     end
     return winner
+end
+-- Only the soft acquisition expands the ray. Movement still needs the
+-- exact ground trace. No client-supplied target is ever authoritative.
+local pad=Vector(76,76,76)
+local function visiblePlayer(p,q)
+    if not IsValid(q) or q==p or not q:IsPlayer() or not q:Alive() then return false end
+    if CLIENT and q:IsDormant() then return false end
+    if SERVER and not BZ.Schultz.Live(q) then return false end
+    return not BZ.Schultz.Hidden(q)
+end
+function P.Pick(p,src,dir,filter,soft)
+    local limit=P.C.targetRange
+    local dst=src+dir*limit
+    local tr=util.TraceLine({start=src,endpos=dst,filter=filter,mask=MASK_SHOT})
+    local direct=BZ.PlayerOfBody(tr.Entity)
+    if visiblePlayer(p,direct) then return direct,tr,tr.HitPos end
+    if not soft or tr.StartSolid then return nil,tr end
+    local best,chosen,mark,nearest,checked=0,nil,nil,math.huge,{}
+    for _,ent in ipairs(ents.FindAlongRay(src,dst,-pad,pad)) do
+        local q=BZ.PlayerOfBody(ent)
+        if q and not checked[q] and visiblePlayer(p,q) and (CLIENT or not P.Protected(q)) then
+            checked[q]=true
+            local body=BZ.Body(q)
+            local c=body:WorldSpaceCenter()
+            local head=body==q and q:EyePos() or c
+            local height=math.Clamp(src.z+dir.z*(c-src):Dot(dir),body:GetPos().z+8,head.z)
+            local pt=body==q and Vector(c.x,c.y,height) or c
+            for i=1,body==q and 3 or 1 do
+                local at=i==1 and pt or i==2 and c or head
+                local v=at-src
+                local dist=v:Length()
+                local dot=dir:Dot(v)/math.max(.001,dist)
+                local slack=math.min(76,19+dist*.036)
+                if dist<=limit and dot>.966 and (dot>best or dot==best and dist<nearest)
+                    and (1-dot*dot)*dist*dist<=slack*slack then
+                    local ray=util.TraceLine({start=src,endpos=at,filter=filter,mask=MASK_SHOT})
+                    if not ray.StartSolid and (not ray.Hit or ray.Entity==body or ray.Entity==q) then
+                        best,chosen,mark,nearest=dot,q,at,dist
+                        break
+                    end
+                end
+            end
+        end
+    end
+    return chosen,tr,mark
 end
 function P.FreeSlot(s)
     for i=1,2 do if not s.slots[i] then return i end end

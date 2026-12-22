@@ -29,6 +29,25 @@ local function sequence(x,mode,hold)
     return n
 end
 local function pose(e,k,v) e:SetPoseParameter(k,v) end
+-- Resolve the activity on the copied rig. Never use an unrelated idle
+-- sequence as a substitute on models that lack gesture animations.
+function P.Laugh(x,body,t)
+    local e=x.e
+    if x.inv or x.order~=P.O.HUNT then return end
+    P.ClearPath(x)
+    e.loco:SetVelocity(vector_origin)
+    local seq=ACT_GMOD_TAUNT_LAUGH and e:SelectWeightedSequence(ACT_GMOD_TAUNT_LAUGH) or -1
+    if seq<0 and ACT_LAUGH then seq=e:SelectWeightedSequence(ACT_LAUGH) end
+    if seq<0 then seq=e:LookupSequence('taunt_laugh') end
+    if seq<0 then seq=e:LookupSequence('laugh') end
+    local duration=seq>=0 and e:SequenceDuration(seq) or 0
+    if duration>0 and duration<9 then
+        e:ResetSequence(seq); e:SetCycle(0); e:SetPlaybackRate(1.4)
+        x.sequence=nil
+    else duration=0 end
+    x.laugh={body=body,animated=duration>0,ends=t+(duration>0 and duration/1.4 or .8)}
+end
+
 -- Native BodyMoveXY would also call FrameAdvance and override the BLEND
 -- selected here. The entity advances once, after all pose parameters.
 function P.Animate(x)
@@ -55,6 +74,7 @@ function P.Motion(x,velocity,yaw,pitch,dt,crouch,look)
     local low=x.crouch>.48
     local mode=x.inv and (speed>6 and 'walk' or 'idle') or low and (speed>6 and 'sneak' or 'crouch') or speed<6 and 'idle'
         or speed>(x.seq=='run' and 135 or 154) and 'run' or 'walk'
+    if x.laugh and x.laugh.animated then e:SetPlaybackRate(1.4); return end
     if x.kick and x.kick.sequence then
         e:SetPlaybackRate(1)
         return

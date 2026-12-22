@@ -32,6 +32,7 @@ local function halos()
         local m=b and body:GetBoneMatrix(b)
         src=m and m:GetTranslation() or body:WorldSpaceCenter()
     end
+    s.aimFrom=src
     s.aim=P.Select(s.slots,src,p:EyeAngles():Forward(),true)
     for i,x in pairs(s.slots) do
         if x.e then
@@ -80,7 +81,7 @@ net.Receive('bz_pp_state',function()
             a.inv=net.ReadBool(); a.hp=net.ReadUInt(12)
             a.blocked=net.ReadBool()
             a.order=net.ReadUInt(3); a.echo=net.ReadBool(); a.warn=net.ReadFloat(); a.frozen=net.ReadBool()
-            a.grenade=net.ReadUInt(2); a.diving=net.ReadBool()
+            a.grenade=net.ReadUInt(2); a.diving=net.ReadBool(); a.mode=net.ReadUInt(2)
             s.slots[i]=a; s.broken[i]=nil
         else
             if before then s.broken[i]=t end

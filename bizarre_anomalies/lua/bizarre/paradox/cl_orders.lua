@@ -31,6 +31,8 @@ local function open(s,slot)
     surface.CreateFont('PP.Caption',{font='Roboto',size=math.Round(k*16),extended=true,weight=600})
     local cx,cy=ScrW()/2,ScrH()/2
     local birth=RealTime()
+    local profiles=false
+    local rows={11,6,12}
     local slices={}
     local function pos(a,radius)
         return {x=cx+math.sin(a)*radius,y=cy-math.cos(a)*radius}
@@ -51,6 +53,13 @@ local function open(s,slot)
     local supply=-r*1.30
     local function hover()
         local x,y=gui.MouseX()-cx,gui.MouseY()-cy
+        if profiles then
+            if math.abs(x)>r*.94 then return end
+            for i,op in ipairs(rows) do
+                if math.abs(y-(i-2)*r*.35)<r*.15 then return op end
+            end
+            return
+        end
         if y>=barY and y<=barY+r*.22 then
             if inv and math.abs(x)<r*.7 then return P.dismiss end
             if not inv and math.abs(x)>.025*r and math.abs(x)<r*.91 then
@@ -79,6 +88,21 @@ local function open(s,slot)
             y=y or barY
             draw.RoundedBox(6,cx+dx-w/2,cy+y,w,r*.22,hot==action and selected or ink)
             BZ.DrawLabel(w-10,label,'PP.Caption',cx+dx,cy+y+r*.11,action==P.dismiss and rose or cream,middle,middle)
+        end
+        if profiles then
+            draw.RoundedBox(9,cx-r,cy-r*.84,r*2,r*1.6,ink)
+            draw.SimpleText(lang.profile,'PP.Order',cx,cy-r*.66,cream,middle,middle)
+            for i,op in ipairs(rows) do
+                local variant=P.variants[op]
+                local y=cy+(i-2)*r*.35
+                local currentMode=x.order==6 and variant==x.mode
+                draw.RoundedBox(6,cx-r*.94,y-r*.15,r*1.88,r*.30,hot==op and selected or ink)
+                local label=lang['mode'..variant]
+                BZ.DrawLabel(r*1.78,(currentMode and '◆  ' or '')..label,'PP.Order',cx,y-r*.054,currentMode and rose or cream,middle,middle)
+                BZ.DrawLabel(r*1.78,lang['hint'..variant],'PP.Caption',cx,y+r*.06,hot==op and cream or edge,middle,middle)
+            end
+            draw.SimpleText(lang.back,'PP.Caption',cx,cy+r*.62,edge,middle,middle)
+            return
         end
         if inv then
             draw.RoundedBox(9,cx-r*.78,cy-r*.44,r*1.56,r*.93,ink)
@@ -112,7 +136,12 @@ local function open(s,slot)
     end
     function pane:OnMousePressed(key)
         if key~=MOUSE_LEFT and key~=MOUSE_RIGHT then return end
+        if not current(s,entry) then clear(); return end
         local act=hover()
+        if profiles and key==MOUSE_RIGHT then profiles=false; return end
+        if not profiles and key==MOUSE_LEFT and act==6 then
+            profiles=true; input.SetCursorPos(cx,cy); return
+        end
         clear()
         if not act or key~=MOUSE_LEFT or not current(s,entry) then return end
         if act>=3 and act<=5 then
@@ -135,7 +164,33 @@ function P.OrderInput(s)
         elseif click then send(point,point.action); clear() end
     elseif click and s.aim and s.aim>0 and s.slots[s.aim] then open(s,s.aim) end
 end
+local function acquisition(s,k)
+    if IsValid(ring) or s.suppressed or point and point.action==3 then s.pick=nil; return end
+    local p=LocalPlayer()
+    if not point and not p:KeyDown(IN_WALK) and (s.choice==3 or s.choice==1 and
+        (s.slots[1] and s.slots[1].inv or s.slots[2] and s.slots[2].inv)) then s.pick=nil; return end
+    local now=CurTime()
+    if now>=(s.inspectAim or 0) then
+        s.inspectAim=now+.12
+        local b=BZ.Body(p)
+        local filter={p,b,p:GetActiveWeapon()}
+        if point then
+            for _,x in pairs(s.slots) do if IsValid(x.e) then filter[#filter+1]=x.e end end
+        end
+        local target,_,hit=P.Pick(p,s.aimFrom or p:EyePos(),p:EyeAngles():Forward(),filter,true)
+        s.pick=target and hit
+    end
+    if not s.pick then return end
+    local pos=s.pick:ToScreen()
+    if not pos.visible then return end
+    local d=math.max(4,math.floor(k*6))
+    surface.SetDrawColor(rose)
+    for side=-1,1,2 do
+        surface.DrawRect(pos.x+side*(d+3),pos.y-d*.5,2,d)
+    end
+end
 function P.OrderHint(s,lang,k)
+    acquisition(s,k)
     if point then
         local caption=point.action==3 and lang.point or lang.enemy
         draw.SimpleTextOutlined(lang['order'..point.action]..'    /    '..caption..'    ·    '..lang.back,

@@ -70,7 +70,7 @@ for path in sorted(lua.rglob('*.lua')):
             require('help.'+ability, where)
 for path in (lua/'weapons').glob('weapon_bz_*/shared.lua'):
     require('weapon.'+path.parent.name[10:], path.name)
-for prefix, count in [('pp.order',6),('pp.help',6),('typing.',20),('trialName.',14),('instruction.',14)]:
+for prefix, count in [('pp.order',6),('pp.help',6),('pp.mode',3),('pp.hint',3),('typing.',20),('trialName.',14),('instruction.',14)]:
     for i in range(1,count+1):
         require(prefix+str(i), prefix)
 for lang in ('en','ru'):

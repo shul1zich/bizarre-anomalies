@@ -66,6 +66,7 @@ local function side(s,i,t,lang)
     if a then
         local accent=a.inv and rose or col
         local status=a.inv and lang.chase or lang['order'..a.order] or lang.idle
+        if a.order==6 and a.mode~=P.standard then status=P.profiles[a.mode] or status end
         if a.frozen then status=lang.paused
         elseif a.diving then status=lang.diving
         elseif a.warn>t then status=a.inv and lang.fusion or lang.warning

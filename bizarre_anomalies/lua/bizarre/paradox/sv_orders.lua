@@ -7,11 +7,13 @@ local function releasePose(x)
         x.e:SetNetVar('BZ.PP.Down',false)
     end
 end
-function P.Retarget(x,target,order,point)
+function P.Retarget(x,target,order,point,mode)
     if x.inv then return end
-    x.formation=nil; x.roam=nil; x.kick=nil; x.runup=nil; x.takeoff=nil; x.backoff=nil
+    x.entry=nil; x.door=nil; x.avoid=nil; x.avoidPoint=nil; x.inspect=0
+    x.formation=nil; x.roam=nil; x.kick=nil; x.laugh=nil; x.runup=nil; x.takeoff=nil; x.backoff=nil
     releasePose(x)
     if x.dive then x.dive.released=true end
+    x.mode=mode or P.standard
     x.order=order or (target and O.HUNT or O.MIMIC)
     x.target=target; x.point=point; x.warn=nil
     x.identity=nil; x.carry=nil; x.escape=nil; x.escapeFrom=nil; x.leg=nil; x.low=nil; x.aimPitch=nil
@@ -28,9 +30,11 @@ function P.Retarget(x,target,order,point)
     x.s.dirty=true
 end
 function P.Command(x,action)
+    local mode=P.variants[action]
+    if mode then action=O.MIMIC end
     local target,point
     if action==O.HUNT or action==O.ENGAGE or action==O.MOVE then
-        local other,tr=P.Aim(x.s.p,true)
+        local other,tr=P.Aim(x.s.p,true,action==O.MOVE)
         if action==O.MOVE then
             if not tr.Hit or tr.HitSky or tr.StartSolid or other or not tr.HitNormal
                 or tr.HitNormal.z<.65 or not util.IsInWorld(tr.HitPos) then return false,'space' end
@@ -42,7 +46,7 @@ function P.Command(x,action)
             if not target or P.Protected(target) then return false,'target' end
         end
     end
-    P.Retarget(x,target,action,point)
+    P.Retarget(x,target,action,point,mode)
     return true
 end
 
@@ -61,8 +65,8 @@ function P.Dress(x,weapon)
     e:SetNWBool('BZ.PP.Cargo',carrying==true)
     if carrying then
         e:SetNWString('BZ.PP.Model',x.grenade.model)
-        e:SetNWVector('BZ.PP.Offset',Vector(3,1,-1))
-        e:SetNWAngle('BZ.PP.Angle',Angle(0,0,180))
+        e:SetNWVector('BZ.PP.Offset',x.grenade.offset or Vector(3,1,-1))
+        e:SetNWAngle('BZ.PP.Angle',x.grenade.angle or Angle(0,0,180))
         e:SetNWFloat('BZ.PP.Scale',1); e:SetNWString('BZ.PP.Groups','')
         e:SetNWBool('BZ.PP.Rifle',false)
         x.hold='GRENADE'; x.gun=false
@@ -264,51 +268,120 @@ local function idle(x,t,dt)
     end
     P.Rest(x,dt,x.yaw,x.pitch,t<x.up,x.look)
 end
--- A decision belongs to a single encounter, not a random roll per update.
--- Keep perceptual work local and never reveal someone through a wall.
+-- Only the current subject gets a tracking check. A lost contact grants
+-- one short walk to the last seen position, never live vision through walls.
+local function eligible(x,q)
+    return q~=x.s.p and S.Live(q) and not S.Hidden(q) and not P.Protected(q)
+end
+local function contact(x,q,src)
+    local dest=S.Eyes(q)
+    if src:DistToSqr(dest)>640^2 then return false end
+    P.traces=P.traces-1
+    local tr=util.TraceLine({start=src,endpos=dest,filter={x.e,q,BZ.Body(q)},mask=MASK_VISIBLE})
+    return not tr.Hit and not tr.StartSolid
+end
+local function forget(x,m,t)
+    m.react=nil; m.dest=nil; m.person=nil; m.look=nil; m.lastPos=nil; m.rest=nil; m.hide=nil; m.untilTime=nil
+    m.calm=t+math.Rand(3,6); m.wait=t+math.Rand(.65,1.5)
+    x.base=x.e:GetAngles().y; x.formation=nil; x.avoid=nil; x.avoidPoint=nil
+    P.ClearPath(x)
+end
 local function observe(x,m,t)
     if t<m.scan or P.traces<1 then return end
-    m.scan=t+math.Rand(.68,1.08)
-    local origin=x.e:GetPos()+Vector(0,0,58)
+    local shy,curious=x.mode==P.shy,x.mode==P.curious
+    m.scan=t+(shy and .26 or curious and .38 or math.Rand(.68,1.08))
+    local src=x.e:GetPos()+Vector(0,0,x.low and 39 or 58)
+    if m.person and (shy or curious) then
+        local q=m.person
+        if not eligible(x,q) then forget(x,m,t); return end
+        if contact(x,q,src) then
+            m.lastPos=BZ.Body(q):GetPos(); m.seen=t
+            if shy then m.hide=nil end
+            return
+        end
+        if curious then
+            if t-m.seen>1.3 then forget(x,m,t) end
+            return
+        end
+        if t-m.seen<.46 then return end
+        if not m.hide then
+            m.hide=t+math.Rand(2.4,4.2); m.dest=nil
+            P.ClearPath(x)
+        end
+        if t>=m.hide then forget(x,m,t); return end
+        -- Stay put unless another player discovers the hiding place.
+    end
     local best,range,armed,distance=nil,math.huge,nil,math.huge
     local budget=4
-    for _,q in ipairs(ents.FindInSphere(origin,535)) do
+    for _,q in ipairs(ents.FindInSphere(src,535)) do
         if budget<=0 or P.traces<=0 then break end
-        if S.Live(q) and BZ.Body(q)==q and not S.Hidden(q) and not P.Protected(q) then
-            local at=q:EyePos()
-            local dist=origin:DistToSqr(at)
+        if eligible(x,q) and (not m.hide or q~=m.person) then
+            local dist=src:DistToSqr(S.Eyes(q))
             if dist<range or dist<distance then
-                budget=budget-1; P.traces=P.traces-1
-                local tr=util.TraceLine({start=origin,endpos=at,filter={x.e,q},mask=MASK_VISIBLE})
-                if not tr.Hit and not tr.StartSolid then
+                budget=budget-1
+                if contact(x,q,src) then
                     if dist<range then best,range=q,dist end
-                    if q~=x.s.p and dist<distance and S.Kind(S.Held(q)) then armed,distance=q,dist end
+                    if dist<distance and S.Kind(S.Held(q)) then armed,distance=q,dist end
                 end
             end
         end
     end
     m.look=best
-    if armed and not m.react and t>=m.calm then
+    if best and (shy or curious) and (shy or t>=m.calm) then
+        m.person=best; m.react=shy and 'flee' or 'watch'
+        m.seen=t; m.lastPos=BZ.Body(best):GetPos(); m.hide=nil; m.rest=nil
+    elseif not shy and not curious and armed and not m.react and t>=m.calm then
         m.person=armed
         m.react=math.random(2)==1 and 'flee' or 'follow'
         m.untilTime=t+math.Rand(4,8)
-        m.dest=nil; m.wait=0; x.low=nil
-        P.ClearPath(x)
+    else return end
+    m.dest=nil; m.wait=0; x.low=nil
+    P.ClearPath(x)
+end
+local function curiousFollow(x,m,t,dt)
+    local fresh=t-m.seen<.4
+    local pos=fresh and BZ.Body(m.person):GetPos() or m.lastPos
+    local delta=pos-x.e:GetPos()
+    local d=delta:Length2D()
+    if math.abs(delta.z)<26 and d<(m.rest and 106 or 80) then
+        m.rest=true
+        local yaw=P.Look(x,fresh and S.Eyes(m.person) or pos+Vector(0,0,57))
+        P.Rest(x,dt,yaw,x.aimPitch)
+        return
     end
+    m.rest=nil
+    local speed=fresh and BZ.Body(m.person):GetVelocity():Length2D() or 0
+    local pace=math.Clamp(speed+math.max(0,d-86)*2,50,math.max(x.speed,speed))
+    P.Travel(x,pos,t,dt,pace,72)
+    if fresh then P.Look(x,S.Eyes(m.person)) end
 end
 local function roam(x,m,t,away)
     local origin=x.e:GetPos()
     local dir=away or Angle(0,x.e:GetAngles().y+math.Rand(-92,92),0):Forward()
     local _,area=P.AreaAt(origin)
     local best,score
+    local cover=x.mode==P.shy and away and m.lastPos and m.lastPos+Vector(0,0,58)
+    local samples=5
     local function consider(pos)
         if not pos then return end
         local d=pos-origin
         local len=d:Length2D()
         if len<95 or math.abs(d.z)>75 then return end
         local forward=dir:Dot(d:GetNormalized())
-        if away and forward<-.08 then return end
+        if away and forward<-.08 and not cover then return end
         local cost=forward*1.5+math.min(len/380,1)+math.Rand(0,.35)
+        if cover then
+            if pos:DistToSqr(cover)<100^2 then return end
+            cost=cost+math.min(pos:Distance(cover)/640,1)
+            if samples>0 and P.traces>0 then
+                samples=samples-1; P.traces=P.traces-1
+                local tr=util.TraceLine({start=cover,endpos=pos+Vector(0,0,56),
+                    filter={x.e,m.person,BZ.Body(m.person)},mask=MASK_VISIBLE})
+                if tr.Hit and not tr.StartSolid and not tr.HitSky and (not IsValid(tr.Entity) or not tr.Entity:IsPlayer()) then
+                    cost=cost+4
+                end
+            end
+        end
         if not score or cost>score then best,score=pos,cost end
     end
     -- Random points on large areas as well as neighboring islands. The
@@ -325,7 +398,7 @@ local function roam(x,m,t,away)
         end
     end
     m.dest=best; m.arrive=t+math.Rand(4,7)
-    m.fast=away and true or math.random(4)==1
+    m.fast=away and true or x.mode~=P.shy and math.random(4)==1
     if not best then m.wait=t+.95 end
 end
 local function mimic(x,t,dt)
@@ -335,25 +408,27 @@ local function mimic(x,t,dt)
         x.roam=m
     end
     observe(x,m,t)
-    if m.react and (t>=m.untilTime or not S.Live(m.person) or P.Protected(m.person)
-        or BZ.Body(m.person)~=m.person or S.Hidden(m.person)) then
-        m.react=nil; m.dest=nil; m.person=nil; m.calm=t+math.Rand(3,6)
-        m.wait=t+math.Rand(.65,1.5); x.base=x.e:GetAngles().y
-        P.ClearPath(x)
+    if m.react and (not eligible(x,m.person) or m.untilTime and t>=m.untilTime) then
+        forget(x,m,t)
+    end
+    if m.react=='watch' then return curiousFollow(x,m,t,dt) end
+    if m.hide then
+        P.Rest(x,dt,(m.lastPos-x.e:GetPos()):Angle().y,0,true)
+        return
     end
     if m.react=='follow' then
         follow(x,t,dt,m.person)
         return
     end
     if t>=m.wait and not m.dest then
-        local away=m.react=='flee' and (x.e:GetPos()-m.person:GetPos()):GetNormalized()
+        local away=m.react=='flee' and (x.e:GetPos()-(m.lastPos or BZ.Body(m.person):GetPos())):GetNormalized()
         roam(x,m,t,away)
     end
     if m.dest then
-        local speed=m.fast and x.speed or x.s.p:GetWalkSpeed()
+        local speed=m.fast and x.speed or x.mode==P.shy and x.s.p:GetSlowWalkSpeed() or x.s.p:GetWalkSpeed()
         x.low=nil; x.aimPitch=nil
         if t>=m.arrive or x.nav=='blocked' or P.Travel(x,m.dest,t,dt,speed,20) then
-            m.dest=nil; m.wait=t+(m.react and .15 or math.Rand(1.3,4.2))
+            m.dest=nil; m.wait=t+(x.nav=='blocked' and P.C.retry or m.react and .15 or math.Rand(1.3,4.2))
             x.base=x.e:GetAngles().y; x.glance=0
             P.ClearPath(x)
         end

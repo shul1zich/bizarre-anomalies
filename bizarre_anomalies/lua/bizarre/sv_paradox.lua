@@ -40,7 +40,7 @@ function P.Sync(s,msg)
                 net.WriteBool(x.nav=='blocked')
                 net.WriteUInt(x.order or 0,3); net.WriteBool(x.identity~=nil); net.WriteFloat(x.warn or 0)
                 net.WriteBool(x.frozen==true); net.WriteUInt(x.grenade and x.grenade.kind or 0,2)
-                net.WriteBool(x.dive~=nil)
+                net.WriteBool(x.dive~=nil); net.WriteUInt(x.mode or P.standard,2)
             end
         end
     end
@@ -73,7 +73,7 @@ function P.Use(s,t,redirect)
         P.Destroy(s.hunter,'dismiss')
         return true,'cancel'
     end
-    local target,i=P.Aim(s.p)
+    local target,i=P.Aim(s.p,false,not redirect and s.choice==3,redirect)
     if (redirect or s.choice~=3) and target and P.Protected(target) then return false,'busy' end
     if redirect then
         if not target and i>0 then s.focus=i; return true,'focus' end
@@ -161,7 +161,7 @@ net.Receive('bz_pp_order',function(bits,p)
     elseif action==P.replace then
         ok=P.Spawn(s,slot,nil,t,false,x)
         if not ok then reason='space' end
-    elseif P.orders[action] then
+    elseif P.orders[action] or P.variants[action] then
         ok,reason=P.Command(x,action)
     else return end
     if ok then s.focus=slot; clearInput(s) end
