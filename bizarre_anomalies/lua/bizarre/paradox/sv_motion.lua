@@ -46,6 +46,7 @@ function P.Laugh(x,body,t)
         x.sequence=nil
     else duration=0 end
     x.laugh={body=body,animated=duration>0,ends=t+(duration>0 and duration/1.4 or .8)}
+    P.Voice(x,'kick',t)
 end
 
 -- Native BodyMoveXY would also call FrameAdvance and override the BLEND
@@ -59,7 +60,15 @@ function P.Animate(x)
     local moving=velocity:Length2D()>6
     local yaw=x.face or (moving and velocity:Angle().y or e:GetAngles().y)
     if x.face and not x.drive then
-        e.loco:FaceTowards(e:GetPos()+Angle(0,yaw,0):Forward()*128)
+        local facing=e:GetAngles().y
+        local diff=math.AngleDifference(yaw,facing)
+        if math.abs(diff)>1.5 then
+            -- Hold a turn direction across the +/-180 seam.
+            if math.abs(diff)>166 and x.lastTurn then diff=math.abs(diff)*x.lastTurn end
+            x.lastTurn=diff<0 and -1 or 1
+            local step=math.Clamp(diff,-85,85)
+            e.loco:FaceTowards(e:GetPos()+Angle(0,facing+step,0):Forward()*128)
+        else x.lastTurn=nil end
     end
     P.Motion(x,velocity,yaw,x.aimPitch,dt,x.low,x.head)
 end
@@ -68,7 +77,11 @@ function P.Motion(x,velocity,yaw,pitch,dt,crouch,look)
     local speed=velocity:Length2D()
     x.velocity=velocity
     local facing=e:GetAngles().y
-    x.turn=math.Approach(x.turn,math.Clamp(math.AngleDifference(yaw,facing)+(look or 0),-57,57),dt*(x.inv and 66 or 125))
+    local relative=math.AngleDifference(yaw,facing)
+    if math.abs(relative)>164 and math.abs(x.turn)>10 then relative=x.turn<0 and -164 or 164 end
+    -- Look already gives head yaw in torso coordinates while following.
+    local gaze=(x.drive or x.inv) and look and look~=0 and look or relative+(look or 0)
+    x.turn=math.Approach(x.turn,math.Clamp(gaze,-57,57),dt*(x.inv and 66 or 125))
     x.tilt=math.Approach(x.tilt,pitch or 0,dt*(x.inv and 44 or 102))
     x.crouch=math.Approach(x.crouch or 0,crouch and 1 or 0,dt*4.2)
     local low=x.crouch>.48
@@ -81,7 +94,7 @@ function P.Motion(x,velocity,yaw,pitch,dt,crouch,look)
     end
     local hold=x.hold or ''
     if hold=='' and speed>250 and mode=='run' then hold='FAST' end
-    local copy=x.carry and not x.carry.rag and x.carry
+    local copy=P.weaponEcho and x.carry and not x.carry.rag and x.carry
     -- Only keep a copied gait while the body actually moves that way.
     -- A blocked runner must return to idle, not hold a raised knee.
     if copy and (copy.seq<0 or (copy.velocity:Length2D()>6)~=(speed>6)) then copy=nil end

@@ -145,7 +145,7 @@ function P.StepKick(x,t)
     if not e.loco:IsOnGround() then return end
     local src=e:WorldSpaceCenter()
     local dir=e:GetForward()
-    local tr=util.TraceHull({start=src,endpos=src+dir*82,mins=-foot,maxs=foot,filter=e,mask=MASK_SHOT})
+    local tr=util.TraceHull({start=src,endpos=src+dir*82,mins=-foot,maxs=foot,filter=P.PanelFilter(x),mask=MASK_SHOT})
     if tr.StartSolid or not tr.Hit or not IsValid(tr.Entity) then return end
     if k.target:IsPlayer() then
         if k.target~=x.target or tr.Entity~=BZ.Body(k.target) then return end

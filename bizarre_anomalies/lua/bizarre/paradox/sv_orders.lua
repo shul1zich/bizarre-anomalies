@@ -1,4 +1,5 @@
 local P,S=BZ.Paradox,BZ.Schultz
+include('bizarre/paradox/sv_shy.lua')
 local O={FOLLOW=1,HOLD=2,MOVE=3,HUNT=4,ENGAGE=5,MIMIC=6}
 P.O=O
 local function releasePose(x)
@@ -9,7 +10,9 @@ local function releasePose(x)
 end
 function P.Retarget(x,target,order,point,mode)
     if x.inv then return end
+    P.Quiet(x); x.talkAt=nil
     x.scout=nil
+    x.yielding=nil; x.retreat=nil; x.panel=nil; x.front=nil; x.waitKey=nil
     x.entry=nil; x.door=nil; x.avoid=nil; x.avoidPoint=nil; x.inspect=0
     x.formation=nil; x.roam=nil; x.kick=nil; x.laugh=nil; x.runup=nil; x.takeoff=nil; x.backoff=nil
     releasePose(x)
@@ -34,6 +37,7 @@ function P.Retarget(x,target,order,point,mode)
     x.s.dirty=true
 end
 function P.Command(x,action)
+    if not P.weaponEcho and action==O.ENGAGE then return false end
     local mode=P.variants[action]
     if mode then action=O.MIMIC end
     local target,point
@@ -58,10 +62,10 @@ end
 local holdTypes={ar2='AR2',smg='SMG1',shotgun='SHOTGUN',crossbow='CROSSBOW',
     revolver='REVOLVER',pistol='PISTOL',knife='KNIFE',melee='MELEE',grenade='GRENADE'}
 function P.Dress(x,weapon)
-    local w=weapon or S.Held(x.original)
+    local w=P.weaponEcho and (weapon or S.Held(x.original)) or nil
     local carrying=x.grenade and not x.identity and x.order~=O.ENGAGE
-    local gun=S.Kind(w)=='gun'
-    local proxy=x.order==O.ENGAGE and not gun
+    local gun=IsValid(w) and S.Kind(w)=='gun'
+    local proxy=P.weaponEcho and x.order==O.ENGAGE and not gun
     local key=carrying and x.grenade or proxy and 'prop' or IsValid(w) and w or false
     if x.loadout==key then return end
     x.loadout=key
@@ -113,6 +117,7 @@ end
 -- Only a PAS effect packet. Nothing in this path invokes a weapon method
 -- that can fire, debit, reload, create a projectile or cause damage.
 local function cue(x,reload,duration)
+    if not P.weaponEcho then return end
     net.Start('bz_pp_fire')
     net.WriteEntity(x.e); net.WriteBool(reload); net.WriteFloat(duration)
     net.WriteUInt(x.serial,16)
@@ -135,7 +140,7 @@ function P.Capture(p,plan,t)
     local body=BZ.Body(p)
     local v=body:GetVelocity()
     local velocity=Vector(v.x,v.y,0)
-    local gun=S.Held(p)
+    local gun=P.weaponEcho and S.Held(p) or nil
     local reload=IsValid(gun) and isnumber(gun.reload) and gun.reload>t and gun.reload-t
     local recent=IsValid(gun) and isfunction(gun.LastShootTime) and t-gun:LastShootTime()<.18
     -- Capture *before* FakeUp removes the old body. No absolute coordinates
@@ -153,7 +158,7 @@ function P.Capture(p,plan,t)
     end
     return {pose=pose,view=plan.view,seq=plan.seq,cycle=plan.cycle,low=plan.rag or p:Crouching(),rag=plan.rag,
         pace=p:GetPlaybackRate(),velocity=velocity,gun=gun,reload=reload,
-        shooting=p:KeyDown(IN_ATTACK) or recent,zoom=p:KeyDown(IN_ATTACK2)}
+        shooting=P.weaponEcho and (p:KeyDown(IN_ATTACK) or recent),zoom=P.weaponEcho and p:KeyDown(IN_ATTACK2)}
 end
 function P.Continue(x,c,t)
     P.Retarget(x,nil)
@@ -163,7 +168,7 @@ function P.Continue(x,c,t)
     x.escapeYaw=c.velocity:Length2D()>1 and c.velocity:Angle().y or c.view.y
     x.escapeFrom=e:GetPos()-c.velocity:GetNormalized()*165
     x.base=c.view.y; x.aimPitch=-c.view.p; x.tilt=x.aimPitch; x.turn=0
-    x.sequence=not c.rag and c.seq or nil; x.seq=nil
+    x.sequence=P.weaponEcho and not c.rag and c.seq or nil; x.seq=nil
     e:SetAngles(Angle(0,x.base,0))
     P.Dress(x,c.gun)
     e:SetNWBool('BZ.PP.Aiming',x.gun and (c.shooting or c.zoom) or false)
@@ -177,7 +182,7 @@ function P.Continue(x,c,t)
         for _,name in ipairs({'head_yaw','aim_yaw','move_x','move_y','body_yaw','duck'}) do
             e:SetPoseParameter(name,x.s.p:GetPoseParameter(name) or 0)
         end
-        e:ResetSequence(c.seq); e:SetCycle(c.cycle); e:SetPlaybackRate(c.pace)
+        if x.sequence then e:ResetSequence(c.seq); e:SetCycle(c.cycle); e:SetPlaybackRate(c.pace) end
     else P.Rest(x,0,x.base,x.aimPitch,true) end
     if c.velocity:Length2D()>6 then e.loco:SetVelocity(c.velocity) end
     if c.reload and x.gun then
@@ -285,6 +290,7 @@ local function contact(x,q,src)
     return not tr.Hit and not tr.StartSolid
 end
 local function forget(x,m,t)
+    m.start=nil; m.visible=nil; m.reconsider=nil; m.failed=nil
     m.react=nil; m.dest=nil; m.person=nil; m.look=nil; m.lastPos=nil; m.rest=nil; m.hide=nil; m.untilTime=nil
     m.calm=t+math.Rand(3,6); m.wait=t+math.Rand(.65,1.5)
     x.base=x.e:GetAngles().y; x.formation=nil; x.avoid=nil; x.avoidPoint=nil
@@ -300,7 +306,7 @@ local function observe(x,m,t)
         if not eligible(x,q) then forget(x,m,t); return end
         if contact(x,q,src) then
             m.lastPos=BZ.Body(q):GetPos(); m.seen=t; m.visible=true
-            if shy then m.hide=nil end
+            if shy then P.Remember(x,m,BZ.Body(q),t) end
             return
         end
         if curious then
@@ -308,19 +314,15 @@ local function observe(x,m,t)
             if t-m.seen>1.3 then forget(x,m,t) end
             return
         end
-        if t-m.seen<.46 then return end
-        if not m.hide then
-            m.hide=t+math.Rand(2.4,4.2); m.dest=nil
-            P.ClearPath(x)
-        end
-        if t>=m.hide then forget(x,m,t); return end
-        -- Stay put unless another player discovers the hiding place.
+        m.visible=false
+        if m.hide and t>=m.hide then forget(x,m,t); return end
+        -- Continue to cover on memory. A new visible stranger overrides it.
     end
     local best,range,armed,distance=nil,math.huge,nil,math.huge
     local budget=4
     for _,q in ipairs(ents.FindInSphere(src,535)) do
         if budget<=0 or P.traces<=0 then break end
-        if eligible(x,q) and (not m.hide or q~=m.person) then
+        if eligible(x,q) and (not shy or q~=m.person) then
             local dist=src:DistToSqr(S.Eyes(q))
             if dist<range or dist<distance then
                 budget=budget-1
@@ -335,6 +337,7 @@ local function observe(x,m,t)
     if best and (shy or curious) and (shy or t>=m.calm) then
         m.person=best; m.react=shy and 'flee' or 'watch'
         m.seen=t; m.visible=true; m.lastPos=BZ.Body(best):GetPos(); m.hide=nil; m.rest=nil
+        if shy then m.start=nil; P.Remember(x,m,BZ.Body(best),t) end
     elseif not shy and not curious and armed and not m.react and t>=m.calm then
         m.person=armed
         m.react=math.random(2)==1 and 'flee' or 'follow'
@@ -365,28 +368,15 @@ local function roam(x,m,t,away)
     local dir=away or Angle(0,x.e:GetAngles().y+math.Rand(-92,92),0):Forward()
     local _,area=P.AreaAt(origin)
     local best,score
-    local cover=x.mode==P.shy and away and m.lastPos and m.lastPos+Vector(0,0,58)
-    local samples=5
     local function consider(pos)
         if not pos then return end
         local d=pos-origin
         local len=d:Length2D()
         if len<95 or math.abs(d.z)>75 then return end
         local forward=dir:Dot(d:GetNormalized())
-        if away and forward<-.08 and not cover then return end
+        if away and forward<-.08 then return end
         local cost=forward*1.5+math.min(len/380,1)+math.Rand(0,.35)
-        if cover then
-            if pos:DistToSqr(cover)<100^2 then return end
-            cost=cost+math.min(pos:Distance(cover)/640,1)
-            if samples>0 and P.traces>0 then
-                samples=samples-1; P.traces=P.traces-1
-                local tr=util.TraceLine({start=cover,endpos=pos+Vector(0,0,56),
-                    filter={x.e,m.person,BZ.Body(m.person)},mask=MASK_VISIBLE})
-                if tr.Hit and not tr.StartSolid and not tr.HitSky and (not IsValid(tr.Entity) or not tr.Entity:IsPlayer()) then
-                    cost=cost+4
-                end
-            end
-        end
+        if x.mode==P.shy then cost=cost-6*P.Risk(m,pos,t) end
         if not score or cost>score then best,score=pos,cost end
     end
     -- Random points on large areas as well as neighboring islands. The
@@ -412,6 +402,7 @@ local function mimic(x,t,dt)
         m={wait=t+math.Rand(.6,1.8),scan=t,calm=0}
         x.roam=m
     end
+    if m.danger and t>=m.danger.untilTime and not m.react then m.danger=nil end
     observe(x,m,t)
     if m.react and (not eligible(x,m.person) or m.untilTime and t>=m.untilTime) then
         forget(x,m,t)
@@ -422,10 +413,7 @@ local function mimic(x,t,dt)
     if m.react=='watch' and m.visible and t-m.seen<.8 then scout=m.person end
     if x.scout~=scout then x.scout=scout; x.s.dirty=true end
     if m.react=='watch' then return curiousFollow(x,m,t,dt) end
-    if m.hide then
-        P.Rest(x,dt,(m.lastPos-x.e:GetPos()):Angle().y,0,true)
-        return
-    end
+    if x.mode==P.shy and m.react=='flee' then return P.Flee(x,m,t,dt) end
     if m.react=='follow' then
         follow(x,t,dt,m.person)
         return

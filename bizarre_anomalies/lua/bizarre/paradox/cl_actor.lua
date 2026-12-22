@@ -163,7 +163,7 @@ local function socket(gun,key,fallback)
     end
 end
 local function held(e,body)
-    local path=e:GetNWString('BZ.PP.Model','')
+    local path=(BZ.Paradox.weaponEcho or e:GetNWBool('BZ.PP.Cargo')) and e:GetNWString('BZ.PP.Model','') or ''
     -- ClientsideModel can be culled independently of its owner. Rebuild
     -- once when a previously valid model disappears, not every draw pass.
     if e.ppPath~=path or e.ppGun~=nil and not IsValid(e.ppGun) then
@@ -222,7 +222,7 @@ net.Receive('bz_pp_fire',function()
     local duration=net.ReadFloat()
     local serial=net.ReadUInt(16)
     local report=not reload and net.ReadString()
-    if not IsValid(e) or e:GetClass()~=BZ.Paradox.class or e:GetNWInt('BZ.PP.Serial')~=serial
+    if not BZ.Paradox.weaponEcho or not IsValid(e) or e:GetClass()~=BZ.Paradox.class or e:GetNWInt('BZ.PP.Serial')~=serial
         or e:GetNWBool('BZ.PP.Cargo') then return end
     if reload then
         e.ppReload=CurTime(); e.ppDuration=duration

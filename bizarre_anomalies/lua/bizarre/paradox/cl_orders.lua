@@ -21,11 +21,11 @@ function P.OrdersOpen() return IsValid(ring) end
 
 -- All distances are in the same design space for drawing and hit testing.
 -- Clockwise from the right. HOLD and the three MIMIC profiles share a branch.
-local sectors={6,5,4,3,1}
+local sectors={6,4,3,1}
 local modes={2,11,6,12}
 local orbit={}
 for i,id in ipairs(sectors) do
-    local angle=(i-1)*72
+    local angle=(i-1)*90
     orbit[i]={id=id,angle=angle,x=math.cos(math.rad(angle)),y=math.sin(math.rad(angle))}
 end
 local tiles={}
@@ -83,7 +83,7 @@ local function open(s,slot)
         local d=x*x+y*y
         local sector
         if d>=106^2 and d<=232^2 then
-            sector=sectors[math.floor(math.atan2(y,x)/math.rad(72)+.5)%5+1]
+            sector=sectors[math.floor(math.atan2(y,x)/math.rad(90)+.5)%4+1]
         end
         if sector~=6 then returning=false end
         if sector==6 and not returning then
@@ -190,7 +190,7 @@ local function open(s,slot)
             if active or h>0 then
                 surface.SetMaterial(tiles.focus)
                 surface.SetDrawColor(149+34*h,113+30*h,213+14*h,(active and 155 or 0)+76*h)
-                surface.DrawTexturedRectRotated(cx+ux*160*k,cy+uy*160*k,192*k,320*k,-item.angle)
+                surface.DrawTexturedRectRotated(cx+ux*160*k,cy+uy*160*k,192*k,336*k,-item.angle)
             end
             local d=165+2*h
             local px,py=d*ux,d*uy
@@ -201,7 +201,7 @@ local function open(s,slot)
                 glyph(15,211+4*h,0,17,milk)
                 if grouped then text(profile,px,py+37,103,'Mark',milk) end
             end
-            if active then glyph(14,ux*209,op==6 and -35 or uy*209,17,milk) end
+            if active then glyph(14,ux*209+uy*32,op==6 and -35 or uy*200,17,milk) end
         end
         info(x,lang)
         if loaded then
@@ -246,7 +246,7 @@ local function open(s,slot)
         -- A short release at the pointer does not delay the command.
         -- The slot pulses separately, only when its server state changes.
         s.press={x=gui.MouseX(),y=gui.MouseY(),time=RealTime(),k=k,icon=op==6 and 13 or op}
-        if op>=3 and op<=5 then
+        if op>=3 and op<=4 then
             entry.action=op; point=entry
         else send(entry,op) end
     end

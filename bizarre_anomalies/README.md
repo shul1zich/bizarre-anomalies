@@ -1,8 +1,8 @@
-# Bizarre Anomalies v0.19.2 — PARALLEL PARADOX: UI & FINAL POLISH
+# Bizarre Anomalies v0.19.3 — PARALLEL PARADOX: ADVANCED AI & SOUND DESIGN
 
 Bizarre Anomalies is a multiplayer addon for **Garry’s Mod with Z-City**. Stop time, fight for control of another player's mind in a series of skill checks, or send a double ahead while you slip away. The powers interact with Z-City’s weapons, injuries and ragdolls. This build includes both forms of SCHULTZ, TIME STOP, PARALLEL PARADOX and the server-wide Door Paradox event.
 
-**Parallel Paradox** · Aim at your double and press the middle mouse button to open the order wheel. Hover over the mask to choose HOLD, SHY, STANDARD or CURIOUS. A curious double follows a stranger and shows you their outline, even through walls, while it has a clear view of them. The wheel shows your double’s current orders, health and grenade. Update both the server and clients together.
+**Parallel Paradox** · Aim at your double and press the middle mouse button to open the order wheel. Hover over the mask to choose HOLD, SHY, STANDARD or CURIOUS. A curious double follows a stranger and shows you their outline, even through walls, while it has a clear view of them. The wheel shows your double’s current orders, health and grenade. SHY doubles run for cover and avoid the last known danger spot for a minute. The immortal pursuer opens unlocked doors. If a lock blocks its only route, listen for three knocks. Only the owner hears DIMENSIONAL SWAP. Weapon imitation and ENGAGE are temporarily disabled. You can still hand a live grenade to a regular double. Update both the server and clients together.
 
 ### Getting started
 
@@ -24,9 +24,9 @@ Bizarre Anomalies is a multiplayer addon for **Garry’s Mod with Z-City**. Stop
 
 **PARALLEL INVASION** занимает один слот. Противник под прицелом имеет приоритет. Если его нет, целью становится последний живой игрок, в которого вы попали выстрелом. Преследователь замедляется до шага Alt под взглядом жертвы. При контакте тела схлопываются. Тревожный звук слышит только цель. Повторное E на этом приёме отменяет погоню.
 
-**DEAD DOUBLE** · Нажмите СКМ на двойнике. Наведите курсор на маску **MIMIC** и сдвиньте вправо к одному из четырёх вариантов. HOLD оставляет копию на месте. По умолчанию STANDARD реагирует на оружие. SHY прячется от посторонних, а CURIOUS следует за прохожим. Пока двойник видит этого игрока, его контур виден владельцу сквозь стены. В HUNT двойник выбивает незапертую дверь и обходит запертую. Бессмертный преследователь сначала ищет обход, затем трижды стучит и срывает мешающую дверь с петель. Через СКМ можно передать ему одну осколочную или светошумовую гранату. Предмет расходуется из вашего инвентаря при передаче.
+**DEAD DOUBLE** · Нажмите СКМ на двойнике. Наведите курсор на маску **MIMIC** и сдвиньте вправо к одному из четырёх вариантов. HOLD оставляет копию на месте. По умолчанию STANDARD реагирует на оружие. SHY убегает в укрытие и минуту избегает опасного места, а CURIOUS следует за прохожим. Пока двойник видит этого игрока, его контур виден владельцу сквозь стены. В HUNT двойник выбивает незапертую дверь и обходит запертую. Бессмертный преследователь открывает незапертые двери. Перед запертой дверью он ищет обход, а в тупике трижды стучит и срывает дверь с петель. Имитация оружия и ENGAGE временно отключены. Обычной копии через СКМ можно передать одну осколочную или светошумовую гранату. Предмет расходуется из вашего инвентаря при передаче.
 
-Для бесшумного **DIMENSIONAL SWAP** и пассивного спасения **LAST CHANCE** подходят только обычные двойники. Спасение расходует одного из них, возвращает максимум HP за 2 000 мл крови и уходит на откат 300 с. Старые травмы остаются.
+Звук **DIMENSIONAL SWAP** и мягкие светлые края экрана при обмене доступны только владельцу. Для обмена и пассивного спасения **LAST CHANCE** подходят только обычные двойники. Спасение расходует одного из них, возвращает максимум HP за 2 000 мл крови и уходит на откат 300 с. Старые травмы остаются.
 
 [Управление, приказы, команды и проверка на сервере](PARALLEL_PARADOX.md)
 

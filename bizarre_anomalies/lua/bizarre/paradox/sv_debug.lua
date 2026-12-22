@@ -26,6 +26,11 @@ local function command(op)
                 math.max(0,(P.cooldown[p] or 0)-t),p.organism.blood,p:Health(),math.max(0,s.invasion-t),math.max(0,s.swap-t)))
             say('lastHit='..tostring(P.LastHit(s)))
             for i,x in pairs(s.slots) do
+                local m=x.roam
+                local panel=x.entry and 'contact' or x.yielding and 'yield' or x.front and 'approach'
+                    or x.avoid and (x.retry and 'wait' or 'bypass') or x.door and 'open' or '-'
+                say(('#%d door=%s knocks=%d memory=%.1f'):format(i,panel,x.entry and x.entry.beats or 0,
+                    m and m.danger and math.max(0,m.danger.untilTime-t) or 0))
                 say(('#%d seen=%s mimic=%s grenade=%s diving=%s diveCD=%.1f kickCD=%.1f'):format(i,
                     tostring(x.seen),(P.profiles[x.mode] or '-')..'/'..(x.roam and x.roam.react or '-')..'/'..(x.entry and 'door' or x.laugh and 'laugh' or x.avoid and 'detour' or '-'),x.grenade and x.grenade.class or '-',
                     tostring(x.dive~=nil),math.max(0,(x.diveAt or 0)-t),math.max(0,(x.kickAt or 0)-t)))

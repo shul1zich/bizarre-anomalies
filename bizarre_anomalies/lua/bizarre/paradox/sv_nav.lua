@@ -65,6 +65,7 @@ end
 -- Only inspect the next segment of an active follower. Leave moving
 -- doors, scripted locks and doors owned by an anomaly alone.
 include('bizarre/paradox/sv_passage.lua')
+local probe=Vector(9,9,13)
 local function ahead(x,t,blockedGoal)
     if x.entry or x.kick or t<(x.inspect or 0) or P.traces<1 or x.carry or x.warn then return end
     x.inspect=t+.21
@@ -86,13 +87,38 @@ local function ahead(x,t,blockedGoal)
     local dir=delta:Length2D()>5 and delta:GetNormalized() or e:GetForward()
     local src=e:WorldSpaceCenter()
     P.traces=P.traces-1
-    local tr=util.TraceLine({start=src,endpos=src+dir*78,mask=MASK_SHOT,filter=e})
+    local tr=util.TraceLine({start=src,endpos=src+dir*78,mask=MASK_SHOT,filter=P.PanelFilter(x)})
+    -- A centre ray can miss a partially swung leaf at a narrow frame.
+    if not tr.Hit and P.traces>0 and (blockedGoal or x.inv or x.order==P.O.HUNT) then
+        P.traces=P.traces-1
+        local edge=util.TraceHull({start=src,endpos=src+dir*67,mins=-probe,maxs=probe,
+            mask=MASK_SHOT,filter=P.PanelFilter(x)})
+        if edge.Hit and not edge.StartSolid then
+            tr=edge
+            if IsValid(tr.Entity) and tr.Entity:GetClass()=='prop_door_rotating' then
+                tr.HitPos=tr.Entity:NearestPoint(tr.HitPos)
+            end
+        end
+    end
     if not blockedGoal and tr.Entity==x.avoid and IsValid(x.avoid) then return end
     return P.Obstacle(x,tr,t,blockedGoal or x.finish,blockedGoal~=nil)
 end
 function P.Travel(x,goal,t,dt,desired,stopAt,look)
     local e=x.e
+    if (x.panel or x.door or x.avoid or x.yielding) and P.YieldDoor(x,t) then return false end
     local pos=e:GetPos()
+    local f=x.front
+    if f then
+        if not IsValid(f.door) or f.door:GetNoDraw() or goal:DistToSqr(f.goal)>180^2 then
+            x.front=nil; P.ClearPath(x)
+        elseif (pos-f.point):Length2D()<18 and math.abs(pos.z-f.point.z)<26 then
+            x.front=nil; P.ClearPath(x)
+            x.inspect=0
+            if ahead(x,t,f.hit) then return false end
+        else
+            goal=f.point; stopAt=10
+        end
+    end
     local delta=goal-pos
     local tolerance=math.max(stopAt,10)
     if delta:Length2D()<=tolerance+2 and math.abs(delta.z)<26 then
@@ -111,6 +137,8 @@ function P.Travel(x,goal,t,dt,desired,stopAt,look)
     -- Walking up a switchback can take us farther from the target.
     if x.drive and not e.loco:IsUsingLadder() and x.progress and t>=x.progress then
         if pos:DistToSqr(x.sample)<9^2 then
+            x.inspect=0
+            if ahead(x,t,goal) then return false end
             failed(x,t)
             return false
         end
@@ -128,7 +156,7 @@ function P.Travel(x,goal,t,dt,desired,stopAt,look)
         P.paths=P.paths-1
         local dest=areaAt(goal)
         if not dest or (dest-goal):Length2D()>math.max(18,stopAt) then
-            failed(x,t)
+            if not P.FindPanel(x,path,goal,t) then x.front=nil; failed(x,t) end
             return false
         end
         if (pos-dest):Length2D()<=tolerance+2 and math.abs(pos.z-dest.z)<22 then
@@ -137,11 +165,13 @@ function P.Travel(x,goal,t,dt,desired,stopAt,look)
         end
         path:SetGoalTolerance(tolerance)
         if not P.Route(x,path,dest) then
-            -- A nav blocker on the closed door can prevent a complete
-            -- route. Probe only the immediate approach, never walk a partial.
+            -- Probe at contact first, then plan a separate approach.
             local avoiding=x.avoid
+            x.inspect=0
             ahead(x,t,dest)
-            if x.entry or x.avoid~=avoiding then return false end
+            if x.entry or x.avoid~=avoiding or x.yielding or x.inv and x.door then return false end
+            if P.FindPanel(x,path,dest,t) then return false end
+            x.front=nil
             failed(x,t)
             return false
         end

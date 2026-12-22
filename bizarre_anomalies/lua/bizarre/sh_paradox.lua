@@ -11,6 +11,8 @@ BZ.Config.ParallelParadox={
 }
 P.C=BZ.Config.ParallelParadox
 P.names={'PARALLEL INVASION','DEAD DOUBLE','DIMENSIONAL SWAP'}
+-- Retain order IDs for protocol compatibility while imitation is suspended.
+P.weaponEcho=false
 P.orders={'FOLLOW','HOLD','MOVE','HUNT','ENGAGE','MIMIC'}
 P.dismiss,P.replace,P.frag,P.flash=7,8,9,10
 P.standard,P.shy,P.curious=1,2,3
@@ -106,6 +108,7 @@ if SERVER then
     function actor:Initialize()
         self:SetCollisionBounds(P.mins,P.maxs)
         self:SetLagCompensated(true)
+        self:SetCustomCollisionCheck(true)
         self.loco:SetDesiredSpeed(0)
         self.loco:SetAcceleration(810)
         self.loco:SetDeceleration(930)
@@ -118,7 +121,13 @@ if SERVER then
     function actor:RunBehaviour()
         while IsValid(self) do
             local x=self.BZParallel
-            if x and x.drive and not x.frozen then P.Drive(x,CurTime()) end
+            if x and not x.frozen then
+                if x.retreat and not BZ.TimeStop.world and not BZ.Mandom.TemporalBusy() then
+                    if CurTime()<x.backUntil and self:GetPos():DistToSqr(x.retreat)>6^2 then
+                        self.loco:Approach(x.retreat,1)
+                    else x.retreat=nil; self.loco:SetDesiredSpeed(0) end
+                elseif x.drive then P.Drive(x,CurTime()) end
+            end
             coroutine.yield()
         end
     end

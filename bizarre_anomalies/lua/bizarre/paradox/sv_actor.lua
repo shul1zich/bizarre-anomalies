@@ -148,6 +148,7 @@ function P.Destroy(x,why)
     if not x or x.dead then return end
     local s,e=x.s,x.e
     cancel(x)
+    P.Quiet(x)
     x.dead=true
     if s.slots[x.slot]==x then s.slots[x.slot]=nil end
     if s.hunter==x then s.hunter=nil; P.Proximity(CurTime(),true) end
@@ -280,7 +281,7 @@ local function fuse(x,t,dt,body)
         P.Rest(x,dt,offset:Angle().y)
     else P.Chase(x,target,t,dt) end
 end
-local paused={'identity','escape','reload','nextShot','duck','glance','up','kickAt','diveAt'}
+local paused={'talkAt','identity','escape','reload','nextShot','duck','glance','up','kickAt','diveAt'}
 function P.Update(x,t)
     local s,e,target=x.s,x.e,x.target
     if not IsValid(e) then P.Destroy(x,'lost'); return end
@@ -294,9 +295,17 @@ function P.Update(x,t)
         end
         x.kick=nil; x.transition=nil; x.entry=nil
         if x.laugh then x.laugh.ends=x.laugh.ends+elapsed end
+        local m=x.roam
+        if m and m.danger then
+            m.danger.untilTime=m.danger.untilTime+elapsed
+            if m.seen then m.seen=m.seen+elapsed end
+            if m.arrive then m.arrive=m.arrive+elapsed end
+            if m.hide then m.hide=m.hide+elapsed end
+        end
         for _,k in ipairs(paused) do if x[k] then x[k]=x[k]+elapsed end end
         if not x.frozen then
             if x.scout then x.scout=nil; x.roam.visible=false; x.roam.scan=0 end
+            P.Quiet(x); x.retreat=nil; x.yielding=nil
             x.frozen=true; cancel(x); P.ClearPath(x)
             e.loco:SetVelocity(vector_origin); e:SetPlaybackRate(0); s.dirty=true
         end
@@ -310,14 +319,16 @@ function P.Update(x,t)
         if x.inv then P.Destroy(x,'expired'); return end
         P.Retarget(x,nil); target=nil
     end
-    if x.dive then P.StepDive(x,t); return end
+    if x.dive then P.Quiet(x); P.StepDive(x,t); return end
     local dt=math.min(.1,elapsed)
     if x.rising then
         if t<x.rising then P.Rest(x,dt,nil,nil,true); return end
         x.rising=nil; x.low=nil; e:SetNetVar('BZ.PP.Down',false)
     end
-    if target and (P.Protected(target) or P.Protected(s.p)) then x.kick=nil; x.laugh=nil; x.entry=nil; cancel(x); P.Rest(x,dt); return end
+    if target and (P.Protected(target) or P.Protected(s.p)) then P.Quiet(x); x.kick=nil; x.laugh=nil; x.entry=nil; cancel(x); P.Rest(x,dt); return end
+    if x.yielding and P.YieldDoor(x,t) then return end
     P.StepKick(x,t)
+    P.Chatter(x,t)
     if x.laugh then
         if t<x.laugh.ends then
             local body=IsValid(x.laugh.body) and x.laugh.body or BZ.Body(target)

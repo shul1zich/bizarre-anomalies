@@ -4,6 +4,7 @@ local id='BZ.Parallel'
 for _,v in ipairs({'state','cycle','fx','order','reveal','fire','proximity'}) do util.AddNetworkString('bz_pp_'..v) end
 include('bizarre/paradox/sv_space.lua')
 include('bizarre/paradox/sv_nav.lua')
+include('bizarre/paradox/sv_voice.lua')
 include('bizarre/paradox/sv_motion.lua')
 include('bizarre/paradox/sv_orders.lua')
 include('bizarre/paradox/sv_pursuit.lua')
@@ -159,6 +160,7 @@ net.Receive('bz_pp_order',function(bits,p)
     local x=s.slots[slot]
     if not x or x.dead or x.serial~=serial or not IsValid(x.e) or x.e:EntIndex()~=idx then return end
     local ok,reason
+    if action==P.O.ENGAGE and not P.weaponEcho then return end
     if action==P.dismiss then
         clearInput(s)
         P.Destroy(x,'dismiss')
@@ -241,7 +243,7 @@ local function visibility(p)
         if IsValid(x.e) and not p:TestPVS(x.e) then AddOriginToPVS(x.e:WorldSpaceCenter()) end
     end
 end
-local events={Tick=tick,KeyPress=press,PlayerUse=nativeUse,SetupPlayerVisibility=visibility,HomigradDamage=P.Confirm}
+local events={ShouldCollide=P.DoorCollision,Tick=tick,KeyPress=press,PlayerUse=nativeUse,SetupPlayerVisibility=visibility,HomigradDamage=P.Confirm}
 local function bind(enable)
     if enable and not BZ.Damage.Acquire('paradox',P.Intercept) then return false end
     for name,fn in pairs(events) do

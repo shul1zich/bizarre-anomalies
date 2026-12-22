@@ -64,29 +64,48 @@ local function lightning(a,b,phase,gain,light)
         render.EndBeam()
     end
 end
-function P.Fold(origin,t,seed,after,light)
+function P.Fold(origin,t,seed,after,light,frameAxes)
     if frame~=FrameNumber() then frame=FrameNumber(); remaining=66; arcs=6 end
     if remaining<=0 then return end
     if not sponge then build() end
-    local pull=ease((t-.18)/.82)
+    local pull=ease((t-.14)/.86)
+    local axis=frameAxes and frameAxes.axis
+    -- First split the two silhouettes into parallel facets, then wind
+    -- their streams in opposite directions and stretch along the crease.
     local near=EyePos():DistToSqr(origin)<720^2
     local count=math.min(remaining,after and 16 or near and 32 or 12)
     local blend=render.GetBlend()
     local last
-    local pulse=not after and math.max(0,1-math.abs((t-.2)*4%1-.5)*4) or 0
-    local step=math.floor((t-.2)*4)
+    local step=t<.345 and 0 or t<.742 and 1 or 2
+    local beat=step==0 and .16 or step==1 and .52 or .95
+    local pulse=not after and ease(1-abs(t-beat)/.115) or 0
     for i=1,count do
         local phase=i*2.39996+seed*.61
         local f=.5+.5*sin(i*91+seed)
         local k=after and (1-t)^2 or ease((t-f*.2)*5)*(1-pull*.89)
         if k>.015 then
             local a=phase+(i%3==0 and -1 or 1)*(after and t*1.6 or t*2.5+pull*3.1)
-            local r=after and 3+(1-(1-t)^4)*(12+f*35) or (28+f*38)*(1-pull)
-            local p=origin+Vector(cos(a)*r,sin(a)*r,sin(phase*4.3+t*2.4)*r*.85)
+            local p
+            if axis then
+                local side=i%2==0 and 1 or -1
+                local depth=sin(phase*4.3)
+                local u=ease((t-.12*f)/(.98-.12*f))
+                local spin=side*(u*5.7+depth*.7)
+                local across,vertical=sin(phase)*13,depth*39
+                local strand=side*(frameAxes.width*(1-u)+sin(u*math.pi)*depth*10)
+                p=origin+axis*strand+
+                    frameAxes.across*((across*cos(spin)-vertical*sin(spin))*(1-u))+
+                    frameAxes.rise*((vertical*cos(spin)+across*sin(spin))*(1-u))
+            else
+                local ring=sin(math.pi*ease(t*1.42))*(1-t)
+                local r=after and (1-t)*2+ring*(9+f*21) or (28+f*38)*(1-pull)
+                p=origin+Vector(cos(a)*r,sin(a)*r,sin(phase*4.3+t*2.4)*r*.63)
+            end
             local scale=(3.1+5*f)*k
             local m=Matrix()
             m:Translate(p); m:Rotate(Angle(a*41,phase*89-t*135,a*33))
-            m:Scale(Vector(scale,scale,scale))
+            local stretch=after and (1-t)*.65 or sin(pull*math.pi)*.86
+            m:Scale(Vector(scale*(1+stretch),scale*(1-stretch*.66),scale))
             render.SetMaterial(stone)
             render.SetBlend(blend*math.min(1,k*3))
             cam.PushModelMatrix(m)
@@ -118,10 +137,10 @@ local function warp(x,y,r,amount)
     local w,h=ScrW(),ScrH()
     local function point(i,j)
         local u,v=i/9-1,j/9-1
-        local f=math.max(0,1-u*u-v*v)^3*amount
+        local f=math.max(0,1-u*u-v*v)^2*amount
         mesh.Position(Vector(x+u*r,y+v*r,0))
-        mesh.TexCoord(0,math.Clamp((x+r*(u-(u*.65+v*.31)*f))/w,0,1),
-            math.Clamp((y+r*(v-(v*.65-u*.31)*f))/h,0,1))
+        mesh.TexCoord(0,math.Clamp((x+r*(u+(u*.81-v*.45)*f))/w,0,1),
+            math.Clamp((y+r*(v+(v*.81+u*.45)*f))/h,0,1))
         mesh.AdvanceVertex()
     end
     render.SetMaterial(screen)
@@ -132,15 +151,15 @@ local function warp(x,y,r,amount)
     mesh.End()
 end
 function P.ScreenFold(fx)
-    local best,center,age,power
+    local best,center,power
     local now,eye=CurTime(),EyePos()
     for _,a in ipairs(fx) do
         if a.merge or a.fusion then
             local t=now-a.start-(a.fusion and a.span or 0)
-            if t>-.22 and t<.34 then
+            if t>-.55 and t<.34 then
                 local pos=a.center or a.pos+Vector(0,0,35)
                 local d=pos:Distance(eye)
-                local strength=(1-ease((d-85)/500))*ease((t+.22)/.22)*(1-ease(t/.34))
+                local strength=(1-ease((d-85)/500))*ease((t+.55)/.55)*(1-ease(math.max(0,t)/.34))
                 if strength>(power or .01) and (pos-eye):Dot(EyeAngles():Forward())>0 then
                     if now>=(a.checkSight or 0) then
                         local ray=util.TraceLine({start=eye,endpos=pos,mask=MASK_SHOT,
@@ -148,7 +167,7 @@ function P.ScreenFold(fx)
                         a.exposed=not ray.Hit and not ray.StartSolid
                         a.checkSight=now+.06
                     end
-                    if a.exposed then best,center,age,power=d,pos,t,strength end
+                    if a.exposed then best,center,power=d,pos,strength end
                 end
             end
         end
@@ -160,13 +179,5 @@ function P.ScreenFold(fx)
     if not p.visible or p.x< -r or p.y< -r or p.x>w+r or p.y>h+r then return end
     cam.Start2D()
     warp(p.x,p.y,r,power)
-    if age>=0 and age<.145 then
-        -- dst*(1-a) + (1-dst)*a, a brief partial negative without whiteout.
-        local a=power*(1-ease(age/.145))*211
-        render.OverrideBlend(true,BLEND_ONE_MINUS_DST_COLOR,BLEND_ONE_MINUS_SRC_COLOR,BLENDFUNC_ADD)
-        surface.SetDrawColor(a*.89,a*.71,a,255)
-        surface.DrawRect(0,0,w,h)
-        render.OverrideBlend(false)
-    end
     cam.End2D()
 end

@@ -58,11 +58,14 @@ local function bend(a,ent,side)
             local m=c and b:GetBoneMatrix(i)
             if m then
                 local v=m:GetTranslation()
-                local theta=(v.z-a.center.z)*.083+side*(4.9*t+c.phase*c.lead*4)
+                local theta=(v.z-a.center.z)*.064+side*(5.6*fold+c.phase*c.lead*4)
                 local k=smooth((t*(1+c.lead)-.06)/.92)
-                local r=side*(2.5+c.lead*19)*fold*(1-close)
-                local drift=Vector(math.cos(theta)*r,math.sin(theta)*r,math.sin(theta*2)*r*.58)
-                m:SetTranslation(LerpVector(k,v,a.center)+drift)
+                -- Wind opposite halves around the body-to-body axis.
+                -- Phase varies continuously from ankles to shoulders.
+                local r=side*(3+c.lead*18)*fold*(1-close)
+                local drift=a.across*(math.cos(theta)*r)+a.rise*(math.sin(theta)*r)
+                local bend=math.sin(k*math.pi)*side
+                m:SetTranslation(LerpVector(k,v,a.center)+drift+a.axis*(bend*c.phase*c.lead*11))
                 local size=1-.96*close
                 m:Scale(Vector(size,size*(1-k*c.lead),size))
                 b:SetBoneMatrix(i,m)
@@ -102,7 +105,10 @@ local function finish()
     for i=#fx,1,-1 do
         local a=fx[i]
         local age=t-a.start
-        local done=age>=a.span or IsValid(a.owner) and not a.owner:Alive()
+        -- Keep the compressed bones until the authoritative merge packet
+        -- (one scheduler step plus replication), never predict a death.
+        local grace=a.fusion and .16 or 0
+        local done=age>=a.span+grace or IsValid(a.owner) and not a.owner:Alive()
         if not a.e then
             local e=Entity(a.index)
             if IsValid(e) and e:GetClass()==P.class and e:GetNWInt('BZ.PP.Serial')==a.serial then a.e=e end
@@ -118,10 +124,22 @@ local function finish()
         if a.tied then
             local e=a.e
             if IsValid(e) and e:GetNWFloat('BZ.PP.Fuse',0)>0 then
-                a.start=e:GetNWFloat('BZ.PP.Fuse')-a.span
+                if not a.locked then a.start=e:GetNWFloat('BZ.PP.Fuse')-a.span; a.locked=true end
                 a.pos=e:GetPos()
                 if a.fusion and IsValid(a.body) then
-                    a.center=(e:WorldSpaceCenter()+a.body:WorldSpaceCenter())*.5
+                    local left,right=e:WorldSpaceCenter(),a.body:WorldSpaceCenter()
+                    a.center=(left+right)*.5
+                    if not a.axis then
+                        -- Anchor the frame once. When the two hulls overlap,
+                        -- normalising their separation each frame would flip it.
+                        local delta=right-left
+                        a.axis=delta:Length()>1 and delta:GetNormalized() or Vector(1,0,0)
+                        local pole=math.abs(a.axis.z)>.94 and Vector(0,1,0) or Vector(0,0,1)
+                        a.across=Vector(a.axis.y*pole.z-a.axis.z*pole.y,-a.axis.x*pole.z,a.axis.x*pole.y):GetNormalized()
+                        a.rise=pole-a.axis*a.axis:Dot(pole)
+                        a.rise=a.rise:GetNormalized()
+                        a.width=math.Clamp(delta:Length()*.5,12,34)
+                    end
                     bend(a,e,1); bend(a,a.body,-1)
                 end
             elseif age>.18 or a.center then done=true end
@@ -174,7 +192,7 @@ local ivory=Color(175,106,244)
 local function seam(origin,k,after)
     local axis=EyeAngles():Right()
     local rise=after and (1-k)^2 or smooth((k-.09)/.73)
-    local aperture=after and .12+.65*smooth(k) or 1-smooth((k-.44)/.56)
+    local aperture=after and (.06+.28*math.sin(math.pi*smooth(k*1.6)))*(1-k) or 1-smooth((k-.44)/.56)
     if rise<=0 then return end
     local width=after and 1.8 or 4.5
     local near=EyePos():DistToSqr(origin)<660^2
@@ -195,7 +213,7 @@ local function seam(origin,k,after)
     end
     -- Anamorphic glint at the intersection. No world light or screen flash.
     ivory.a=206*rise
-    render.DrawSprite(origin,74*rise+7,7*rise+1,ivory)
+    render.DrawSprite(origin,(after and 78 or 43)*rise+5,4*rise+1,ivory)
     render.DrawSprite(origin,8*rise+1,18+84*aperture,ivory)
 end
 local function shade(a,k)
@@ -219,7 +237,7 @@ local function renderFX(depth,sky,sky3d)
     local updated=false
     for _,a in ipairs(fx) do
         if not a.warning and EyePos():DistToSqr(a.pos)<2400^2 then
-            local k=math.Clamp((t-a.start)/a.span,0,1)
+            local k=math.Clamp((t-a.start)/a.span,0,a.fusion and .999 or 1)
             if a.fall then k=smooth((k-.38)/.62) end
             local origin=a.fall and IsValid(a.body) and a.body:WorldSpaceCenter() or a.center or a.pos+up
             if k>0 and k<1 and (origin-EyePos()):Dot(EyeAngles():Forward())>-85 then
@@ -244,7 +262,7 @@ local function renderFX(depth,sky,sky3d)
                 elseif a.fusion then
                     if k<.92 then split(a,k) end
                     shade(a,k)
-                    P.Fold(origin,k,a.serial,false,light)
+                    P.Fold(origin,k,a.serial,false,light,a)
                     seam(origin,k,false)
                 else
                     split(a,k)
@@ -287,7 +305,9 @@ function P.Effect(kind,owner,index,body,pos,model,serial)
     local e=Entity(index)
     if cue then
         local path='bizarre_anomalies/paradox/'..cue..'.wav'
-        if a.tied and IsValid(e) and e:GetClass()==P.class and e:GetNWInt('BZ.PP.Serial')==serial then a.patch=CreateSound(e,path) end
+        if a.tied and IsValid(e) and e:GetClass()==P.class and e:GetNWInt('BZ.PP.Serial')==serial then
+            a.patch=CreateSound(e,path)
+        end
         if a.patch then a.patch:PlayEx(.76,100) else sound.Play(path,pos+up,78,100,.66) end
     end
     if #fx==0 then
