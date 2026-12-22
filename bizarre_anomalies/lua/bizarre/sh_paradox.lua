@@ -3,15 +3,16 @@ local P={owners={}}
 BZ.Paradox=P
 BZ.Config.ParallelParadox={
     lastChance={cooldown=300,blood=2000},targetRange=2400,aimRadius=44,aimSlack=2.4,
-    invasion={cd=45,fusion=.7,pull=42},
-    double={hp=60,warning=.48,radius=94,grenade='ent_hg_grenade_m67'},
+    invasion={cd=45,fusion=.7,pull=42,sight=2400,observe=.12,hysteresis=.30,
+        warningRange=1400,warningSound='bizarre_anomalies/paradox/pursuit.wav'},
+    double={hp=60,warning=.48,kickCD=5,diveMin=12,diveMax=15,diveDistance=225},
     swap={cd=8,identity=2.5},
     fall=2.25,mark=2,step=.08,pathBudget=3,traceBudget=96,refresh=.55,retry=1.6
 }
 P.C=BZ.Config.ParallelParadox
 P.names={'PARALLEL INVASION','DEAD DOUBLE','DIMENSIONAL SWAP'}
 P.orders={'FOLLOW','HOLD','MOVE','HUNT','ENGAGE','MIMIC'}
-P.dismiss,P.replace=7,8
+P.dismiss,P.replace,P.frag,P.flash=7,8,9,10
 P.events={birth=1,fall=2,warning=3,fusion=4,breakup=5,explode=6,merge=7,dismiss=8}
 P.sounds={'rift','dissolve','warning','fusion','breakup',nil,'collapse','dissolve'}
 -- Shared prediction only during the latch. Leave aiming and the trigger alone.
@@ -34,7 +35,8 @@ function P.Select(slots,src,dir,all)
     for i=1,2 do
         local x=slots[i]
         if x and (all or not x.inv) and IsValid(x.e) then
-            local foot=x.e:GetPos()
+            local rag=x.e:GetNWEntity('BZ.PP.Dive')
+            local foot=IsValid(rag) and rag:GetPos() or x.e:GetPos()
             local dist=math.sqrt((src.x-foot.x)^2+(src.y-foot.y)^2)
             local z=math.Clamp(src.z+dir.z*dist/math.max(.001,dir:Length2D()),foot.z+7,foot.z+66)
             local delta=Vector(foot.x,foot.y,z)-src
@@ -59,7 +61,7 @@ if SERVER then
         self.loco:SetDesiredSpeed(0)
         self.loco:SetAcceleration(810)
         self.loco:SetDeceleration(930)
-        self.loco:SetStepHeight(20)
+        self.loco:SetStepHeight(23)
         self.loco:SetDeathDropHeight(80)
         self.loco:SetMaxYawRate(225)
         self.loco:SetJumpGapsAllowed(false)
@@ -74,7 +76,7 @@ if SERVER then
     end
     function actor:BodyUpdate()
         local x=self.BZParallel
-        if not x or x.frozen then return end
+        if not x or x.frozen or x.dive then return end
         P.Animate(x)
         self:FrameAdvance()
     end

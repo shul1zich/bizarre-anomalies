@@ -1,6 +1,6 @@
 local P,S=BZ.Paradox,BZ.Schultz
 local C=P.C
-local function match(e,p)
+function P.CopyAppearance(e,p)
     e:SetSkin(p:GetSkin())
     e:SetMaterial(p:GetMaterial()); e:SetColor(p:GetColor())
     e:SetModelScale(p:GetModelScale(),0)
@@ -45,13 +45,17 @@ function P.Spawn(s,slot,target,t,invasion,replace)
         e:SetModel(original:GetModel()); e:SetPos(pos); e:SetAngles(Angle(0,yaw,0))
         e:Spawn()
         if not IsValid(e) then return end
-        match(e,original)
+        P.CopyAppearance(e,original)
         -- NextBot expects positive engine health. Damage to a pursuer is vetoed.
         e:SetMaxHealth(C.double.hp); e:SetHealth(C.double.hp)
         e:SetNWEntity('BZ.PP.Master',s.p)
         e:SetNWInt('BZ.PP.Slot',slot)
         e:SetNWInt('BZ.PP.Serial',serial)
-        x.speed=invasion and original:GetSlowWalkSpeed() or original:GetRunSpeed()
+        x.speed=invasion and original:GetWalkSpeed() or original:GetRunSpeed()
+        if invasion then
+            e:SetNWBool('BZ.PP.Immortal',true)
+            e:SetNWEntity('BZ.PP.Prey',target)
+        end
         x.order=invasion and 0 or target and P.O.HUNT or P.O.MIMIC
         P.Dress(x); P.Rest(x,0,yaw)
     end)
@@ -65,24 +69,12 @@ function P.Spawn(s,slot,target,t,invasion,replace)
     if replace then P.Destroy(replace,'replace') end
     s.slots[slot]=x; e.BZParallel=x
     if invasion then s.hunter=x; s.invasion=t+C.invasion.cd else s.focus=slot end
+    e:SetNWBool('BZ.PP.Grin',x.order==P.O.HUNT)
     P.FX('birth',x,BZ.Body(original))
     return x
 end
-local function blast(p,pos)
-    local e=ents.Create(C.double.grenade)
-    if not IsValid(e) then return end
-    e:SetPos(pos); e:SetOwner(p); e.owner=p; e.shouldBoom=true
-    e:Spawn()
-    if not e.Explode then e:Remove(); return end
-    e:SetNoDraw(true); e:SetSolid(SOLID_NONE); e:SetMoveType(MOVETYPE_NONE)
-    e.timer=CurTime()-(e.timeToBoom or 0)
-    e.PoopBomb=function() return false end
-    e:Explode()
-    if IsValid(e) and not e.Exploded then e:Remove() end
-end
-
 -- Debris only, no owner reference, organism, inventory or corpse rewards.
-local function poseRag(e,rag,velocity)
+function P.PoseRag(e,rag,velocity)
     -- SetupBones is client-only. Use the cached server matrices, discarding
     -- missing or stale (including v49 zero-column) transforms as a group.
     local parts={}
@@ -113,10 +105,10 @@ local function fall(x,t)
     rag:Spawn()
     if not IsValid(rag) then return end
     rag:SetCollisionGroup(COLLISION_GROUP_DEBRIS)
-    match(rag,e)
+    P.CopyAppearance(rag,e)
     rag:SetRenderMode(RENDERMODE_TRANSALPHA)
     rag:SetNWFloat('BZ.PP.Fall',t)
-    poseRag(e,rag,x.velocity or vector_origin)
+    P.PoseRag(e,rag,x.velocity or vector_origin)
     P.FX('fall',x,rag)
     return true
 end
@@ -158,7 +150,21 @@ function P.Destroy(x,why)
     cancel(x)
     x.dead=true
     if s.slots[x.slot]==x then s.slots[x.slot]=nil end
-    if s.hunter==x then s.hunter=nil end
+    if s.hunter==x then s.hunter=nil; P.Proximity(CurTime(),true) end
+    x.grenade=nil
+    if x.dive then
+        local rag=x.dive.rag
+        if why=='broken' and IsValid(rag) then
+            local old=s.debris[x.slot]
+            if IsValid(old) then s.falls[old]=nil; old:Remove() end
+            if x.dive.cb then rag:RemoveCallback('PhysicsCollide',x.dive.cb) end
+            rag.BZParallel=nil
+            s.debris[x.slot]=rag; s.falls[rag]=CurTime()+C.fall
+            rag:SetCollisionGroup(COLLISION_GROUP_DEBRIS); rag:SetRenderMode(RENDERMODE_TRANSALPHA)
+            rag:SetNWFloat('BZ.PP.Fall',CurTime())
+            P.FX('fall',x,rag); x.dive=nil; why='spent'
+        else P.EndDive(x) end
+    end
     if s.focus==x.slot then
         local other=3-x.slot
         s.focus=s.slots[other] and not s.slots[other].inv and other or nil
@@ -194,20 +200,21 @@ function P.Broken(x,d)
     P.Destroy(x,'broken')
 end
 function P.Hurt(x,d)
-    if x.dead or x.inv or d:GetDamage()<=0 then return end
+    if x.dead or d:GetDamage()<=0 then return end
+    if x.inv then P.Spark(x,d); return end
     x.hp=math.max(0,x.hp-d:GetDamage())
     if x.hp<=0 then P.Broken(x,d); return end
     x.e:SetHealth(math.ceil(x.hp))
     x.s.dirty=true
 end
 local inset=Vector(3,3,3)
-local function near(e,b,limit,target,merge)
+local function near(e,b,limit,target)
     local p=e:NearestPoint(b:WorldSpaceCenter())
     local q=b:NearestPoint(p)
     if p:DistToSqr(q)>limit*limit then return false end
     local ray={start=e:WorldSpaceCenter(),endpos=b:WorldSpaceCenter(),filter={e,b,target},mask=MASK_SHOT}
-    if merge then ray.mins=-inset; ray.maxs=inset end
-    local tr=merge and util.TraceHull(ray) or util.TraceLine(ray)
+    ray.mins=-inset; ray.maxs=inset
+    local tr=util.TraceHull(ray)
     return not tr.Hit and not tr.StartSolid
 end
 local function fuse(x,t,dt,body)
@@ -216,7 +223,7 @@ local function fuse(x,t,dt,body)
     if target:InVehicle() or pulls[target] and pulls[target]~=x then
         cancel(x); P.Rest(x,dt); return
     end
-    if not near(e,body,x.warn and C.invasion.pull+26 or C.invasion.pull,target,true) then
+    if not near(e,body,x.warn and C.invasion.pull+26 or C.invasion.pull,target) then
         cancel(x); P.Chase(x,target,t,dt); return
     end
     if not x.warn then
@@ -256,21 +263,7 @@ local function fuse(x,t,dt,body)
         P.Rest(x,dt,offset:Angle().y)
     else P.Chase(x,target,t,dt) end
 end
-local function hunt(x,t,dt,b)
-    if not x.warn and not near(x.e,b,C.double.radius,x.target) then P.Chase(x,x.target,t,dt); return end
-    if not x.warn then
-        x.warn=t+C.double.warning; x.s.dirty=true
-        x.e:SetNWFloat('BZ.PP.Fuse',x.warn)
-        P.Rest(x,dt)
-        P.FX('warning',x,b)
-    elseif t>=x.warn then
-        local pos=x.e:WorldSpaceCenter()
-        P.FX('explode',x)
-        P.Destroy(x,'spent')
-        blast(x.s.p,pos)
-    end
-end
-local paused={'identity','escape','reload','nextShot','duck','glance','up'}
+local paused={'identity','escape','reload','nextShot','duck','glance','up','kickAt','diveAt'}
 function P.Update(x,t)
     local s,e,target=x.s,x.e,x.target
     if not IsValid(e) then P.Destroy(x,'lost'); return end
@@ -278,6 +271,11 @@ function P.Update(x,t)
     local elapsed=math.max(0,t-x.last)
     x.last=t
     if BZ.TimeStop.world or BZ.Mandom.TemporalBusy() then
+        if x.dive then
+            local d=x.dive
+            d.release=d.release+elapsed; d.stand=d.stand+elapsed; d.expiry=d.expiry+elapsed
+        end
+        x.kick=nil; x.transition=nil
         for _,k in ipairs(paused) do if x[k] then x[k]=x[k]+elapsed end end
         if not x.frozen then
             x.frozen=true; cancel(x); P.ClearPath(x)
@@ -293,13 +291,20 @@ function P.Update(x,t)
         if x.inv then P.Destroy(x,'expired'); return end
         P.Retarget(x,nil); target=nil
     end
+    if x.dive then P.StepDive(x,t); return end
     local dt=math.min(.1,elapsed)
-    if target and (P.Protected(target) or P.Protected(s.p)) then cancel(x); P.Rest(x,dt); return end
+    if x.rising then
+        if t<x.rising then P.Rest(x,dt,nil,nil,true); return end
+        x.rising=nil; x.low=nil; e:SetNetVar('BZ.PP.Down',false)
+    end
+    if target and (P.Protected(target) or P.Protected(s.p)) then x.kick=nil; cancel(x); P.Rest(x,dt); return end
+    P.StepKick(x,t)
     if not x.inv and x.order~=P.O.HUNT then P.Behave(x,t,dt); return end
     if t>=(x.visual or 0) then P.Dress(x); x.visual=t+.25 end
     local b=BZ.Body(target)
     if x.inv then
-        x.speed=target:GetSlowWalkSpeed()
+        P.Watch(x,t)
         fuse(x,t,dt,b)
-    else hunt(x,t,dt,b) end
+        if not x.dead then P.Look(x,x.eyes) end
+    else P.Hunt(x,t,dt,b) end
 end

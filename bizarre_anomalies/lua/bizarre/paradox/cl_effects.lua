@@ -1,3 +1,4 @@
+include('bizarre/paradox/cl_fold.lua')
 local P=BZ.Paradox
 local id='BZ.Parallel.FX'
 local fx={}
@@ -21,12 +22,14 @@ local function free(a)
 end
 local function unbind()
     if #fx==0 then
+        hook.Remove('RenderScreenspaceEffects',id)
         hook.Remove('PostDrawTranslucentRenderables',id)
         hook.Remove('SetupMove',id)
         hook.Remove('Think',id)
     end
 end
 function P.ClearFX(owner)
+    if not owner then P.FreeFold() end
     for i=#fx,1,-1 do
         if not owner or fx[i].owner==owner then free(table.remove(fx,i)) end
     end
@@ -167,7 +170,7 @@ local function split(a,k)
 end
 -- Two opposed folds thread the meshes together. Their projected widths
 -- die out at each end. The afterimage is only a thinning crease in space.
-local ivory=Color(255,249,245)
+local ivory=Color(175,106,244)
 local function seam(origin,k,after)
     local axis=EyeAngles():Right()
     local rise=after and (1-k)^2 or smooth((k-.09)/.73)
@@ -195,16 +198,19 @@ local function seam(origin,k,after)
     render.DrawSprite(origin,74*rise+7,7*rise+1,ivory)
     render.DrawSprite(origin,8*rise+1,18+84*aperture,ivory)
 end
-local function whitening(a,k)
+local function shade(a,k)
     if not a.center then return end
     local gain=smooth((k-.23)/.6)*(1-smooth((k-.91)/.09))
     if gain<=0 then return end
     local old=render.GetBlend()
     render.MaterialOverride(ink)
-    render.SetBlend(.87*gain)
+    local r,g,b=render.GetColorModulation()
+    render.SetColorModulation(.11,.027,.21)
+    render.SetBlend(.91*gain)
     for ent in pairs(a.bones) do
         if IsValid(ent) and (ent~=LocalPlayer() or ent:ShouldDrawLocalPlayer()) then ent:DrawModel() end
     end
+    render.SetColorModulation(r,g,b)
     render.MaterialOverride(); render.SetBlend(old)
 end
 local function renderFX(depth,sky,sky3d)
@@ -233,10 +239,12 @@ local function renderFX(depth,sky,sky3d)
                     render.MaterialOverride(); render.SetBlend(blend)
                     render.PopCustomClipPlane(); render.PopCustomClipPlane(); render.EnableClipping(old)
                 elseif a.merge then
+                    P.Fold(origin,k,a.serial,true,light)
                     seam(origin,k,true)
                 elseif a.fusion then
                     if k<.92 then split(a,k) end
-                    whitening(a,k)
+                    shade(a,k)
+                    P.Fold(origin,k,a.serial,false,light)
                     seam(origin,k,false)
                 else
                     split(a,k)
@@ -285,6 +293,7 @@ function P.Effect(kind,owner,index,body,pos,model,serial)
     if #fx==0 then
         hook.Add('Think',id,finish)
         hook.Add('SetupMove',id,predict)
+        hook.Add('RenderScreenspaceEffects',id,function() P.ScreenFold(fx) end)
         hook.Add('PostDrawTranslucentRenderables',id,renderFX)
     end
     fx[#fx+1]=a

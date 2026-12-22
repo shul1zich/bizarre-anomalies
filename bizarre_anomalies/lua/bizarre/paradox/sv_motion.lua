@@ -49,12 +49,16 @@ function P.Motion(x,velocity,yaw,pitch,dt,crouch,look)
     local speed=velocity:Length2D()
     x.velocity=velocity
     local facing=e:GetAngles().y
-    x.turn=math.Approach(x.turn,math.Clamp(math.AngleDifference(yaw,facing)+(look or 0),-57,57),dt*125)
-    x.tilt=math.Approach(x.tilt,pitch or 0,dt*102)
+    x.turn=math.Approach(x.turn,math.Clamp(math.AngleDifference(yaw,facing)+(look or 0),-57,57),dt*(x.inv and 66 or 125))
+    x.tilt=math.Approach(x.tilt,pitch or 0,dt*(x.inv and 44 or 102))
     x.crouch=math.Approach(x.crouch or 0,crouch and 1 or 0,dt*4.2)
     local low=x.crouch>.48
-    local mode=low and (speed>6 and 'sneak' or 'crouch') or speed<6 and 'idle'
+    local mode=x.inv and (speed>6 and 'walk' or 'idle') or low and (speed>6 and 'sneak' or 'crouch') or speed<6 and 'idle'
         or speed>(x.seq=='run' and 135 or 154) and 'run' or 'walk'
+    if x.kick and x.kick.sequence then
+        e:SetPlaybackRate(1)
+        return
+    end
     local hold=x.hold or ''
     if hold=='' and speed>250 and mode=='run' then hold='FAST' end
     local copy=x.carry and not x.carry.rag and x.carry

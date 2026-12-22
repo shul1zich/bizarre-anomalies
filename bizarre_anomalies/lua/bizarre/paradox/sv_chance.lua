@@ -73,7 +73,20 @@ end
 -- The Z-City handler normally returns true and delegates life/death to organs.
 -- sv_lungs.lua marks death at brain >= .7, with a .5 cap for Berserk.
 -- HomigradDamage fires after the organs are hit, before synchronous Org Think Call.
-function P.Confirm(p,d)
+function P.Confirm(p,d,_,body,harm)
+    if harm and harm>0 and d and d:GetDamage()>0 and d:IsBulletDamage() then
+        local attacker=BZ.PlayerOfBody(d:GetAttacker())
+        local owner=P.owners[attacker]
+        local source=d:GetInflictor()
+        if IsValid(source) and source.ishggrenade then owner=nil end
+        local victim=BZ.PlayerOfBody(body) or BZ.PlayerOfBody(p)
+        if owner and victim~=attacker and BZ.Schultz.Live(victim) and not BZ.Suppressed(attacker)
+            and not BZ.Damage.IsReplaying() and not BZ.Mirror.IsRedirecting(victim) then
+            owner.hits=owner.hits or {}
+            owner.ordinal=(owner.ordinal or 0)+1
+            owner.hits[victim]=owner.ordinal
+        end
+    end
     local ctx=active[p]
     if not ctx or ctx.d~=d or ctx.saved or ctx.org~=p.organism then return end
     if ctx.brain<.7 and (ctx.org.brain or 0)>=.7 and not p:IsBerserk() then sacrifice(ctx) end

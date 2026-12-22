@@ -45,6 +45,21 @@ function P.Aim(p,order)
     if order then return target,tr end
     return target,P.Select(P.owners[p].slots,src,dir)
 end
+-- A dive has one visible position: the physics body. Stand only over
+-- navigable support with a clear cylinder and no wall between it and the rag.
+function P.Landing(x,fallback)
+    local rag=x.dive.rag
+    if not IsValid(rag) then return end
+    local src=fallback or rag:WorldSpaceCenter()
+    local filter={rag,x.e}
+    for _,offset in ipairs({vector_origin,Vector(34,0,0),Vector(-34,0,0),Vector(0,34,0),Vector(0,-34,0)}) do
+        local dest=ground(src+offset,filter,18,72)
+        if dest and not solid(dest,P.mins,P.maxs,filter) and P.OnMesh(dest) then
+            local tr=util.TraceLine({start=src,endpos=dest+up*30,filter=filter,mask=MASK_PLAYERSOLID})
+            if not tr.Hit and not tr.StartSolid then return dest end
+        end
+    end
+end
 function P.SwapPlan(s,x,save)
     local p=s.p
     if not x or x.inv or x.dead or not IsValid(x.e) or x.hp<=0 or BZ.TimeStop.world or BZ.Mandom.TemporalBusy() or p:InVehicle() then return end
@@ -55,6 +70,11 @@ function P.SwapPlan(s,x,save)
     if gun then filter[#filter+1]=gun end
     local from=body:GetPos()
     local dest=x.e:GetPos()
+    if x.dive then
+        dest=P.Landing(x)
+        if not dest then return end
+        filter[#filter+1]=x.dive.rag
+    end
     local source=rag and ground(from,filter,8,66) or from
     if not ground(dest,filter,3,14) or solid(dest,P.mins,P.maxs,filter) then return end
     if save then
@@ -100,6 +120,10 @@ function P.Exchange(s,x,plan,t,save)
     if plan.rise then
         if p.FakeRagdoll~=plan.rise or not hg.FakeUp(p,true,true) or IsValid(p.FakeRagdoll) then return false end
         if x.dead or not IsValid(e) or s.removed or not p:Alive() then return false end
+    end
+    if x.dive then P.EndDive(x) end
+    if x.rising then
+        x.rising=nil; e:SetNWFloat('BZ.PP.DownEnd',0); e:SetNetVar('BZ.PP.Down',false)
     end
     if BZ.WOU then BZ.WOU.Displaced(p) end
     -- Suppress Source interpolation between the two unrelated positions.

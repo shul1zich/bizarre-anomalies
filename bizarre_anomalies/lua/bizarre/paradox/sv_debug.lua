@@ -24,7 +24,11 @@ local function command(op)
             say(('UserID=%d mesh=%s suppression=%s LAST CHANCE=%s cd=%.1f blood=%.0f HP=%d invasion=%.1f swap=%.1f'):format(
                 p:UserID(),tostring(P.HasMesh()),tostring(BZ.Suppressed(p)),tostring(P.CanSave(s)),
                 math.max(0,(P.cooldown[p] or 0)-t),p.organism.blood,p:Health(),math.max(0,s.invasion-t),math.max(0,s.swap-t)))
+            say('lastHit='..tostring(P.LastHit(s)))
             for i,x in pairs(s.slots) do
+                say(('#%d seen=%s mimic=%s grenade=%s diving=%s diveCD=%.1f kickCD=%.1f'):format(i,
+                    tostring(x.seen),x.roam and x.roam.react or '-',x.grenade and x.grenade.class or '-',
+                    tostring(x.dive~=nil),math.max(0,(x.diveAt or 0)-t),math.max(0,(x.kickAt or 0)-t)))
                 say(('#%d %s %s target=%s path=%s speed=%.1f/%.1f seq=%d cycle=%.2f rate=%.2f fuse=%.2f'):format(
                     i,x.inv and 'IMMORTAL' or math.ceil(x.hp)..' HP',P.orders[x.order] or 'INVASION',
                     tostring(x.target),x.nav or 'idle',x.e.loco:GetVelocity():Length2D(),x.e.loco:GetDesiredSpeed(),
@@ -48,6 +52,11 @@ local function command(op)
             if not x or not IsValid(x.e) then return BZ.Console(admin,'paradox.choose') end
             if op=='dismiss' then P.Destroy(x,'dismiss'); return say('OK') end
             if x.inv then return BZ.Console(admin,'paradox.only') end
+            if op=='frag' or op=='flash' then
+                local _,msg=P.GiveGrenade(x,op=='frag' and 1 or 2)
+                P.Sync(s,msg)
+                return BZ.Console(admin,'pp.'..msg)
+            end
             if op=='swap' then
                 local plan=P.SwapPlan(s,x)
                 if t<s.swap or not plan then return BZ.Console(admin,'paradox.wait') end
@@ -61,4 +70,4 @@ local function command(op)
         P.Sync(s); say('ok')
     end)
 end
-for _,op in ipairs({'give','remove','clone','invasion','swap','redirect','dismiss','replace','last','status','nav'}) do command(op) end
+for _,op in ipairs({'give','remove','clone','invasion','swap','redirect','dismiss','replace','last','status','nav','frag','flash'}) do command(op) end

@@ -27,6 +27,8 @@ if SERVER then
     AddCSLuaFile('bizarre/paradox/cl_actor.lua')
     AddCSLuaFile('bizarre/paradox/cl_orders.lua')
     AddCSLuaFile('bizarre/paradox/cl_effects.lua')
+    AddCSLuaFile('bizarre/paradox/cl_fold.lua')
+    AddCSLuaFile('bizarre/paradox/cl_pursuit.lua')
     AddCSLuaFile('bizarre/paradox/cl_hud.lua')
     AddCSLuaFile('bizarre/cl_timestop.lua')
     AddCSLuaFile('bizarre/timestop/cl_clock.lua')

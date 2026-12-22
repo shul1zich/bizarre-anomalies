@@ -80,7 +80,7 @@ scripted_ents={Register=function(c,name) cls[name]=c end}
 local wall,grounded,aim,mesh=false,true
 local function trace(t)
     local a,b=t.start,t.endpos
-    if a.z>b.z and a.x==b.x and a.y==b.y and grounded then
+    if a.z>b.z and b.z<=0 and a.x==b.x and a.y==b.y and grounded then
         return {Hit=true,HitPos=Vector(a.x,a.y,0),HitNormal=Vector(0,0,1)}
     end
     if wall then return {Hit=true,HitPos=a,StartSolid=t.mins~=nil} end
@@ -96,7 +96,7 @@ local computes,updates,partial=0,0,false
 -- Physical motion here only simulates the native NextBot engine.
 function Path(kind)
     assert(kind=='Follow')
-    return {SetMinLookAheadDistance=noop,SetGoalTolerance=function(self,n) self.stop=n end,
+    return {GetCurrentGoal=function(self) return {pos=self.goal} end,SetMinLookAheadDistance=noop,SetGoalTolerance=function(self,n) self.stop=n end,
         Invalidate=function(self) self.goal=nil end,IsValid=function(self) return self.goal~=nil end,
         Compute=function(self,e,v) computes=computes+1; self.goal=v; return not partial end,
         Update=function(self,e)
@@ -120,6 +120,10 @@ local proto={valid=true,IsPlayer=no,IsRagdoll=no,IsWorld=no,IsBot=no,IsAdmin=no,
     GetCycle=function() return .45 end,GetPlaybackRate=function() return 1 end,GetRunSpeed=function() return 240 end,
     ResetSequence=function(self,s) self.seq=s end,LookupSequence=function() return 3 end,SetCycle=noop,
     GetHull=function() return Vector(-16,-16,0),Vector(16,16,72) end,SetPlaybackRate=noop,TestPVS=no}
+proto.GetWalkSpeed=function() return 150 end
+proto.GetFOV=function() return 90 end
+proto.GetForward=function(self) return self.view:Forward() end
+proto.IsOnFire=no; proto.EmitSound=noop; proto.DrawShadow=noop; proto.GetNoDraw=no
 proto.SetSequence=proto.ResetSequence
 proto.GetSequenceGroundSpeed=function() return 0 end
 proto.GetVelocity=function(self) return self.velocity or vector_origin end
@@ -173,12 +177,12 @@ end
 local objects={}
 function Entity(i) return objects[i] end
 function Player(i) return objects[i] end
-ents={Create=function(name)
+ents={FindInSphere=function() return {} end,Create=function(name)
     local obj=setmetatable({class=name,id=#objects+1,pos=Vector(),view=Angle(),hp=63},
         {__index=function(_,k) return cls[name] and cls[name][k] or proto[k] end})
     if cls[name] then
         obj.loco={SetStepHeight=noop,SetAcceleration=noop,SetDeceleration=noop,SetMaxYawRate=noop,
-            SetDeathDropHeight=noop,SetJumpGapsAllowed=noop,IsUsingLadder=no,IsStuck=function(l) return l.stuck end,
+            SetDeathDropHeight=noop,SetJumpGapsAllowed=noop,IsUsingLadder=no,IsOnGround=yes,IsStuck=function(l) return l.stuck end,
             ClearStuck=function(l) l.stuck=false end,SetVelocity=function(l,v) l.v=v end,
             GetVelocity=function(l) return l.v or vector_origin end,FaceTowards=function(_,v) obj.view=(v-obj.pos):Angle() end,
             SetDesiredSpeed=function(l,v) l.speed=v end,GetDesiredSpeed=function(l) return l.speed end}
@@ -211,7 +215,7 @@ local function person(pos)
 end
 local p,q,r=person(Vector()),person(Vector(660,0,0)),person(Vector(360,0,0))
 local function damage(d)
-    return {n=d,GetAttacker=noop,GetDamage=function(self) return self.n end,SetDamage=function(self,n) self.n=n end,SetDamageForce=noop}
+    return {n=d,IsBulletDamage=no,GetInflictor=noop,GetAttacker=noop,GetDamage=function(self) return self.n end,SetDamage=function(self,n) self.n=n end,SetDamageForce=noop}
 end
 function DamageInfo() return damage(0) end
 include('bizarre/sh_config.lua')
@@ -231,7 +235,7 @@ BZ.Suppressed=function(u) return u.lock or false end
 include('bizarre/sv_damage.lua')
 BZ.SetAnomalyActive=function(u,_,v) u.active=v end
 BZ.Revenant={owners={}}; BZ.TimeStop={Frozen=no}; BZ.Mandom={IsProtected=no,TemporalBusy=no}
-BZ.HipBusy=no; BZ.Doors={Controls=no}; BZ.Puppet={IsBusy=blocked}
+BZ.Mirror={IsRedirecting=no}; BZ.HipBusy=no; BZ.Doors={Controls=no,Manages=no}; BZ.Puppet={IsBusy=blocked}
 BZ.Evade={IsLocked=no,IsCaptured=no}; BZ.Erasure={IsActive=no,IsAffected=no}
 BZ.ZCity={Amputate=function(u,list) amputated=u; assert(#list==4) end}
 include('bizarre/sh_paradox.lua')
@@ -313,15 +317,229 @@ hooks.EntityTakeDamage(y.e,damage(41)); check(not s.slots[2] and shots==0,'no bl
 local falling=next(s.falls)
 check(IsValid(falling) and falling.class=='prop_ragdoll','uses server bones without SetupBones')
 s.choice=2; aim=q; check(P.Use(s,now),'immediate reuse')
-local bomb=s.slots[2]; q.pos=bomb.e.pos; tick(.1)
-check(bomb.warn and shots==0,'warning before detonation')
+local bomb=s.slots[2]; q.pos=bomb.e.pos+Vector(40,0,0); bomb.e.view=Angle(); tick(.1)
+check(bomb.kick and not bomb.grenade and not bomb.warn,'unarmed close HUNT kicks without automatic grenade')
 q.pos=Vector(810,0,0); tick(.5)
-check(shots==1 and not s.slots[2],'one native blast on location, target can escape')
+check(shots==0 and s.slots[2]==bomb,'no explosion on evasion')
+-- Order/physics boundary. Supply is debited before the launch. The engine
+-- double reports a collision and expiry; it does not simulate VPhysics.
+do
+    local oldHg=hg
+    local tackled=0
+    hg={Fake=function(target) assert(target==q); tackled=tackled+1 end}
+    local function grenade(class,projectile,n)
+        local g=ents.Create(class)
+        g.ENT=projectile; g.WorldModel='models/test.mdl'; g.count=n
+        g.GetOwner=function() return p end; g.GetShowGrenade=yes; g.GetShowPin=yes
+        return g
+    end
+    local frag=grenade('weapon_hg_grenade_tpik','ent_hg_grenade_m67',2)
+    local flash=grenade('weapon_hg_flashbang_tpik','ent_hg_grenade_flashbang',1)
+    scripted_ents.GetStored=yes
+    p.GetWeapons=function() return {frag,flash} end
+    p.GetActiveWeapon=noop
+    p.inventory={Weapons={[flash.class]=flash}}
+    local sync=0
+    p.SetNetVar=function(_,key) if key=='Inventory' then sync=sync+1 end end
+    frag.ReadyToThrow=true
+    issue(bomb,P.frag)
+    check(frag.count==2 and not bomb.grenade,'refuse pulled pin')
+    frag.ReadyToThrow=false
+    issue(bomb,P.frag)
+    check(frag.count==1 and bomb.grenade.kind==1,'one debit from owner stack')
+    issue(bomb,P.flash)
+    check(flash.count==1 and bomb.grenade.kind==1,'single cargo slot')
+    P.Dress(bomb)
+    check(bomb.e['BZ.PP.Model']==frag.WorldModel,'grenade proxy in pursuit')
+    proto.LookupBone=noop
+    proto.GetPhysicsObject=function(e) return {valid=true,SetVelocity=noop} end
+    proto.AddCallback=function(e,k,f) e[k]=f; return k end
+    proto.RemoveCallback=function(e,_,k) e[k]=nil end
+    proto.timeToBoom=3
+    q.SetVelocity=function(u,v) u.velocity=v end
+    local function launch(t)
+        P.Retarget(bomb,q)
+        bomb.e.view=Angle()
+        q.pos=bomb.e.pos+Vector(158,0,0)
+        bomb.e.loco.v=Vector(197,0,0); bomb.runup=t-.2
+        P.traces=8; P.paths=2
+        P.Hunt(bomb,t,.08,q)
+        return bomb.dive and bomb.dive.rag
+    end
+    local t=now+5
+    q.pos=bomb.e.pos+Vector(42,0,0)
+    P.Retarget(bomb,q); bomb.e.view=Angle()
+    P.Hunt(bomb,t,.08,q)
+    check(bomb.takeoff and bomb.drive,'point blank carrier makes room to accelerate')
+    P.Retarget(bomb,q)
+    wall=true; check(not launch(t),'blocked dive')
+    wall=false
+    local rag=launch(t)
+    check(IsValid(rag) and bomb.diveAt>=t+12 and bomb.diveAt<=t+15,'run-up creates one physical rag with cooldown')
+    rag:PhysicsCollide({Speed=210,HitEntity=q})
+    P.StepDive(bomb,t+.12)
+    local first=objects[#objects]
+    check(tackled==1 and q.velocity.x==150 and first.class==frag.ENT and first.owner==p,'contact knockdown and correct native projectile')
+    check(not bomb.grenade and math.abs(first.timer+first.timeToBoom-t-.60)<.001,'one short native fuse')
+    P.StepDive(bomb,t+.85)
+    check(tackled==1 and first==objects[#objects],'no second grenade or hit during recovery')
+    P.StepDive(bomb,t+1.4)
+    check(not IsValid(rag) and not bomb.dive and bomb.target==q,'stand and retain hunt')
+    check(not launch(t+2),'dive cooldown')
+    check(P.GiveGrenade(bomb,2) and sync==1 and not IsValid(flash) and not p.inventory.Weapons[flash.class],'last flashbang removed from inventory')
+    t=t+16; rag=launch(t)
+    P.StepDive(bomb,t+.69)
+    check(objects[#objects].class==flash.ENT and not bomb.grenade and tackled==1,'miss releases real flashbang without knockdown')
+    P.StepDive(bomb,t+1.5)
+    check(P.GiveGrenade(bomb,1) and not IsValid(frag),'final frag in stack spent once')
+    t=t+16; rag=launch(t)
+    P.Retarget(bomb,nil,P.O.HOLD)
+    P.StepDive(bomb,t+.7)
+    check(bomb.grenade and objects[#objects]==rag,'order change cancels pending use')
+    P.StepDive(bomb,t+1.4)
+    check(not IsValid(rag) and bomb.order==P.O.HOLD,'new order survives get-up')
+    P.Retarget(bomb,q)
+    bomb.kickAt=0
+    q.velocity=nil
+    P.Kick(bomb,q,t+3)
+    wall=true; P.StepKick(bomb,t+3.36); wall=false
+    check(not q.velocity,'obstruction at impact cancels kick')
+    P.StepKick(bomb,t+4); P.Kick(bomb,q,t+5)
+    check(not bomb.kick,'five-second cooldown applies after miss')
+    local traceKick=util.TraceHull
+    util.TraceHull=function() return {Hit=true,Entity=q} end
+    P.Kick(bomb,q,t+8)
+    P.StepKick(bomb,t+8.34)
+    check(q.velocity and q.velocity.x==150,'native kick impulse on first hit')
+    util.TraceHull=traceKick
+    P.StepKick(bomb,t+9)
+    hg=oldHg; proto.AddCallback=nil; proto.RemoveCallback=nil; proto.GetPhysicsObject=nil
+    proto.LookupBone=nil; proto.timeToBoom=nil
+    p.GetWeapons=nil; p.GetActiveWeapon=nil; p.SetNetVar=nil; p.inventory=nil
+    q.velocity=nil; q.SetVelocity=nil; q.pos=Vector(810,0,0)
+    first:Remove()
+end
+do
+    local find,held=ents.FindInSphere,S.Held
+    local gun=ents.Create('weapon_test')
+    gun.GetHoldType=function() return 'pistol' end
+    ents.FindInSphere=function() return {q} end
+    S.Held=function(u) if u==q then return gun end end
+    local rand=math.random
+    for choice,kind in ipairs({'flee','follow'}) do
+        math.random=function(n,...) if n==2 and not ... then return choice end return rand(n,...) end
+        P.Retarget(bomb,nil,P.O.MIMIC)
+        P.traces=8; P.paths=2
+        P.Behave(bomb,now,.08)
+        check(bomb.roam.react==kind and bomb.roam.person==q,'armed MIMIC '..kind)
+        local expiry=bomb.roam.untilTime
+        P.Behave(bomb,now+1.4,.08)
+        check(bomb.roam.react==kind and bomb.roam.untilTime==expiry,'no reroll on subsequent scan')
+    end
+    math.random=rand; ents.FindInSphere=find; S.Held=held
+    P.Retarget(bomb,nil,P.O.MIMIC)
+    P.Behave(bomb,now,.08)
+    P.Behave(bomb,now+2,.08)
+    check(bomb.roam.dest and bomb.drive,'unarmed MIMIC leaves idle via navmesh')
+end
+do
+    local door=ents.Create('prop_door_rotating')
+    local opens,blasts=0,0
+    door.GetParent=noop; door.GetName=function() return '' end
+    door.GetInternalVariable=function(_,name) if name=='m_eDoorState' then return 0 end end
+    door.Fire=function(_,name) assert(name=='Open'); opens=opens+1 end
+    door.pos=bomb.e.pos+Vector(46,0,0)
+    local old=hook.Run
+    util.IsValidProp=yes; hgIsDoor=yes; hgBlastThatDoor=function(e) assert(e==door); blasts=blasts+1 end
+    local contact={Entity=door,Hit=true,HitPos=door.pos,MatType=0}
+    util.TraceLine=function() return contact end
+    P.Retarget(bomb,nil,P.O.MOVE,door.pos+Vector(140,0,20))
+    P.paths=2; P.traces=8; bomb.kickAt=0; bomb.inspect=nil
+    hook.Run=noop
+    P.Travel(bomb,bomb.point,now,.08,150,13)
+    check(opens==1 and not door.HP and bomb.stairs,'stair lookahead and attempt opening first')
+    P.Travel(bomb,bomb.point,now+1.1,.08,150,13)
+    check(bomb.kick and bomb.kick.target==door,'blocked door schedules kick')
+    util.TraceHull=function() return contact end
+    P.StepKick(bomb,now+1.5)
+    check(door.HP==180 and blasts==0,'one physical contact')
+    P.StrikeDoor(bomb,contact,now+2)
+    check(door.HP==180,'shared door cooldown')
+    door.HP=10; door.LockedDoor=true
+    P.StrikeDoor(bomb,contact,now+8); door.LockedDoor=nil
+    hook.Run=no
+    P.StrikeDoor(bomb,contact,now+8)
+    check(door.HP==10 and blasts==0,'lock and native veto')
+    hook.Run=noop
+    P.StrikeDoor(bomb,contact,now+8)
+    check(blasts==1,'native door break when eligible')
+    hook.Run=old; util.TraceLine=trace; util.TraceHull=trace
+end
+issue(bomb,P.dismiss)
+check(not bomb.grenade,'no cargo on dismissed copy')
+q.view=Angle(0,180,0)
 tick(1.9); s.choice=1
 check(not IsValid(falling) and not next(s.falls),'ragdoll cleanup')
-check(P.Use(s,now),'invasion')
+do
+    local bullet=damage(7)
+    bullet.IsBulletDamage=yes
+    bullet.GetAttacker=function() return p end
+    P.Confirm(r,bullet,nil,r,0)
+    check(not P.LastHit(s),'no fallback from zero harm')
+    bullet.GetInflictor=function() return {valid=true,ishggrenade=true} end
+    P.Confirm(q,bullet,nil,q,3)
+    check(not P.LastHit(s),'ignore grenade shrapnel')
+    bullet.GetInflictor=noop
+    P.Confirm(r,bullet,nil,r,4)
+    P.Confirm(q,bullet,nil,q,3)
+    check(P.LastHit(s)==q,'latest confirmed bullet')
+    q.killed=true; check(P.LastHit(s)==r,'last living victim'); q.killed=false
+    aim=nil; check(P.Use(s,now) and s.hunter.target==q,'E with no aim uses hit history')
+    check(s.hunter.speed==q:GetWalkSpeed(),'walk until first observation')
+    P.Confirm(r,bullet,nil,r,2)
+    check(s.hunter.target==q,'later shots do not redirect')
+    aim=q
+    local h=s.hunter
+    P.traces=20
+    P.Watch(h,now)
+    check(h.seen and h.speed==94,'gaze slows hunter')
+    wall=true; P.Watch(h,now+.16); P.Watch(h,now+.32)
+    check(h.seen and h.speed==94,'brief obstruction debounced')
+    P.Watch(h,now+.48)
+    check(not h.seen and h.speed==150,'sustained wall restores walk')
+    wall=false; q.view=Angle()
+    P.Watch(h,now+.7); P.Watch(h,now+1.1)
+    check(not h.seen and h.speed==150,'looking away')
+    q.view=Angle(0,180,0); P.Watch(h,now+1.3); P.Watch(h,now+1.7)
+    check(h.seen and h.speed==94,'reacquired after hysteresis')
+    P.Proximity(now,true)
+    local msg=frames[#frames]
+    check(msg[1]=='bz_pp_proximity' and msg[3]==q and #msg[2]==1 and msg[2][1]>0,'victim alone receives amplitude')
+    local delivered=#frames; P.Proximity(now,true)
+    check(#frames==delivered,'stable distance sends nothing')
+    local ally=person(q.pos-Vector(320,0,0))
+    check(P.Apply(ally),'independent second owner')
+    local second=P.owners[ally]; second.choice=1; second.hits={[r]=3}
+    check(P.Use(second,now) and second.hunter.target==q,'manual aim wins over fallback')
+    P.Proximity(now,true)
+    check(frames[#frames][1]=='bz_pp_proximity' and frames[#frames][2][1]>msg[2][1],'closest of two pursuers')
+    local at=#frames
+    P.Remove(ally)
+    local gain
+    for i=at+1,#frames do if frames[i][1]=='bz_pp_proximity' then gain=frames[i][2][1] end end
+    check(gain==msg[2][1] and s.hunter==h,'remaining hunt stays audible')
+    local effects={}
+    EffectData=function() return {SetOrigin=noop,SetNormal=noop,SetStart=noop,SetRadius=noop,SetMagnitude=noop,SetScale=noop} end
+    util.Effect=function(name) effects[#effects+1]=name end
+    bullet.GetDamagePosition=function() return h.e:WorldSpaceCenter() end
+    bullet.GetDamageForce=function() return Vector(10,0,0) end
+    hooks.EntityTakeDamage(h.e,bullet)
+    check(bullet.n==0 and effects[1]=='MetalSpark' and effects[2]=='Tracer' and h.e:Health()==60,'cosmetic deflection with no damage')
+    EffectData=nil; util.Effect=nil
+end
+
 local inv=s.hunter
-check(inv==s.slots[2] and inv.inv and not inv.ends and inv.speed==q:GetSlowWalkSpeed() and s.invasion==now+45,'shared immortal slot and Alt speed')
+check(inv==s.slots[2] and inv.inv and not inv.ends and inv.speed==q:GetSlowWalkSpeed() and s.invasion==now+45,'shared immortal slot and observed speed')
 check(not P.SwapPlan(s,inv) and not P.FreeSlot(s),'invasion cannot swap or exceed slots')
 issue(inv,P.replace); check(s.hunter==inv,'cannot turn invader into ordinary double')
 issue(x,P.dismiss)
@@ -366,6 +584,13 @@ q.Kill=function(self)
     hooks.PlayerDeath(self)
 end
 tick(.1); check(q.killed and not amputated and not s.hunter and not s.slots[2] and not IsValid(q.RagdollDeath),'native death, corpse removed, no amputation')
+do
+    local last
+    for _,v in ipairs(frames) do
+        if v[1]=='bz_pp_proximity' and v[3]==q then last=v[2][1] end
+    end
+    check(last==0 and not s.hits[q],'death stops warning and clears hit record')
+end
 s.choice=2; aim=nil; check(P.Use(s,now),'spare for rescue')
 p.organism.larmamputated=true
 local source=os.getenv('BZ_ZCITY_ROOT')
@@ -544,7 +769,7 @@ do
             if frames[i][2][2] then loading=loading+1 else emitted=emitted+1 end
         end
     end
-    check(emitted>=3 and loading>=1 and gun.clip==3 and target.hp==63 and shots==1,'ENGAGE effects only and reload')
+    check(emitted>=3 and loading>=1 and gun.clip==3 and target.hp==63 and shots==0,'ENGAGE effects only and reload')
     order(4); check(actor.target==target and not actor.warn,'HUNT target')
     order(6); tick(.08); check(not actor.target and (actor.seq=='idle' or actor.seq=='crouch'),'MIMIC')
     u.pos=actor.e.pos-Vector(180,0,0); u.velocity=Vector(165,0,0)
@@ -735,6 +960,11 @@ do
         return sent[#sent][4]
     end
     check(utility(-130,350)==P.replace and utility(128,350)==P.dismiss,'choose slot, replace or dismiss')
+    check(utility(-130,-358)==P.frag and utility(128,-358)==P.flash,'two supply actions')
+    s.slots[2].grenade={kind=2}; P.Sync(s); play(lastOwnerFrame()); drawHUD()
+    local before=#sent; utility(-130,-358)
+    check(#sent==before,'occupied supply bar is read-only')
+    s.slots[2].grenade=nil
     s.slots[2].inv=true; s.slots[2].order=0
     P.Sync(s); play(lastOwnerFrame()); drawHUD()
     check(labels[BZ.Words('pp').immortal] and utility(0,80)==P.dismiss,'immortal HUD and dedicated cancel')
@@ -836,5 +1066,94 @@ do
     check(not victim.cb and not body.cb and stopped==2 and hooks.PostDrawTranslucentRenderables,'collapse retires pull before afterimage')
     now=now+.94; hooks.Think()
     check(not hooks.Think and not hooks.SetupMove and not hooks.PostDrawTranslucentRenderables,'afterimage ends without hooks')
+end
+-- Real flex selection, per-model caching, smoothing and cleanup.
+do
+    local reads=0
+    local function face(model,n)
+        local e=ents.Create(P.class)
+        local names={'left_smile','right_smile','jaw_drop','blink','unknown'}
+        e.GetModel=function() return model end
+        e.GetFlexNum=function() return n end
+        e.GetFlexName=function(_,i) reads=reads+1; return names[i+1] end
+        e.GetFlexBounds=function() return 0,.83 end
+        e.GetFlexWeight=function(u,i) return u[i] or .1 end
+        e.SetFlexWeight=function(u,i,v) assert(v>=0 and v<=.83); u[i]=v end
+        e.SetEyeTarget=function(u,pos) u.gaze=pos end
+        return e
+    end
+    local a,b=face('face',5),face('face',5)
+    a:SetNWBool('BZ.PP.Grin',true)
+    P.Face(a); now=now+.1; P.Face(a)
+    check(a[0]>.1 and a[0]<.83 and a[2]>.1 and a[3]<.1 and a[4]==nil,'graded smile, exposed teeth and open eyes')
+    a:SetNWBool('BZ.PP.Grin',false)
+    now=now+.1; P.Face(a); now=now+.1; P.Face(a)
+    check(a[0]==.1 and not a.ppNeutral,'expression returns to original weights')
+    b:SetNWBool('BZ.PP.Immortal',true)
+    b:SetNWEntity('BZ.PP.Prey',q); q.IsDormant=no
+    LerpVector=function(f,u,v) return u+(v-u)*f end
+    P.Face(b)
+    check(reads==5 and b.gaze:Distance(q:EyePos())==0 and b[0]==.83,'cached rig, clamped permanent smile and gaze')
+    local c=face('noFlex',0); c:SetNWBool('BZ.PP.Grin',true)
+    P.Face(c); check(reads==5 and not c[0],'unsupported rig still draws')
+end
+do
+    local starts,stops,gain=0,0,0
+    file={Exists=no}; FrameTime=function() return .1 end
+    CreateSound=function(u) assert(u==p); return {
+        PlayEx=function() starts=starts+1 end,ChangeVolume=function(_,v) gain=v end,
+        Stop=function() stops=stops+1 end} end
+    local function send(v) play({'bz_pp_proximity',{v}}) end
+    send(12); hooks.Think()
+    local far=gain
+    send(255); hooks.Think()
+    check(gain>far and gain<.43 and starts==1,'one smooth local channel')
+    send(0); check(stops==1 and not hooks.Think,'explicit proximity stop')
+    local pending
+    file.Exists=yes; sound.PlayFile=function(_,_,cb) pending=cb end
+    send(170); send(0); pending({valid=true,Stop=function() stops=stops+1 end})
+    check(stops==2 and not hooks.Think,'late audio callback discarded')
+    local loop
+    send(88); pending({valid=true,EnableLooping=function(_,v) loop=v end,SetVolume=noop,
+        Play=function() starts=starts+1 end,Stop=function() stops=stops+1 end})
+    P.Reset()
+    check(loop and starts==2 and stops==3 and not hooks.Think,'custom loop cleanup')
+end
+-- Instrument geometry submission and postprocess bounds. No shader output.
+do
+    local builds,draws,depth,vertices,negatives,freed=0,0,0,0,0,0
+    local frame=1
+    FrameNumber=function() return frame end
+    Matrix=function() return {Translate=noop,Rotate=noop,Scale=noop} end
+    function mt:Cross(v) return Vector(self.y*v.z-self.z*v.y,self.z*v.x-self.x*v.z,self.x*v.y-self.y*v.x) end
+    function mt:ToScreen() return {x=width/2,y=height/2,visible=true} end
+    EyePos=function() return Vector() end; EyeAngles=function() return Angle() end
+    CreateMaterial=function() return {SetTexture=noop} end
+    Mesh=function() return {BuildFromTriangles=function(_,list)
+        assert(#list==72*6); builds=builds+1
+    end,Draw=function() draws=draws+1 end,Destroy=function() freed=freed+1 end} end
+    local function push() depth=depth+1 end
+    local function pop() depth=depth-1 end
+    cam={PushModelMatrix=push,PopModelMatrix=pop,Start2D=push,End2D=pop}
+    render={SetMaterial=noop,GetBlend=function() return 1 end,SetBlend=noop,
+        StartBeam=push,AddBeam=noop,EndBeam=pop,UpdateScreenEffectTexture=noop,
+        GetScreenEffectTexture=function() return {GetName=function() return 'scene' end} end,
+        OverrideBlend=function(v) if v then push(); negatives=negatives+1 else pop() end end}
+    _G.mesh={Begin=push,End=pop,Position=noop,TexCoord=function(_,u,v)
+        assert(u>=0 and u<=1 and v>=0 and v<=1)
+    end,AdvanceVertex=function() vertices=vertices+1 end}
+    local pos=Vector(100,0,0)
+    for i=1,5 do P.Fold(pos,.575,i,false,'glint') end
+    check(builds==1 and draws==66 and depth==0,'mesh cache, per-frame cap and balanced stacks')
+    frame=2; P.Fold(pos,.16,2,true,'glint')
+    check(draws==82 and builds==1,'residual spiral reuses mesh')
+    local fx={{merge=true,start=now,center=pos}}
+    wall=true; P.ScreenFold(fx); wall=false
+    P.ScreenFold({{merge=true,start=now,center=Vector(1100,0,0)}})
+    check(vertices==0 and negatives==0,'wall and distance suppress lens and negative')
+    now=now+.07; P.ScreenFold(fx)
+    check(vertices==18*18*4 and negatives==1 and depth==0,'one bounded lens and balanced negative')
+    now=now+.4; P.ScreenFold(fx); P.Reset()
+    check(vertices==18*18*4 and freed==1,'lens expires and mesh released')
 end
 print('PARALLEL PARADOX client:',count-serverChecks,'checks with net/renderer doubles')

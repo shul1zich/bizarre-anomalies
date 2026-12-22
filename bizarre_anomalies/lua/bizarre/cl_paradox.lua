@@ -1,4 +1,5 @@
 local P=BZ.Paradox
+include('bizarre/paradox/cl_pursuit.lua')
 include('bizarre/paradox/cl_hud.lua')
 include('bizarre/paradox/cl_effects.lua')
 include('bizarre/paradox/cl_orders.lua')
@@ -35,7 +36,8 @@ local function halos()
     for i,x in pairs(s.slots) do
         if x.e then
             local selected=i==s.aim
-            halo.Add({x.e},selected and bright or x.inv and rose or violet,1.3,1.3,selected and 3 or 1,true,true)
+            local body=x.e:GetNWEntity('BZ.PP.Dive')
+            halo.Add({IsValid(body) and body or x.e},selected and bright or x.inv and rose or violet,1.3,1.3,selected and 3 or 1,true,true)
         end
     end
 end
@@ -55,6 +57,7 @@ local function remove()
 end
 function P.Reset()
     remove()
+    P.StopWarning()
     P.ClearFX()
 end
 net.Receive('bz_pp_state',function()
@@ -77,6 +80,7 @@ net.Receive('bz_pp_state',function()
             a.inv=net.ReadBool(); a.hp=net.ReadUInt(12)
             a.blocked=net.ReadBool()
             a.order=net.ReadUInt(3); a.echo=net.ReadBool(); a.warn=net.ReadFloat(); a.frozen=net.ReadBool()
+            a.grenade=net.ReadUInt(2); a.diving=net.ReadBool()
             s.slots[i]=a; s.broken[i]=nil
         else
             if before then s.broken[i]=t end

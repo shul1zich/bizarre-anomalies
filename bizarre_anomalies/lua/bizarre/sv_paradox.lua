@@ -1,11 +1,13 @@
 local P,S=BZ.Paradox,BZ.Schultz
 local C=P.C
 local id='BZ.Parallel'
-for _,v in ipairs({'state','cycle','fx','order','reveal','fire'}) do util.AddNetworkString('bz_pp_'..v) end
+for _,v in ipairs({'state','cycle','fx','order','reveal','fire','proximity'}) do util.AddNetworkString('bz_pp_'..v) end
 include('bizarre/paradox/sv_space.lua')
 include('bizarre/paradox/sv_nav.lua')
 include('bizarre/paradox/sv_motion.lua')
 include('bizarre/paradox/sv_orders.lua')
+include('bizarre/paradox/sv_pursuit.lua')
+include('bizarre/paradox/sv_hunt.lua')
 include('bizarre/paradox/sv_actor.lua')
 include('bizarre/paradox/sv_chance.lua')
 function P.Protected(p)
@@ -37,7 +39,8 @@ function P.Sync(s,msg)
                 net.WriteUInt(x.serial,16); net.WriteBool(x.inv); net.WriteUInt(math.ceil(x.hp),12)
                 net.WriteBool(x.nav=='blocked')
                 net.WriteUInt(x.order or 0,3); net.WriteBool(x.identity~=nil); net.WriteFloat(x.warn or 0)
-                net.WriteBool(x.frozen==true)
+                net.WriteBool(x.frozen==true); net.WriteUInt(x.grenade and x.grenade.kind or 0,2)
+                net.WriteBool(x.dive~=nil)
             end
         end
     end
@@ -81,7 +84,9 @@ function P.Use(s,t,redirect)
     end
     if s.choice==1 then
         if t<s.invasion then return false,'busy' end
+        target=target or P.LastHit(s)
         if not target then return false,'target' end
+        if P.Protected(target) then return false,'busy' end
         local slot=P.FreeSlot(s)
         if not slot then return false,'full' end
         if not P.Spawn(s,slot,target,t,true) then return false,'space' end
@@ -151,6 +156,8 @@ net.Receive('bz_pp_order',function(bits,p)
         P.Destroy(x,'dismiss')
         return
     elseif x.inv then return
+    elseif action==P.frag or action==P.flash then
+        ok,reason=P.GiveGrenade(x,action==P.frag and 1 or 2)
     elseif action==P.replace then
         ok=P.Spawn(s,slot,nil,t,false,x)
         if not ok then reason='space' end
@@ -206,6 +213,7 @@ local function tick()
             end
         end
     end
+    P.Proximity(t)
     if count>0 then first=(first+1)%count end
     for _,s in pairs(P.owners) do if s.dirty then P.Sync(s) end end
 end
@@ -216,6 +224,7 @@ local function visibility(p)
         if untilTime>CurTime() and S.Live(q) then AddOriginToPVS(BZ.Body(q):WorldSpaceCenter()) end
     end
     for _,x in pairs(s.slots) do
+        if x.dive and IsValid(x.dive.rag) then AddOriginToPVS(x.dive.rag:WorldSpaceCenter()) end
         if IsValid(x.e) and not p:TestPVS(x.e) then AddOriginToPVS(x.e:WorldSpaceCenter()) end
     end
 end
@@ -241,7 +250,7 @@ function P.Suppress(p)
     local s=P.owners[p]
     if not s then return end
     clearInput(s)
-    s.clearing=true
+    s.clearing=true; s.hits=nil
     P.CleanFalls(s,math.huge); s.marks={}
     for i=1,2 do P.Destroy(s.slots[i],'expired') end
     s.clearing=nil
@@ -261,6 +270,7 @@ local function gone(p)
     P.Remove(p)
     for _,s in pairs(P.owners) do
         s.marks[p]=nil
+        if s.hits then s.hits[p]=nil end
         for i=1,2 do
             local x=s.slots[i]
             if x and x.target==p then
@@ -271,6 +281,7 @@ local function gone(p)
 end
 function P.Reset()
     for p in pairs(P.owners) do P.Remove(p) end
+    P.Silence()
     pending=false; nextStep=0; work={}
 end
 local function resetRound()

@@ -75,9 +75,11 @@ for prefix, count in [('pp.order',6),('pp.help',6),('typing.',20),('trialName.',
         require(prefix+str(i), prefix)
 for lang in ('en','ru'):
     require('menu.'+lang, 'language picker')
-for script in ('sv_paradox.lua','paradox/sv_orders.lua'):
+for script in ('sv_paradox.lua','paradox/sv_orders.lua','paradox/sv_hunt.lua'):
     for result in re.findall(r"return (?:true|false),[^\n]*?'([a-zA-Z]+)'", (lua/'bizarre'/script).read_text()):
         require('pp.'+result, script)
+for result in ('loaded','pin','noGrenade','fragGiven','flashGiven'):
+    require('pp.'+result, 'grenade transfer')
 reasons = (lua/'bizarre/sv_schultz.lua').read_text()
 for script in (lua/'bizarre/schultz').glob('sv_*.lua'):
     for reason in re.findall(r"S.Reject\(s,'([^']+)'", script.read_text()):

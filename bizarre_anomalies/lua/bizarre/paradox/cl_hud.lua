@@ -67,6 +67,7 @@ local function side(s,i,t,lang)
         local accent=a.inv and rose or col
         local status=a.inv and lang.chase or lang['order'..a.order] or lang.idle
         if a.frozen then status=lang.paused
+        elseif a.diving then status=lang.diving
         elseif a.warn>t then status=a.inv and lang.fusion or lang.warning
         elseif a.blocked then status=lang.noPath
         elseif a.echo then status=lang.echo end
@@ -74,7 +75,9 @@ local function side(s,i,t,lang)
         line(label-42,-45,84,ink,4)
         line(label-42,-45,a.inv and 84 or 84*a.hp/P.C.double.hp,accent,3)
         text(status,label,-29,accent)
-        text(a.inv and '∞' or s.focus==i and '◆  0'..i or '0'..i,label,-79,accent,2)
+        local title=a.inv and '∞' or (s.focus==i and '◆  ' or '')..'0'..i
+        if (a.grenade or 0)>0 then title=title..' · '..(a.grenade==1 and lang.frag or lang.flash) end
+        text(title,label,-79,accent,(a.grenade or 0)>0 and 1 or 2)
     else
         text('0'..i,label,-70,faint)
         text(lang.free,label,-44,cream)

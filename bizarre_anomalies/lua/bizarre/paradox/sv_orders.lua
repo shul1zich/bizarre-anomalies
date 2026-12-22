@@ -8,7 +8,10 @@ local function releasePose(x)
     end
 end
 function P.Retarget(x,target,order,point)
+    if x.inv then return end
+    x.formation=nil; x.roam=nil; x.kick=nil; x.runup=nil; x.takeoff=nil; x.backoff=nil
     releasePose(x)
+    if x.dive then x.dive.released=true end
     x.order=order or (target and O.HUNT or O.MIMIC)
     x.target=target; x.point=point; x.warn=nil
     x.identity=nil; x.carry=nil; x.escape=nil; x.escapeFrom=nil; x.leg=nil; x.low=nil; x.aimPitch=nil
@@ -17,6 +20,8 @@ function P.Retarget(x,target,order,point)
     P.ClearPath(x)
     if IsValid(x.e) then
         x.e:SetNWFloat('BZ.PP.Fuse',0)
+        x.e:SetNWFloat('BZ.PP.Kick',0)
+        x.e:SetNWBool('BZ.PP.Grin',x.order==O.HUNT)
         x.e:SetNWBool('BZ.PP.Aiming',x.order==O.ENGAGE)
         x.base=x.e:GetAngles().y
     end
@@ -46,12 +51,23 @@ local holdTypes={ar2='AR2',smg='SMG1',shotgun='SHOTGUN',crossbow='CROSSBOW',
     revolver='REVOLVER',pistol='PISTOL',knife='KNIFE',melee='MELEE',grenade='GRENADE'}
 function P.Dress(x,weapon)
     local w=weapon or S.Held(x.original)
+    local carrying=x.grenade and not x.identity and x.order~=O.ENGAGE
     local gun=S.Kind(w)=='gun'
     local proxy=x.order==O.ENGAGE and not gun
-    local key=proxy and 'prop' or IsValid(w) and w or false
+    local key=carrying and x.grenade or proxy and 'prop' or IsValid(w) and w or false
     if x.loadout==key then return end
     x.loadout=key
     local e=x.e
+    e:SetNWBool('BZ.PP.Cargo',carrying==true)
+    if carrying then
+        e:SetNWString('BZ.PP.Model',x.grenade.model)
+        e:SetNWVector('BZ.PP.Offset',Vector(3,1,-1))
+        e:SetNWAngle('BZ.PP.Angle',Angle(0,0,180))
+        e:SetNWFloat('BZ.PP.Scale',1); e:SetNWString('BZ.PP.Groups','')
+        e:SetNWBool('BZ.PP.Rifle',false)
+        x.hold='GRENADE'; x.gun=false
+        return
+    end
     local model=proxy and 'models/weapons/w_pistol.mdl' or IsValid(w) and (w.WorldModelFake or w.WorldModel)
     if not isstring(model) or model=='' or not util.IsValidModel(model) or not proxy and w:GetClass()==S.C.hands then
         e:SetNWString('BZ.PP.Model',''); x.hold=nil; x.gun=false; return
@@ -183,11 +199,13 @@ local function echo(x,t,dt)
     if c.shooting and not c.reload then fire(x,t) end
     return true
 end
-local function follow(x,t,dt)
-    local owner=BZ.Body(x.s.p)
+local function follow(x,t,dt,leader)
+    leader=leader or x.s.p
+    local owner=BZ.Body(leader)
     local vel=owner:GetVelocity()
     local pace=vel:Length2D()
-    local yaw=pace>30 and vel:Angle().y or x.s.p:EyeAngles().y
+    if not x.formation or pace>30 then x.formation=pace>30 and vel:Angle().y or leader:EyeAngles().y end
+    local yaw=x.formation
     local offset=Angle(0,yaw+(x.slot==1 and 152 or -152),0):Forward()*84
     local goal=owner:GetPos()+offset
     -- A formation offset can be behind a wall or off the landing.
@@ -207,8 +225,13 @@ local function follow(x,t,dt)
     local delta=(x.e:GetPos()-goal):Length2D()
     local limit=math.max(pace,x.speed)
     local speed=math.min(limit,pace+math.max(0,delta-distance-4)*2)
-    if math.abs(goal.z-x.e:GetPos().z)<24 and (delta<distance+7 or pace<5 and delta<distance+21) then P.Rest(x,dt,yaw); return end
+    if math.abs(goal.z-x.e:GetPos().z)<24 and (delta<distance+7 or pace<5 and delta<distance+21) then
+        local heading=P.Look(x,S.Eyes(leader))
+        P.Rest(x,dt,heading,x.aimPitch)
+        return
+    end
     P.Travel(x,goal,t,dt,math.max(42,speed),distance)
+    P.Look(x,S.Eyes(leader))
 end
 local function engage(x,t,dt)
     local b=BZ.Body(x.target)
@@ -241,6 +264,105 @@ local function idle(x,t,dt)
     end
     P.Rest(x,dt,x.yaw,x.pitch,t<x.up,x.look)
 end
+-- A decision belongs to a single encounter, not a random roll per update.
+-- Keep perceptual work local and never reveal someone through a wall.
+local function observe(x,m,t)
+    if t<m.scan or P.traces<1 then return end
+    m.scan=t+math.Rand(.68,1.08)
+    local origin=x.e:GetPos()+Vector(0,0,58)
+    local best,range,armed,distance=nil,math.huge,nil,math.huge
+    local budget=4
+    for _,q in ipairs(ents.FindInSphere(origin,535)) do
+        if budget<=0 or P.traces<=0 then break end
+        if S.Live(q) and BZ.Body(q)==q and not S.Hidden(q) and not P.Protected(q) then
+            local at=q:EyePos()
+            local dist=origin:DistToSqr(at)
+            if dist<range or dist<distance then
+                budget=budget-1; P.traces=P.traces-1
+                local tr=util.TraceLine({start=origin,endpos=at,filter={x.e,q},mask=MASK_VISIBLE})
+                if not tr.Hit and not tr.StartSolid then
+                    if dist<range then best,range=q,dist end
+                    if q~=x.s.p and dist<distance and S.Kind(S.Held(q)) then armed,distance=q,dist end
+                end
+            end
+        end
+    end
+    m.look=best
+    if armed and not m.react and t>=m.calm then
+        m.person=armed
+        m.react=math.random(2)==1 and 'flee' or 'follow'
+        m.untilTime=t+math.Rand(4,8)
+        m.dest=nil; m.wait=0; x.low=nil
+        P.ClearPath(x)
+    end
+end
+local function roam(x,m,t,away)
+    local origin=x.e:GetPos()
+    local dir=away or Angle(0,x.e:GetAngles().y+math.Rand(-92,92),0):Forward()
+    local _,area=P.AreaAt(origin)
+    local best,score
+    local function consider(pos)
+        if not pos then return end
+        local d=pos-origin
+        local len=d:Length2D()
+        if len<95 or math.abs(d.z)>75 then return end
+        local forward=dir:Dot(d:GetNormalized())
+        if away and forward<-.08 then return end
+        local cost=forward*1.5+math.min(len/380,1)+math.Rand(0,.35)
+        if not score or cost>score then best,score=pos,cost end
+    end
+    -- Random points on large areas as well as neighboring islands. The
+    -- follower still has to compute a complete route before we start.
+    for i=1,3 do
+        local angle=dir:Angle().y+(i-2)*52
+        local p=origin+Angle(0,angle,0):Forward()*math.Rand(160,away and 680 or 440)
+        consider(P.AreaAt(p))
+    end
+    if area then
+        for i,a in ipairs(area:GetAdjacentAreas()) do
+            if i>8 then break end
+            if a:IsValid() and not a:IsBlocked() then consider(a:GetCenter()) end
+        end
+    end
+    m.dest=best; m.arrive=t+math.Rand(4,7)
+    m.fast=away and true or math.random(4)==1
+    if not best then m.wait=t+.95 end
+end
+local function mimic(x,t,dt)
+    local m=x.roam
+    if not m then
+        m={wait=t+math.Rand(.6,1.8),scan=t,calm=0}
+        x.roam=m
+    end
+    observe(x,m,t)
+    if m.react and (t>=m.untilTime or not S.Live(m.person) or P.Protected(m.person)
+        or BZ.Body(m.person)~=m.person or S.Hidden(m.person)) then
+        m.react=nil; m.dest=nil; m.person=nil; m.calm=t+math.Rand(3,6)
+        m.wait=t+math.Rand(.65,1.5); x.base=x.e:GetAngles().y
+        P.ClearPath(x)
+    end
+    if m.react=='follow' then
+        follow(x,t,dt,m.person)
+        return
+    end
+    if t>=m.wait and not m.dest then
+        local away=m.react=='flee' and (x.e:GetPos()-m.person:GetPos()):GetNormalized()
+        roam(x,m,t,away)
+    end
+    if m.dest then
+        local speed=m.fast and x.speed or x.s.p:GetWalkSpeed()
+        x.low=nil; x.aimPitch=nil
+        if t>=m.arrive or x.nav=='blocked' or P.Travel(x,m.dest,t,dt,speed,20) then
+            m.dest=nil; m.wait=t+(m.react and .15 or math.Rand(1.3,4.2))
+            x.base=x.e:GetAngles().y; x.glance=0
+            P.ClearPath(x)
+        end
+    else idle(x,t,dt) end
+    if not m.react and S.Live(m.look) and m.look==BZ.Body(m.look) then
+        local yaw=P.Look(x,m.look:EyePos())
+        if not x.drive then x.face=yaw; x.head=0 end
+    end
+end
 function P.Behave(x,t,dt)
     if x.identity and echo(x,t,dt) then return end
     if t>=(x.visual or 0) then P.Dress(x); x.visual=t+.25 end
@@ -255,5 +377,5 @@ function P.Behave(x,t,dt)
     elseif x.order==O.MOVE then
         if P.Travel(x,x.point,t,dt,x.speed,13) then P.Retarget(x,nil,O.HOLD) end
     elseif x.order==O.ENGAGE then engage(x,t,dt)
-    else idle(x,t,dt) end
+    else mimic(x,t,dt) end
 end

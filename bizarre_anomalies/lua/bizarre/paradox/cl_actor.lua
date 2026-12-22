@@ -77,6 +77,48 @@ local function down(e,pose,weight)
         end
     end
 end
+-- For rigs without the Z-City kick sequence, lift the thigh, extend at
+-- contact, then fold the shin back. Rotate descendants about each joint
+-- so shoes and toes remain attached even with custom leg lengths.
+local function leg(e,left)
+    if not e.ppLeg then
+        local hip=e:LookupBone('ValveBiped.Bip01_R_Thigh')
+        local knee=e:LookupBone('ValveBiped.Bip01_R_Calf')
+        local chain={hip=hip,knee=knee}
+        e.ppLeg=chain
+        if not hip or not knee then return end
+        for i=0,e:GetBoneCount()-1 do
+            local j,lower=i,false
+            while j and j>=0 do
+                if j==knee then lower=true end
+                if j==hip then chain[i]=lower and 2 or 1; break end
+                j=e:GetBoneParent(j)
+            end
+        end
+    end
+    local chain=e.ppLeg
+    if not chain.hip or not chain.knee then return end
+    local hip,knee=e:GetBoneMatrix(chain.hip),e:GetBoneMatrix(chain.knee)
+    if not hip or not knee then return end
+    local u=math.Clamp((.70-left)/.70,0,1)
+    local rise=math.sin(math.pi*u)
+    local a,b=Angle(),Angle()
+    a:RotateAroundAxis(e:GetRight(),rise*84)
+    b:RotateAroundAxis(e:GetRight(),-rise*(6+71*math.sin(math.pi*2*u)^2))
+    local root=hip:GetTranslation()
+    local joint=root+LocalToWorld(knee:GetTranslation()-root,angle_zero,vector_origin,a)
+    for i,part in pairs(chain) do
+        if isnumber(i) then
+            local m=e:GetBoneMatrix(i)
+            if m then
+                local pos,ang=LocalToWorld(m:GetTranslation()-root,m:GetAngles(),root,a)
+                if part==2 then pos,ang=LocalToWorld(pos-joint,ang,joint,b) end
+                m:SetTranslation(pos); m:SetAngles(ang)
+                e:SetBoneMatrix(i,m)
+            end
+        end
+    end
+end
 local function arms(e)
     local left=e:GetNWFloat('BZ.PP.DownEnd',0)-CurTime()
     local pose=left>0 and e.GetNetVar and e:GetNetVar('BZ.PP.Down')
@@ -86,7 +128,10 @@ local function arms(e)
         down(e,pose,u*u*(3-2*u))
         return
     end
-    if e:GetNWFloat('BZ.PP.Fuse',0)>CurTime() or not e.ppRight then return end
+    if e:GetNWFloat('BZ.PP.Fuse',0)>CurTime() then return end
+    local kickLeft=e:GetNWFloat('BZ.PP.Kick',0)-CurTime()
+    if kickLeft>0 then leg(e,kickLeft) end
+    if not e.ppRight then return end
     local t=CurTime()
     local kick=math.max(0,1-(t-(e.ppShot or -2))/.15)^2
     local cycle=e.ppReload and math.Clamp((t-e.ppReload)/e.ppDuration,0,1) or 0
@@ -117,7 +162,7 @@ local function socket(gun,key,fallback)
         return point
     end
 end
-local function held(e)
+local function held(e,body)
     local path=e:GetNWString('BZ.PP.Model','')
     if e.ppPath~=path then
         release(e); e.ppPath=path
@@ -140,10 +185,10 @@ local function held(e)
     end
     local gun=e.ppGun
     if not IsValid(gun) or not e.ppHand then return end
-    local m=e:GetBoneMatrix(e.ppHand)
+    local m=(body or e):GetBoneMatrix(e.ppHand)
     if not m then return end
     local angle=m:GetAngles()
-    if e.ppDirection and e.ppAim>0 then
+    if not body and e.ppDirection and e.ppAim>0 then
         local a=e.ppDirection
         angle=LerpAngle(e.ppAim,angle,Angle(a.p,a.y,180+a.r))
     end
@@ -184,7 +229,14 @@ end)
 return function(actor)
     function actor:GetPlayerColor() return self:GetNWVector('PlayerColor',white) end
     function actor:Draw()
-        if not self.ppHook and self:GetNWFloat('BZ.PP.DownEnd',0)>CurTime() then
+        local rag=self:GetNWEntity('BZ.PP.Dive')
+        if IsValid(rag) then
+            BZ.Paradox.Face(rag)
+            if self:GetNWBool('BZ.PP.Cargo') then held(self,rag) end
+            return
+        end
+        BZ.Paradox.Face(self)
+        if not self.ppHook and math.max(self:GetNWFloat('BZ.PP.DownEnd',0),self:GetNWFloat('BZ.PP.Kick',0))>CurTime() then
             self.ppHook=self:AddCallback('BuildBonePositions',arms)
             self:InvalidateBoneCache()
         end
