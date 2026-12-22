@@ -3,7 +3,7 @@
 local P=BZ.Paradox
 local ring,point,held,back
 local id='BZ.Parallel.Orders'
-local ink,edge,rose,cream=Color(22,14,35,244),Color(149,119,189),Color(242,164,193),Color(250,229,199)
+local ink,rose,cream=Color(22,14,35,244),Color(242,164,193),Color(250,229,199)
 local function send(item,action)
     net.Start('bz_pp_order')
     net.WriteUInt(item.slot,2); net.WriteUInt(item.index,16); net.WriteUInt(item.serial,16); net.WriteUInt(action,4)
@@ -17,136 +17,238 @@ local function clear()
     if IsValid(ring) then ring:Remove() end
     ring=nil; point=nil
 end
+function P.OrdersOpen() return IsValid(ring) end
+
+-- All distances are in the same design space for drawing and hit testing.
+-- Clockwise from the right. HOLD and the three MIMIC profiles share a branch.
+local sectors={6,5,4,3,1}
+local modes={2,11,6,12}
+local orbit={}
+for i,id in ipairs(sectors) do
+    local angle=(i-1)*72
+    orbit[i]={id=id,angle=angle,x=math.cos(math.rad(angle)),y=math.sin(math.rad(angle))}
+end
+local tiles={}
+local fontScale
+local function prepare(k)
+    if not tiles.core then
+        for _,asset in ipairs({'orbit','core','glyphs','tab','focus'}) do
+            tiles[asset]=Material('bizarre_anomalies/paradox/orders_'..asset..'.png','smooth mips')
+        end
+    end
+    if fontScale==k then return end
+    fontScale=k
+    for name,size in pairs({Order=19,Caption=16,Mark=14,Life=21}) do
+        surface.CreateFont('PP.'..name,{font='Roboto',size=math.max(11,math.Round(k*size)),
+            extended=true,weight=name=='Caption' and 600 or 900})
+    end
+end
+local milk=Color(250,247,239)
+local iris=Color(204,182,242)
+local mid=TEXT_ALIGN_CENTER
+local function ease(t)
+    t=math.Clamp(t,0,1)
+    return t*t*(3-2*t)
+end
+local function branchX(i) return (i==1 or i==4) and 338 or 358 end
+local function branchY(i) return (i-2.5)*67 end
 local function open(s,slot)
     local pane=vgui.Create('DPanel')
     ring=pane
     local entry={slot=slot,index=s.slots[slot].id,serial=s.slots[slot].serial}
     local inv=s.slots[slot].inv
-    local k=math.Clamp(math.min(ScrH()/960,ScrW()/1320),.64,1.35)
-    local r=math.floor(227*k)
-    local middle=TEXT_ALIGN_CENTER
-    pane:SetSize(ScrW(),ScrH()); pane:MakePopup(); pane:SetKeyboardInputEnabled(false)
-    input.SetCursorPos(ScrW()/2,ScrH()/2)
-    surface.CreateFont('PP.Order',{font='Roboto',size=math.Round(k*20),extended=true,weight=900})
-    surface.CreateFont('PP.Caption',{font='Roboto',size=math.Round(k*16),extended=true,weight=600})
-    local cx,cy=ScrW()/2,ScrH()/2
+    local k,cx,cy,width,height
+    local function layout()
+        local w,h=ScrW(),ScrH()
+        width,height=w,h
+        k=math.min(w/990,h/766,1.65)
+        cx,cy=math.floor(w/2),math.floor(h/2-12*k)
+        pane:SetSize(w,h)
+        prepare(k)
+    end
+    layout()
+    pane:MakePopup(); pane:SetKeyboardInputEnabled(false)
+    input.SetCursorPos(cx,cy)
     local birth=RealTime()
-    local profiles=false
-    local rows={11,6,12}
-    local slices={}
-    local function pos(a,radius)
-        return {x=cx+math.sin(a)*radius,y=cy-math.cos(a)*radius}
-    end
-    local span=math.pi/3
-    for i=1,6 do
-        local center=(i-1)*span
-        local item={center=pos(center,r*.728),tiles={},accent={}}
-        for j=0,15 do
-            local a=center-span*.48+j*(span*.96)/16
-            local b=a+span*.96/16
-            item.tiles[j+1]={pos(a,r*.47),pos(a,r),pos(b,r),pos(b,r*.47)}
-            item.accent[j+1]={pos(a,r*.973),pos(a,r),pos(b,r),pos(b,r*.973)}
-        end
-        slices[i]=item
-    end
-    local barY=inv and r*.14 or r*1.08
-    local supply=-r*1.30
-    local function hover()
-        local x,y=gui.MouseX()-cx,gui.MouseY()-cy
-        if profiles then
-            if math.abs(x)>r*.94 then return end
-            for i,op in ipairs(rows) do
-                if math.abs(y-(i-2)*r*.35)<r*.15 then return op end
-            end
-            return
-        end
-        if y>=barY and y<=barY+r*.22 then
-            if inv and math.abs(x)<r*.7 then return P.dismiss end
-            if not inv and math.abs(x)>.025*r and math.abs(x)<r*.91 then
-                return x<0 and P.replace or P.dismiss
-            end
-        end
-        if inv then return end
-        if y>=supply and y<=supply+r*.22 then
-            if (s.slots[entry.slot].grenade or 0)==0 and math.abs(x)>.025*r and math.abs(x)<r*.91 then
-                return x<0 and P.frag or P.flash
-            end
-            return
-        end
-        local dist=x*x+y*y
-        if dist<(r*.43)^2 or dist>(r*1.35)^2 then return end
-        return math.floor((math.atan2(x,-y)+span*.5)/span)%6+1
-    end
-    local selected=Color(83,48,92,249)
-    function pane:Paint()
-        local lang=BZ.Words('pp')
-        if not current(s,entry) then clear(); return end
-        local hot=hover()
-        local x=s.slots[entry.slot]
-        self:SetAlpha(255*math.min(1,(RealTime()-birth)*9))
-        local function button(dx,w,action,label,y)
-            y=y or barY
-            draw.RoundedBox(6,cx+dx-w/2,cy+y,w,r*.22,hot==action and selected or ink)
-            BZ.DrawLabel(w-10,label,'PP.Caption',cx+dx,cy+y+r*.11,action==P.dismiss and rose or cream,middle,middle)
-        end
-        if profiles then
-            draw.RoundedBox(9,cx-r,cy-r*.84,r*2,r*1.6,ink)
-            draw.SimpleText(lang.profile,'PP.Order',cx,cy-r*.66,cream,middle,middle)
-            for i,op in ipairs(rows) do
-                local variant=P.variants[op]
-                local y=cy+(i-2)*r*.35
-                local currentMode=x.order==6 and variant==x.mode
-                draw.RoundedBox(6,cx-r*.94,y-r*.15,r*1.88,r*.30,hot==op and selected or ink)
-                local label=lang['mode'..variant]
-                BZ.DrawLabel(r*1.78,(currentMode and '◆  ' or '')..label,'PP.Order',cx,y-r*.054,currentMode and rose or cream,middle,middle)
-                BZ.DrawLabel(r*1.78,lang['hint'..variant],'PP.Caption',cx,y+r*.06,hot==op and cream or edge,middle,middle)
-            end
-            draw.SimpleText(lang.back,'PP.Caption',cx,cy+r*.62,edge,middle,middle)
-            return
-        end
+    local last,untilTime,spread=birth,0,0
+    local branch,returning=false,false
+    local heat={}
+    local function hover(t)
+        local x,y=(gui.MouseX()-cx)/k,(gui.MouseY()-cy)/k
+        local ax=math.abs(x)
         if inv then
-            draw.RoundedBox(9,cx-r*.78,cy-r*.44,r*1.56,r*.93,ink)
-            draw.SimpleText('PARALLEL INVASION','PP.Order',cx,cy-r*.26,cream,middle,middle)
-            draw.SimpleText(lang.immortal..'   /   '..lang.back,'PP.Caption',cx,cy-r*.05,edge,middle,middle)
-            button(0,r*1.4,P.dismiss,lang.hunt)
+            if ax<110 and math.abs(y-146)<=26 then return P.dismiss end
             return
         end
-        if (x.grenade or 0)>0 then
-            button(0,r*1.82,0,lang.carrying..(x.grenade==1 and lang.frag or lang.flash),supply)
+        local d=x*x+y*y
+        local sector
+        if d>=106^2 and d<=232^2 then
+            sector=sectors[math.floor(math.atan2(y,x)/math.rad(72)+.5)%5+1]
+        end
+        if sector~=6 then returning=false end
+        if sector==6 and not returning then
+            branch=true; untilTime=t+.16
+        end
+        if branch then
+            -- Accept diagonal travel and the gaps between moving tabs.
+            if x>=177 and x<=471 and math.abs(y)<=144 and (not sector or sector==6) then
+                untilTime=t+.16
+                for i,op in ipairs(modes) do
+                    if math.abs(x-branchX(i))<=108 and math.abs(y-branchY(i))<=30 then
+                        return op,i
+                    end
+                end
+            elseif t>=untilTime or sector and sector~=6 then
+                branch=false
+            end
+        end
+        if ax>4 and ax<=208 then
+            if math.abs(y+268)<=26 then return x<0 and P.frag or P.flash end
+            if math.abs(y-268)<=26 then return x<0 and P.replace or P.dismiss end
+        end
+        return sector
+    end
+    local function text(str,x,y,width,font,col)
+        BZ.DrawLabel(width*k,str,'PP.'..font,math.Round(cx+x*k),math.Round(cy+y*k),col,mid,mid)
+    end
+    local function glyph(n,x,y,sz,color)
+        local u,v=(n-1)%4*.25,math.floor((n-1)/4)*.25
+        surface.SetMaterial(tiles.glyphs)
+        surface.SetDrawColor(color)
+        surface.DrawTexturedRectUV(cx+(x-sz/2)*k,cy+(y-sz/2)*k,sz*k,sz*k,u,v,u+.25,v+.25)
+    end
+    local function image(mat,x,y,w,h)
+        surface.SetMaterial(mat)
+        surface.DrawTexturedRectUV(cx+(x-w*.5)*k,cy+(y-h*.5)*k,w*k,h*k,0,0,1,1)
+    end
+    local function info(x,lang)
+        surface.SetDrawColor(255,255,255,251)
+        image(tiles.core,0,0,216,216)
+        text(inv and 'PARALLEL INVASION' or 'DEAD DOUBLE   /   0'..slot,0,-1,167,'Caption',milk)
+        local mode=x.order==6 and lang['mode'..x.mode] or lang['order'..x.order]
+        text(inv and lang.immortal or mode,0,21,155,'Order',iris)
+        if inv then glyph(16,0,53,43,milk); return end
+        local hp=math.Clamp(x.hp/P.C.double.hp,0,1)
+        local tint=hp<.34 and rose or milk
+        text(x.hp..lang.health,0,46,120,'Life',tint)
+        surface.SetDrawColor(83,76,98,255)
+        surface.DrawRect(cx-55*k,cy+63*k,110*k,4*k)
+        surface.SetDrawColor(tint)
+        surface.DrawRect(cx-55*k,cy+63*k,110*k*hp,4*k)
+    end
+    local function tab(op,x,y,w,h,name,chosen,fade)
+        local v=heat[op] or 0
+        local selected=chosen and 1 or 0
+        local alpha=math.floor(255*fade)
+        if alpha==0 then return end
+        surface.SetDrawColor(49+v*27+selected*60,47+v*20+selected*44,63+v*40+selected*83,alpha)
+        image(tiles.tab,x,y,w,h)
+        local inkCol=op==P.dismiss and rose or (chosen or v>.5) and milk or iris
+        local left=x-w*.5+30
+        local label=milk
+        if alpha<255 then
+            inkCol=Color(inkCol.r,inkCol.g,inkCol.b,alpha)
+            label=Color(milk.r,milk.g,milk.b,alpha)
+        end
+        glyph(op==6 and 13 or op,left+v*2,y,32,inkCol)
+        text(name,x+(chosen and 4 or 15)+v*2,y,w-(chosen and 88 or 66),'Caption',label)
+        if chosen then glyph(14,x+w*.5-25,y,17,label) end
+    end
+    function pane:Paint()
+        if not current(s,entry) then clear(); return end
+        if width~=ScrW() or height~=ScrH() then layout() end
+        local lang=BZ.Words('pp')
+        local x=s.slots[slot]
+        local t=RealTime()
+        local dt=math.min(.1,t-last)
+        last=t
+        local hot,row=hover(t)
+        local loaded=(x.grenade or 0)>0
+        if loaded and (hot==P.frag or hot==P.flash) then hot=nil end
+        spread=math.Approach(spread,branch and 1 or 0,dt*(branch and 5.8 or 7.5))
+        local button=hot==6 and not row and 0 or hot
+        for i=0,12 do
+            heat[i]=math.Approach(heat[i] or 0,i==button and 1 or 0,dt*9)
+        end
+        self:SetAlpha(255*ease((t-birth)/.14))
+        if inv then
+            info(x,lang)
+            tab(P.dismiss,0,146,224,56,lang.hunt,false,1)
+            text(lang.back,0,194,225,'Caption',milk)
+            return
+        end
+        local grouped=x.order==2 or x.order==6
+        local profile=x.order==2 and lang.order2 or lang['mode'..x.mode]
+        surface.SetDrawColor(255,255,255,245)
+        image(tiles.orbit,0,0,512,512)
+        for _,item in ipairs(orbit) do
+            local op=item.id
+            local active=op==x.order or op==6 and grouped
+            local hoverValue=op==6 and math.max(heat[0],spread*.44) or heat[op]
+            local h=ease(hoverValue)
+            local ux,uy=item.x,item.y
+            if active or h>0 then
+                surface.SetMaterial(tiles.focus)
+                surface.SetDrawColor(149+34*h,113+30*h,213+14*h,(active and 155 or 0)+76*h)
+                surface.DrawTexturedRectRotated(cx+ux*160*k,cy+uy*160*k,192*k,320*k,-item.angle)
+            end
+            local d=165+2*h
+            local px,py=d*ux,d*uy
+            local tone=(active or h>.2) and milk or iris
+            glyph(op,px,py-(op==6 and 19 or 12),43+h*4,tone)
+            text(lang['order'..op],px,py+(op==6 and 16 or 24),op==6 and 98 or 114,'Order',milk)
+            if op==6 then
+                glyph(15,211+4*h,0,17,milk)
+                if grouped then text(profile,px,py+37,103,'Mark',milk) end
+            end
+            if active then glyph(14,ux*209,op==6 and -35 or uy*209,17,milk) end
+        end
+        info(x,lang)
+        if loaded then
+            local frag=x.grenade==1
+            tab(frag and P.frag or P.flash,0,-268,288,56,lang.carrying..(frag and lang.frag or lang.flash),true,1)
         else
-            button(-r*.47,r*.88,P.frag,lang.giveFrag,supply)
-            button(r*.47,r*.88,P.flash,lang.giveFlash,supply)
+            tab(P.frag,-105,-268,206,56,lang.giveFrag,false,1)
+            tab(P.flash,105,-268,206,56,lang.giveFlash,false,1)
         end
-        button(-r*.47,r*.88,P.replace,lang.replace)
-        button(r*.47,r*.88,P.dismiss,lang.remove)
-        draw.NoTexture()
-        for i,item in ipairs(slices) do
-            surface.SetDrawColor(hot==i and selected or ink)
-            for _,tile in ipairs(item.tiles) do surface.DrawPoly(tile) end
-            surface.SetDrawColor(hot==i and rose or x.order==i and cream or edge)
-            for _,tile in ipairs(item.accent) do surface.DrawPoly(tile) end
-            local at=item.center
-            draw.SimpleText(string.format('%02d',i),'PP.Caption',at.x,at.y-15*k,hot==i and cream or edge,middle,middle)
-            BZ.DrawLabel(r*.55,lang['order'..i],'PP.Order',at.x,at.y+6*k,hot==i and rose or cream,middle,middle)
+        tab(P.replace,-105,268,206,56,lang.replace,false,1)
+        tab(P.dismiss,105,268,206,56,lang.remove,false,1)
+        if spread>0 then
+            for i,op in ipairs(modes) do
+                local value=ease((spread-(i-1)*.055)/.835)
+                local chosen=op==2 and x.order==2 or x.order==6 and x.mode==P.variants[op]
+                local name=op==2 and lang.order2 or lang['mode'..P.variants[op]]
+                tab(op,branchX(i)-14*(1-value),branchY(i),221,64,name,chosen,value)
+            end
         end
-        draw.RoundedBox(r*.41,cx-r*.45,cy-r*.45,r*.9,r*.9,ink)
-        draw.SimpleText('DEAD DOUBLE  /  '..entry.slot,'PP.Caption',cx,cy-29*k,rose,middle,middle)
-        BZ.DrawLabel(r*.86,hot==P.frag and lang.frag or hot==P.flash and lang.flash or hot==P.replace and lang.replace or hot==P.dismiss and lang.remove or hot and lang['help'..hot] or lang['order'..x.order],'PP.Caption',cx,cy,cream,middle,middle)
-        draw.SimpleText(lang.back,'PP.Caption',cx,cy+29*k,edge,middle,middle)
+        local tip
+        if row and hot~=2 then tip=lang['hint'..P.variants[hot]]
+        elseif hot and hot<=6 then tip=lang['help'..hot] end
+        local backText=branch and lang.returnToWheel or lang.back
+        local caption=tip and tip..'    /    '..backText or backText
+        draw.SimpleTextOutlined(caption,'PP.Caption',cx,cy+320*k,milk,mid,mid,1,ink)
     end
     function pane:OnMousePressed(key)
         if key~=MOUSE_LEFT and key~=MOUSE_RIGHT then return end
         if not current(s,entry) then clear(); return end
-        local act=hover()
-        if profiles and key==MOUSE_RIGHT then profiles=false; return end
-        if not profiles and key==MOUSE_LEFT and act==6 then
-            profiles=true; input.SetCursorPos(cx,cy); return
+        local op,row=hover(RealTime())
+        if branch and key==MOUSE_RIGHT then
+            branch=false; returning=true
+            return
         end
+        if op==6 and not row and key==MOUSE_LEFT then
+            branch=true; returning=false; untilTime=RealTime()+.2
+            return
+        end
+        if (op==P.frag or op==P.flash) and (s.slots[slot].grenade or 0)>0 and key==MOUSE_LEFT then return end
         clear()
-        if not act or key~=MOUSE_LEFT or not current(s,entry) then return end
-        if act>=3 and act<=5 then
-            entry.action=act; point=entry
-        else send(entry,act) end
+        if not op or key~=MOUSE_LEFT or not current(s,entry) then return end
+        -- A short release at the pointer does not delay the command.
+        -- The slot pulses separately, only when its server state changes.
+        s.press={x=gui.MouseX(),y=gui.MouseY(),time=RealTime(),k=k,icon=op==6 and 13 or op}
+        if op>=3 and op<=5 then
+            entry.action=op; point=entry
+        else send(entry,op) end
     end
 end
 function P.OrderInput(s)
@@ -190,6 +292,18 @@ local function acquisition(s,k)
     end
 end
 function P.OrderHint(s,lang,k)
+    local p=s.press
+    if p then
+        local f=(RealTime()-p.time)/.18
+        if f>=1 or s.suppressed then s.press=nil
+        else
+            local r=(13+23*ease(f))*p.k
+            surface.SetMaterial(tiles.glyphs)
+            surface.SetDrawColor(232,222,255,210*(1-f))
+            local u,v=(p.icon-1)%4*.25,math.floor((p.icon-1)/4)*.25
+            surface.DrawTexturedRectUV(p.x-r/2,p.y-r/2,r,r,u,v,u+.25,v+.25)
+        end
+    end
     acquisition(s,k)
     if point then
         local caption=point.action==3 and lang.point or lang.enemy

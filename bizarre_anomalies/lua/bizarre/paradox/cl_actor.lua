@@ -164,7 +164,12 @@ local function socket(gun,key,fallback)
 end
 local function held(e,body)
     local path=e:GetNWString('BZ.PP.Model','')
-    if e.ppPath~=path then
+    -- ClientsideModel can be culled independently of its owner. Rebuild
+    -- once when a previously valid model disappears, not every draw pass.
+    if e.ppPath~=path or e.ppGun~=nil and not IsValid(e.ppGun) then
+        if e.ppPath~=path and e:GetNWBool('BZ.PP.Cargo') then
+            e.ppFlash=nil; e.ppReload=nil; e.ppShot=nil; e.ppAim=0; e.ppDirection=nil
+        end
         release(e); e.ppPath=path
         if path~='' and util.IsValidModel(path) then
             local gun=ClientsideModel(path,RENDERGROUP_OPAQUE)
@@ -217,7 +222,8 @@ net.Receive('bz_pp_fire',function()
     local duration=net.ReadFloat()
     local serial=net.ReadUInt(16)
     local report=not reload and net.ReadString()
-    if not IsValid(e) or e:GetClass()~=BZ.Paradox.class or e:GetNWInt('BZ.PP.Serial')~=serial then return end
+    if not IsValid(e) or e:GetClass()~=BZ.Paradox.class or e:GetNWInt('BZ.PP.Serial')~=serial
+        or e:GetNWBool('BZ.PP.Cargo') then return end
     if reload then
         e.ppReload=CurTime(); e.ppDuration=duration
         sound.Play('weapons/pistol/pistol_reload1.wav',e:WorldSpaceCenter(),69,96,.68)

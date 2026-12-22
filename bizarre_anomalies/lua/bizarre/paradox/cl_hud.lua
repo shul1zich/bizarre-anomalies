@@ -65,8 +65,13 @@ local function side(s,i,t,lang)
     end
     if a then
         local accent=a.inv and rose or col
+        if a.pulse and t-a.pulse<.42 then
+            local f=(t-a.pulse)/.42
+            picture('dial',x,-65,104+36*f,200*(1-f),false,206,182,255)
+        end
         local status=a.inv and lang.chase or lang['order'..a.order] or lang.idle
-        if a.order==6 and a.mode~=P.standard then status=P.profiles[a.mode] or status end
+        if a.order==6 and a.mode~=P.standard then status=lang['mode'..a.mode] or status end
+        if a.scout then status=lang.tracking end
         if a.frozen then status=lang.paused
         elseif a.diving then status=lang.diving
         elseif a.warn>t then status=a.inv and lang.fusion or lang.warning
@@ -86,6 +91,7 @@ local function side(s,i,t,lang)
 end
 function P.DrawHUD(s,lang,t)
     layout()
+    if P.OrdersOpen() then return end
     local spent=s.save>t or s.suppressed
     picture('dial',0,-76,164,spent and 56 or 205)
     side(s,1,t,lang)

@@ -9,12 +9,16 @@ local function releasePose(x)
 end
 function P.Retarget(x,target,order,point,mode)
     if x.inv then return end
+    x.scout=nil
     x.entry=nil; x.door=nil; x.avoid=nil; x.avoidPoint=nil; x.inspect=0
     x.formation=nil; x.roam=nil; x.kick=nil; x.laugh=nil; x.runup=nil; x.takeoff=nil; x.backoff=nil
     releasePose(x)
-    if x.dive then x.dive.released=true end
     x.mode=mode or P.standard
     x.order=order or (target and O.HUNT or O.MIMIC)
+    if x.dive then
+        x.dive.released=true
+        if IsValid(x.dive.rag) then x.dive.rag:SetNWBool('BZ.PP.Grin',x.order==O.HUNT) end
+    end
     x.target=target; x.point=point; x.warn=nil
     x.identity=nil; x.carry=nil; x.escape=nil; x.escapeFrom=nil; x.leg=nil; x.low=nil; x.aimPitch=nil
     x.firing=nil; x.burst=nil; x.reload=nil; x.nextShot=nil; x.rounds=0; x.sight=nil
@@ -295,11 +299,12 @@ local function observe(x,m,t)
         local q=m.person
         if not eligible(x,q) then forget(x,m,t); return end
         if contact(x,q,src) then
-            m.lastPos=BZ.Body(q):GetPos(); m.seen=t
+            m.lastPos=BZ.Body(q):GetPos(); m.seen=t; m.visible=true
             if shy then m.hide=nil end
             return
         end
         if curious then
+            m.visible=false
             if t-m.seen>1.3 then forget(x,m,t) end
             return
         end
@@ -329,7 +334,7 @@ local function observe(x,m,t)
     m.look=best
     if best and (shy or curious) and (shy or t>=m.calm) then
         m.person=best; m.react=shy and 'flee' or 'watch'
-        m.seen=t; m.lastPos=BZ.Body(best):GetPos(); m.hide=nil; m.rest=nil
+        m.seen=t; m.visible=true; m.lastPos=BZ.Body(best):GetPos(); m.hide=nil; m.rest=nil
     elseif not shy and not curious and armed and not m.react and t>=m.calm then
         m.person=armed
         m.react=math.random(2)==1 and 'flee' or 'follow'
@@ -339,7 +344,7 @@ local function observe(x,m,t)
     P.ClearPath(x)
 end
 local function curiousFollow(x,m,t,dt)
-    local fresh=t-m.seen<.4
+    local fresh=m.visible and t-m.seen<.4
     local pos=fresh and BZ.Body(m.person):GetPos() or m.lastPos
     local delta=pos-x.e:GetPos()
     local d=delta:Length2D()
@@ -411,6 +416,11 @@ local function mimic(x,t,dt)
     if m.react and (not eligible(x,m.person) or m.untilTime and t>=m.untilTime) then
         forget(x,m,t)
     end
+    -- The last position remains a navigation hint, never a source of
+    -- sight. Expire stale observations if the shared trace budget runs out.
+    local scout
+    if m.react=='watch' and m.visible and t-m.seen<.8 then scout=m.person end
+    if x.scout~=scout then x.scout=scout; x.s.dirty=true end
     if m.react=='watch' then return curiousFollow(x,m,t,dt) end
     if m.hide then
         P.Rest(x,dt,(m.lastPos-x.e:GetPos()):Angle().y,0,true)

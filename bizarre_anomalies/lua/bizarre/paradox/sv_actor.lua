@@ -152,8 +152,12 @@ function P.Destroy(x,why)
     if s.slots[x.slot]==x then s.slots[x.slot]=nil end
     if s.hunter==x then s.hunter=nil; P.Proximity(CurTime(),true) end
     x.grenade=nil
+    local exit
     if x.dive then
         local rag=x.dive.rag
+        -- The hidden actor is still at takeoff. Anchor the final effect
+        -- and its sound recipients to the body before releasing it.
+        if IsValid(rag) then exit=rag:WorldSpaceCenter()-Vector(0,0,35) end
         if why=='broken' and IsValid(rag) then
             local old=s.debris[x.slot]
             if IsValid(old) then s.falls[old]=nil; old:Remove() end
@@ -162,7 +166,7 @@ function P.Destroy(x,why)
             s.debris[x.slot]=rag; s.falls[rag]=CurTime()+C.fall
             rag:SetCollisionGroup(COLLISION_GROUP_DEBRIS); rag:SetRenderMode(RENDERMODE_TRANSALPHA)
             rag:SetNWFloat('BZ.PP.Fall',CurTime())
-            P.FX('fall',x,rag); x.dive=nil; why='spent'
+            P.FX('fall',x,rag,exit); x.dive=nil; why='spent'
         else P.EndDive(x) end
     end
     if s.focus==x.slot then
@@ -176,7 +180,7 @@ function P.Destroy(x,why)
             local ok,err=pcall(function()
                 if why=='broken' then
                     if not fall(x,CurTime()) then P.FX('breakup',x) end
-                elseif why=='dismiss' or why=='replace' then P.FX('dismiss',x) end
+                elseif why=='dismiss' or why=='replace' then P.FX('dismiss',x,nil,exit) end
             end)
             e:Remove()
             if not ok then ErrorNoHalt('[PARALLEL] teardown '..tostring(err)..'\n') end
@@ -292,6 +296,7 @@ function P.Update(x,t)
         if x.laugh then x.laugh.ends=x.laugh.ends+elapsed end
         for _,k in ipairs(paused) do if x[k] then x[k]=x[k]+elapsed end end
         if not x.frozen then
+            if x.scout then x.scout=nil; x.roam.visible=false; x.roam.scan=0 end
             x.frozen=true; cancel(x); P.ClearPath(x)
             e.loco:SetVelocity(vector_origin); e:SetPlaybackRate(0); s.dirty=true
         end

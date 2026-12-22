@@ -1,5 +1,5 @@
 BZ = BZ or {}
-BZ.Version = '0.19.1'
+BZ.Version = '0.19.2'
 BZ.Config = {
     Category='Bizarre Anomalies', ScanInterval=0.1, Range=1500, TouchDistance=44,
     TurnRate=290, WalkSpeed=220, MagnetSpeed=520, MagnetAcceleration=2500,

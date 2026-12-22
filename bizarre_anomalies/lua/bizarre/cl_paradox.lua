@@ -10,6 +10,43 @@ local wheel=BZ.Schultz.NewWheel(id..'.Wheel','bz_pp_cycle',nil,function()
     return BZ.Body(p)~=p
 end)
 local violet,rose,bright=Color(166,112,213),Color(239,120,165),Color(255,199,237)
+-- Merge contacts from both slots. A refresh, transfer between slots or
+-- rapid reacquisition reverses the existing fade rather than flashing.
+local function contacts(s,t)
+    for _,v in pairs(s.contacts) do v.wanted=false end
+    for _,slot in pairs(s.slots) do
+        local idx=slot.scout
+        if idx then
+            local v=s.contacts[idx]
+            if not v or v.user~=slot.user then
+                v={user=slot.user,gain=0,last=t,color=Color(0,0,0),list={}}
+                s.contacts[idx]=v
+            end
+            v.wanted=true
+        end
+    end
+end
+local function scoutHalos(s,t)
+    for idx,v in pairs(s.contacts) do
+        local dt=math.max(0,t-v.last)
+        v.last=t
+        local q=Entity(idx)
+        v.gain=math.Approach(v.gain,v.wanted and 1 or 0,dt/(v.wanted and .2 or .28))
+        if not v.wanted and v.gain==0 then s.contacts[idx]=nil
+        elseif IsValid(q) and q:IsPlayer() and q:UserID()==v.user and q:Alive()
+            and not s.marks[idx] and not BZ.Schultz.Hidden(q) then
+            local body=BZ.Body(q)
+            if IsValid(body) and not body:IsDormant() and v.gain>0 then
+                -- Source's additive halo pass uses RGB intensity.
+                local f=v.gain*v.gain*(3-2*v.gain)
+                local c=v.color
+                c.r,c.g,c.b=math.floor(174*f),math.floor(151*f),math.floor(242*f)
+                v.list[1]=body
+                halo.Add(v.list,c,1.5,1.5,1,true,true)
+            end
+        end
+    end
+end
 local function halos()
     local s,p=state,LocalPlayer()
     if not s or not IsValid(p) or not p:Alive() then return end
@@ -25,6 +62,7 @@ local function halos()
             if q:Alive() then halo.Add({BZ.Body(q)},bright,1.6,1.6,2,true,true) else s.marks[idx]=nil end
         end
     end
+    scoutHalos(s,CurTime())
     local body=BZ.Body(p)
     local src=p:EyePos()
     if body~=p then
@@ -64,7 +102,7 @@ end
 net.Receive('bz_pp_state',function()
     if not net.ReadBool() then remove(); P.ClearFX(LocalPlayer()); return end
     local t=CurTime()
-    local s=state or {slots={},broken={},marks={}}
+    local s=state or {slots={},broken={},marks={},contacts={}}
     local choice=net.ReadUInt(2)
     if s.choice~=choice then s.changed=t; s.untilMsg=0 end
     s.choice=choice; s.focus=net.ReadUInt(2)
@@ -78,10 +116,18 @@ net.Receive('bz_pp_state',function()
             local idx=net.ReadUInt(16)
             local serial=net.ReadUInt(16)
             local a=before and before.id==idx and before.serial==serial and before or {start=t,id=idx,serial=serial}
+            local order,mode,gear,scout,blocked,diving=a.order,a.mode,a.grenade,a.scout,a.blocked,a.diving
             a.inv=net.ReadBool(); a.hp=net.ReadUInt(12)
             a.blocked=net.ReadBool()
             a.order=net.ReadUInt(3); a.echo=net.ReadBool(); a.warn=net.ReadFloat(); a.frozen=net.ReadBool()
             a.grenade=net.ReadUInt(2); a.diving=net.ReadBool(); a.mode=net.ReadUInt(2)
+            a.scout=nil; a.user=nil
+            if a.mode==P.curious then
+                local index=net.ReadUInt(16)
+                if index>0 then a.scout=index; a.user=net.ReadUInt(32) end
+            end
+            if order~=a.order or mode~=a.mode or gear~=a.grenade or scout~=a.scout
+                or blocked~=a.blocked or diving~=a.diving then a.pulse=t end
             s.slots[i]=a; s.broken[i]=nil
         else
             if before then s.broken[i]=t end
@@ -93,9 +139,10 @@ net.Receive('bz_pp_state',function()
         hook.Add('HUDPaint',id,drawOwner)
     end
     if s.suppressed then
-        P.StopOrders(); s.orders=nil; s.marks={}
-    elseif not s.orders then
-        P.StartOrders(s); s.orders=true
+        P.StopOrders(); s.orders=nil; s.marks={}; s.contacts={}
+    else
+        contacts(s,t)
+        if not s.orders then P.StartOrders(s); s.orders=true end
     end
     state=s
     wheel(not s.suppressed)

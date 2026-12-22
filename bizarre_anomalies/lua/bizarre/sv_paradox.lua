@@ -41,13 +41,21 @@ function P.Sync(s,msg)
                 net.WriteUInt(x.order or 0,3); net.WriteBool(x.identity~=nil); net.WriteFloat(x.warn or 0)
                 net.WriteBool(x.frozen==true); net.WriteUInt(x.grenade and x.grenade.kind or 0,2)
                 net.WriteBool(x.dive~=nil); net.WriteUInt(x.mode or P.standard,2)
+                -- Only the owner receives this identity, never an NW field
+                -- or a continuous position stream.
+                if x.mode==P.curious then
+                    local q=x.scout
+                    if not x.frozen and S.Live(q) and not BZ.Suppressed(p) then
+                        net.WriteUInt(q:EntIndex(),16); net.WriteUInt(q:UserID(),32)
+                    else net.WriteUInt(0,16) end
+                end
             end
         end
     end
     net.Send(p)
 end
-function P.FX(name,x,body)
-    local pos=x.e:GetPos()
+function P.FX(name,x,body,origin)
+    local pos=origin or x.e:GetPos()
     if name=='merge' then
         pos=(x.e:WorldSpaceCenter()+body:WorldSpaceCenter())*.5-Vector(0,0,35)
     end
@@ -224,6 +232,11 @@ local function visibility(p)
         if untilTime>CurTime() and S.Live(q) then AddOriginToPVS(BZ.Body(q):WorldSpaceCenter()) end
     end
     for _,x in pairs(s.slots) do
+        local q=x.scout
+        if q and not x.frozen and S.Live(q) then
+            local body=BZ.Body(q)
+            if not p:TestPVS(body) then AddOriginToPVS(body:WorldSpaceCenter()) end
+        end
         if x.dive and IsValid(x.dive.rag) then AddOriginToPVS(x.dive.rag:WorldSpaceCenter()) end
         if IsValid(x.e) and not p:TestPVS(x.e) then AddOriginToPVS(x.e:WorldSpaceCenter()) end
     end
@@ -273,7 +286,9 @@ local function gone(p)
         if s.hits then s.hits[p]=nil end
         for i=1,2 do
             local x=s.slots[i]
-            if x and x.target==p then
+            if x and x.mode==P.curious and x.roam and x.roam.person==p then
+                P.Retarget(x,nil,P.O.MIMIC,nil,P.curious)
+            elseif x and x.target==p then
                 if x.inv then P.Destroy(x,'dismiss') else P.Retarget(x,nil) end
             end
         end

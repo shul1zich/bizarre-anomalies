@@ -421,6 +421,7 @@ do
     P.Retarget(bomb,nil,P.O.HOLD)
     P.StepDive(bomb,t+.7)
     check(bomb.grenade and objects[#objects]==rag,'order change cancels pending use')
+    check(not rag:GetNWBool('BZ.PP.Grin'),'rag leaves HUNT expression on new order')
     local onMesh=P.OnMesh
     P.OnMesh=no
     P.StepDive(bomb,t+2.4)
@@ -504,8 +505,23 @@ do
         check(not bomb.roam.person and not bomb.roam.look,'ignore own master in mode '..command)
     end
     ents.FindInSphere=function() return {p,q} end
+    wall=true; P.Behave(bomb,now+.5,.08); wall=false
+    check(not bomb.scout and not bomb.roam.person,'CURIOUS cannot acquire through a wall')
+    P.Command(bomb,12)
     P.Behave(bomb,now+.5,.08)
     check(bomb.mode==P.curious and bomb.roam.person==q and bomb.drive,'CURIOUS approaches unarmed stranger')
+    check(bomb.scout==q and s.dirty,'positive line of sight starts scouting')
+    P.Sync(s)
+    local frame=frames[#frames]
+    check(frame[3]==p and frame[1]=='bz_pp_state','contact goes only to owner')
+    local adds=0
+    AddOriginToPVS=function(pos) if pos:DistToSqr(q:WorldSpaceCenter())<1 then adds=adds+1 end end
+    hooks.SetupPlayerVisibility(r)
+    check(adds==0,'no scouting for other owner')
+    hooks.SetupPlayerVisibility(p)
+    check(adds==1,'scouted target in owner PVS')
+    P.Behave(bomb,now+.91,.08)
+    check(not s.dirty,'no repeat packet when tracking the same person')
     q.pos=pos+Vector(70,0,0)
     ents.FindInSphere=function() return {q,r} end
     P.Behave(bomb,now+1,.08)
@@ -516,8 +532,22 @@ do
     q.pos=pos+Vector(160,0,0)
     P.Behave(bomb,now+1.5,.08)
     check(bomb.drive,'follows departing player')
-    wall=true; P.Behave(bomb,now+2.9,.08); wall=false
+    wall=true; P.Behave(bomb,now+2.01,.08)
+    check(not bomb.scout and s.dirty and bomb.roam.person==q,'no live scouting while moving to last seen spot')
+    adds=0; hooks.SetupPlayerVisibility(p)
+    check(adds==0,'visibility origin released on occlusion')
+    P.Behave(bomb,now+2.9,.08); wall=false
+    AddOriginToPVS=nil
     check(not bomb.roam.person,'CURIOUS loses occluded subject')
+    ents.FindInSphere=function() return {q} end -- keep the second owner alive for the respawn suite
+    P.Command(bomb,12); P.Behave(bomb,now+3.1,.08)
+    local observed=bomb.scout
+    P.traces=0; P.Behave(bomb,now+4.1,.08)
+    check(observed and not bomb.scout,'no scout mark when sight checks starve')
+    P.traces=80; P.Behave(bomb,now+4.6,.08)
+    check(bomb.scout==observed,'sight recovers only after a new observation')
+    hooks.PlayerSpawn(observed)
+    check(not bomb.scout and not bomb.roam and bomb.mode==P.curious,'respawn clears sight and retains profile')
     P.Command(bomb,11)
     ents.FindInSphere=find
     P.Behave(bomb,now,.08); P.Behave(bomb,now+2,.08)
@@ -1046,9 +1076,12 @@ do
     P.Use(g,now)
     local down=ents.Create('prop_ragdoll')
     down.IsRagdoll=yes; down.BZParallel=g.slots[1]
+    down.pos=g.slots[1].e.pos+Vector(260,5,20)
     g.slots[1].dive={rag=down,target=t}
     hooks.EntityTakeDamage(down,damage(80))
     check(not g.slots[1] and not down.BZParallel and g.falls[down],'lethal bullet kills diving double once and reuses body')
+    local fx=frames[#frames-1]
+    check(fx[1]=='bz_pp_fx' and fx[2][7].x==down:WorldSpaceCenter().x,'destruction FX originate at the dive body, not the hidden actor')
     P.Use(g,now)
     local vbody=ents.Create('prop_ragdoll')
     vbody.IsRagdoll=yes; vbody.pos=u.pos+Vector(0,0,7); u.FakeRagdoll=vbody
@@ -1074,14 +1107,14 @@ local serverChecks=count
 SERVER=false; CLIENT=true
 local enabled,n,language=false,0,'ru'
 function LocalPlayer() return p end
-function Color(...) return {...} end
+function Color(r,g,b,a) return {r=r,g=g,b=b,a=a or 255} end
 function Material(path) return path end
 function GetConVar() return {GetString=function() return language end} end
 local width,height
 function ScrW() return width end
 function ScrH() return height end
 local labels={}
-surface={SetMaterial=noop,SetDrawColor=noop,CreateFont=noop,DrawPoly=noop,DrawTexturedRectUV=noop,DrawRect=noop}
+surface={DrawTexturedRectRotated=noop,SetMaterial=noop,SetDrawColor=noop,CreateFont=noop,DrawPoly=noop,DrawTexturedRectUV=noop,DrawRect=noop}
 draw={NoTexture=noop,SimpleTextOutlined=function(text,_,x,y)
     assert(text and x>0 and x<width and y>0 and y<height)
     labels[text]=true
@@ -1141,51 +1174,145 @@ do
         return panel
     end}
     net.SendToServer=function() sent[#sent+1]=packet end
-    for i=1,6 do
+    local function activate()
         hooks.PreDrawHalos()
         btn=MOUSE_MIDDLE; hooks.Think()
-        check(IsValid(panel),'MMB opens order ring')
+        assert(IsValid(panel) and P.OrdersOpen())
         btn=nil; hooks.Think()
-        local a=(i-1)*math.pi/3
-        mouseX=width*.5+math.sin(a)*210; mouseY=height*.5-math.cos(a)*210
+        now=now+.2
+    end
+    local function hover(x,y,dt)
+        local k=math.min(width/990,height/766,1.65)
+        mouseX=width*.5+x*k; mouseY=math.floor(height*.5-12*k)+y*k
+        now=now+(dt or .05)
         panel:Paint()
-        panel:OnMousePressed(MOUSE_LEFT)
-        if i==6 then
-            check(#sent==5 and panel.valid,'MIMIC opens a choice without sending an order')
-            panel:Paint(); panel:OnMousePressed(MOUSE_LEFT)
-        end
-        if i>=3 and i<=5 then
-            check(#sent==i-1,'wait for in-world aim')
+    end
+    local function press(x,y,expected)
+        local n=#sent
+        hover(x,y); panel:OnMousePressed(MOUSE_LEFT)
+        if expected>=3 and expected<=5 then
+            check(#sent==n and not IsValid(panel),'go back to world before confirming a point or person')
             btn=MOUSE_MIDDLE; hooks.Think(); hooks.Think()
             btn=nil; hooks.Think()
         end
-        check(#sent==i and sent[i][1]==2 and sent[i][2]==two.id and sent[i][3]==s.slots[2].serial and sent[i][4]==i,'one command for radial sector')
+        local msg=sent[n+1]
+        check(not P.OrdersOpen() and #sent==n+1 and msg[1]==2 and msg[2]==two.id
+            and msg[3]==s.slots[2].serial and msg[4]==expected,'exactly one validated menu order '..expected)
     end
-    local function utility(dx,dy)
-        hooks.PreDrawHalos()
-        btn=MOUSE_MIDDLE; hooks.Think(); btn=nil; hooks.Think()
-        mouseX=width*.5+dx; mouseY=height*.5+dy
-        panel:Paint(); panel:OnMousePressed(MOUSE_LEFT)
-        return sent[#sent][4]
+    local icons,tex={},nil
+    surface.SetMaterial=function(m) tex=m end
+    surface.DrawTexturedRectUV=function(x,y,w,h,u,v)
+        if not P.OrdersOpen() then return end
+        assert(x>=0 and y>=0 and x+w<=width and y+h<=height,'menu art outside screen')
+        if tex:find('orders_glyphs') then icons[1+u*4+v*16]=true end
     end
-    for _,row in ipairs({-1,1}) do
-        utility(-182,-105)
-        mouseX=width*.5; mouseY=height*.5+row*107
-        panel:Paint(); panel:OnMousePressed(MOUSE_LEFT)
-        check(sent[#sent][4]==(row<0 and 11 or 12),'SHY and CURIOUS use distinct MIMIC orders')
+    local text=draw.SimpleText
+    draw.SimpleText=function(str,_,x,y)
+        assert(str and x>=0 and y>=0 and x<=width and y<=height)
+        labels[str]=true
     end
-    check(utility(-130,350)==P.replace and utility(128,350)==P.dismiss,'choose slot, replace or dismiss')
-    check(utility(-130,-358)==P.frag and utility(128,-358)==P.flash,'two supply actions')
+    for _,res in ipairs({{800,600},{1280,720},{1920,1080},{3440,1440}}) do
+        width,height=table.unpack(res)
+        for _,language in ipairs({'en','ru'}) do
+            BZ.SetLanguage(language)
+            local lang=BZ.Words('pp')
+            for i,op in ipairs({5,4,3,1}) do
+                activate()
+                local angle=math.rad(i*72)
+                press(165*math.cos(angle),165*math.sin(angle),op)
+            end
+            for i,op in ipairs({2,11,6,12}) do
+                activate()
+                labels={}; hover(163,0); hover(181,0,.1)
+                check(labels[lang.order2] and labels.STANDARD and labels.SHY and labels.CURIOUS,'all four profiles on hover')
+                local y=(i-2.5)*67
+                hover(236,y*.5,.31)
+                press(350,y,op)
+            end
+            activate(); press(-105,-268,P.frag)
+            activate(); press(105,-268,P.flash)
+            activate(); press(-105,268,P.replace)
+            activate(); press(105,268,P.dismiss)
+        end
+    end
+    for i=1,13 do check(icons[i],'missing order glyph '..i) end
+    local before=#sent
+    activate(); hover(165,0); panel:OnMousePressed(MOUSE_LEFT)
+    panel:OnMousePressed(MOUSE_RIGHT)
+    check(IsValid(panel) and #sent==before,'RMB leaves branch before closing')
+    hover(0,0,.3); panel:OnMousePressed(MOUSE_RIGHT)
+    check(not P.OrdersOpen() and #sent==before,'cancel without order')
+    activate(); hover(169,0); hover(0,0,.3); hover(0,0,.3)
+    labels={}; hover(0,0,.2)
+    check(not labels.CURIOUS,'submenu closes on leaving hover region')
+    BZ.SetLanguage('en'); labels={}; hover(165,0,.2)
+    check(labels.FOLLOW and labels.HOLD,'switch language in open wheel')
+    panel:OnMousePressed(MOUSE_RIGHT); panel:OnMousePressed(MOUSE_RIGHT)
     s.slots[2].grenade={kind=2}; P.Sync(s); play(lastOwnerFrame()); drawHUD()
-    local before=#sent; utility(-130,-358)
+    activate(); hover(-110,-268); panel:OnMousePressed(MOUSE_LEFT)
     check(#sent==before,'occupied supply bar is read-only')
+    if IsValid(panel) then panel:OnMousePressed(MOUSE_RIGHT) end
     s.slots[2].grenade=nil
     s.slots[2].inv=true; s.slots[2].order=0
     P.Sync(s); play(lastOwnerFrame()); drawHUD()
-    check(labels[BZ.Words('pp').immortal] and utility(0,80)==P.dismiss,'immortal HUD and dedicated cancel')
+    check(labels[BZ.Words('pp').immortal],'immortal HUD')
+    activate(); press(0,146,P.dismiss)
     s.slots[2].inv=false; s.slots[2].order=P.O.MIMIC
     P.Sync(s); play(lastOwnerFrame())
+    -- Replacing the same slot must invalidate an open menu.
+    activate(); local serial=s.slots[2].serial
+    s.slots[2].serial=serial+1; P.Sync(s); play(lastOwnerFrame())
+    hover(166,0)
+    check(not IsValid(panel) and #sent==before+1,'stale panel released')
+    s.slots[2].serial=serial; P.Sync(s); play(lastOwnerFrame())
+    draw.SimpleText=text; surface.SetMaterial=noop; surface.DrawTexturedRectUV=noop
     local old=halo.Add
+    local other=person(Vector(900,0,0))
+    local function sample(dt,body)
+        now=now+dt
+        local c=0
+        halo.Add=function(list,col,_,_,_,_,through)
+            if list[1]==(body or other) then
+                assert(through and c==0,'one outline even with two observers')
+                c=col.b
+            end
+        end
+        hooks.PreDrawHalos()
+        return c
+    end
+    local function sync()
+        P.Sync(s); play(lastOwnerFrame())
+    end
+    local a,b=s.slots[1],s.slots[2]
+    P.Command(a,12); a.scout=other; sync()
+    local first=sample(.08)
+    local peak=sample(.18)
+    check(first>0 and first<peak and peak==242,'smooth owner-only CURIOUS acquisition')
+    drawHUD(); check(labels[BZ.Words('pp').tracking],'HUD contact status')
+    P.Command(b,12); b.scout=other; sync()
+    check(sample(.1)==peak,'overlapping scouts do not stack')
+    P.Command(a,2); sync()
+    check(sample(.35)==peak,'one scout remains')
+    local body=ents.Create('prop_ragdoll')
+    other.FakeRagdoll=body
+    check(sample(.04,body)==peak,'uses the actual physical body')
+    body.IsDormant=yes
+    check(sample(.04,body)==0,'no outline of stale dormant pose')
+    other.FakeRagdoll=nil
+    other.UserID=function() return 70001 end
+    check(sample(.05)==0,'user identity checked against entity reuse')
+    other.UserID=nil
+    b.scout=nil; sync()
+    local mid=sample(.14)
+    check(mid>0 and mid<peak and sample(.16)==0,'loss fades out and releases contact')
+    b.scout=other; sync(); sample(.25)
+    P.Command(b,1); sync()
+    check(sample(.32)==0,'changing order stops tracking')
+    P.Command(b,12); b.scout=other; sync(); sample(.25)
+    s.slots[2]=nil; sync()
+    check(sample(.31)==0,'slot destruction retires the outline')
+    s.slots[2]=b; b.scout=nil; sync()
+    other:Remove(); body:Remove()
     local seen=0
     halo.Add=function(list,_,_,_,_,_,through) if list[1]==BZ.Body(r) and through then seen=seen+1 end end
     play({'bz_pp_reveal',{r.id,r:UserID(),now+2}})
@@ -1251,6 +1378,15 @@ do
     play({'bz_pp_fire',{body,true,1.8,7}})
     actor.Draw(body)
     check(#effects==2 and #cues==2 and body.ppReload==now and body.ppDuration==1.8,'reload without shots')
+    local dropped=gun
+    dropped:Remove(); actor.Draw(body)
+    check(gun~=dropped and IsValid(gun),'independently culled hand model recreated')
+    body.ppFlash=true; body.ppAim=.8
+    body:SetNWBool('BZ.PP.Cargo',true)
+    body:SetNWString('BZ.PP.Model','models/weapons/w_m84.mdl')
+    play({'bz_pp_fire',{body,false,.12,7,'late.wav'}})
+    actor.Draw(body)
+    check(not body.ppFlash and not body.ppReload and body.ppAim==0 and #effects==2 and #cues==2,'no gun effect on grenade')
     actor.OnRemove(body)
     check(not body.cb and not IsValid(gun),'actor cleanup')
 
