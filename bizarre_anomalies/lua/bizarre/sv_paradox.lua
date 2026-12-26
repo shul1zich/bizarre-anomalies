@@ -57,7 +57,8 @@ function P.Sync(s,msg)
 end
 function P.FX(name,x,body,origin)
     local pos=origin or x.e:GetPos()
-    if name=='merge' then
+    local scene=name=='merge' or name=='fracture' or name=='fusion'
+    if scene then
         pos=(x.e:WorldSpaceCenter()+body:WorldSpaceCenter())*.5-Vector(0,0,35)
     end
     local recipients=RecipientFilter()
@@ -70,6 +71,12 @@ function P.FX(name,x,body,origin)
     net.WriteEntity(x.s.p); net.WriteUInt(x.e:EntIndex(),16); net.WriteUInt(x.serial,16)
     local source=body or BZ.Body(x.original)
     net.WriteUInt(IsValid(source) and source:EntIndex() or 0,16); net.WriteVector(pos)
+    if scene then
+        -- Body indices can disappear on Kill. Preserve the first-person
+        -- recipient and the shared contact deadline across that snapshot.
+        net.WriteUInt(x.target:EntIndex(),16)
+        if name=='fusion' then net.WriteFloat(x.warn) end
+    end
     if name=='breakup' or name=='explode' or name=='dismiss' then
         -- The actor can leave the PVS in the same snapshot as this packet.
         net.WriteString(x.e:GetModel()); net.WriteUInt(x.e:GetSkin(),10)

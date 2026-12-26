@@ -74,7 +74,8 @@ net={Receive=function(k,f) receivers[k]=f end,Start=function(k) channel=k; packe
     ReadUInt=read,ReadFloat=read,ReadBool=read,ReadString=read,ReadEntity=read,ReadVector=read,
     Send=function(p) frames[#frames+1]={channel,packet,p} end}
 net.SendPAS=net.Send
-function RecipientFilter() return {AddPlayer=noop,AddPAS=noop,AddPVS=noop} end
+function RecipientFilter() return {AddPlayer=noop,
+    AddPAS=function(s,point) s.pas=point end,AddPVS=function(s,point) s.pvs=point end} end
 local cls={}
 scripted_ents={Register=function(c,name) cls[name]=c end}
 local wall,grounded,aim,mesh=false,true
@@ -555,6 +556,74 @@ do
     P.Retarget(bomb,nil); bomb.frozen=nil; bomb.last=now
     bomb.e.EmitSound=nil; bomb.e.StopSound=nil
     bomb.e.LookupSequence=nil; q.FakeRagdoll=nil; math.random=rand; util.TraceHull=traceKick
+    -- Kill the actual server actor via each entry point, including in
+    -- flight. Expired/dismissed/sacrificed actors are not combat deaths.
+    do
+        local standin={p=p,slots={},debris={},falls={},clearing=true}
+        local nativeStrip=0
+        for name,suffix in pairs(classes) do
+            local class='weapon_hg_'..name..'_tpik'
+            local ent='ent_hg_grenade'..(suffix=='' and '' or '_'..suffix)
+            for _,cause in ipairs({'hurt','killed','rest','dive','dismiss','sacrifice','expired','lost'}) do
+                local clone=P.Spawn(standin,1,nil,now,false)
+                local g=grenade(class,ent,1)
+                p.inventory.Weapons[class]=g
+                p.GetActiveWeapon=function() return g end
+                p.GetWeapons=function() return {g} end
+                p.GetWeapon=function(_,c) if c==class then return g end end
+                p.SelectWeapon=function(_,c) assert(c==S.C.hands) end
+                p.StripWeapon=function(_,c) assert(c==class); nativeStrip=nativeStrip+1; g:Remove() end
+                local kind=name=='flashbang' and 2 or 1
+                check(P.GiveGrenade(clone,kind) and not IsValid(g) and g.count==0
+                    and not p.inventory.Weapons[class] and not P.GiveGrenade(clone,kind),'remove last '..class..' once')
+                local last=Vector(175,-57,14)
+                clone.e.loco.v=last
+                clone.releaseRetry=now+2
+                P.traces=0
+                local hit=clone.e
+                local hand=clone.e:WorldSpaceCenter()+Vector(12,7,-10)
+                clone.e.LookupBone=function() return 1 end
+                clone.e.GetBoneMatrix=function() return {GetTranslation=function() return hand end} end
+                local firstIndex=#objects+1
+                if cause=='hurt' then
+                    hooks.EntityTakeDamage(hit,damage(70))
+                elseif cause=='killed' then
+                    clone.velocity=last; clone.animationTime=now; hit.hp=0; hit.loco.v=vector_origin
+                    hit:OnKilled(damage(100))
+                elseif cause=='rest' then
+                    last=vector_origin; hit.loco.v=last
+                    hit:OnTakeDamage(damage(61))
+                elseif cause=='dive' then
+                    hit=ents.Create('prop_ragdoll'); hit.pos=clone.e.pos+Vector(121,20,0)
+                    last=Vector(340,-19,-107)
+                    hit.impulse=last; hit.BZParallel=clone
+                    hand=hit:WorldSpaceCenter()+Vector(15,2,-4)
+                    clone.dive={rag=hit,dir=Vector(1,0,0),hand={valid=true,GetPos=function() return hand end}}
+                    hooks.EntityTakeDamage(hit,damage(100))
+                else
+                    P.Destroy(clone,cause)
+                end
+                P.Broken(clone,damage(75))
+                local spawned=0
+                for i=firstIndex,#objects do
+                    local v=objects[i]
+                    if v.class==ent then
+                        spawned=spawned+1
+                        assert(v.timer and v.owner==p and (kind==1 or v.armed==1))
+                        assert(v.impulse:DistToSqr(last)<.001 and v.pos:DistToSqr(hand)<.001)
+                        v:Remove()
+                    end
+                end
+                local combat=cause=='hurt' or cause=='killed' or cause=='rest' or cause=='dive'
+                check(clone.dead and spawned==(combat and 1 or 0) and not clone.grenade,
+                    'native death release '..class..' '..cause)
+                if IsValid(hit) and not combat then hit:Remove() end
+                P.CleanFalls(standin,now+5)
+            end
+        end
+        check(nativeStrip==48,'issued one native strip per consumed final item')
+        p.SelectWeapon=nil; p.StripWeapon=nil; p.GetWeapon=nil; p.GetActiveWeapon=noop
+    end
     hg=oldHg; proto.AddCallback=nil; proto.RemoveCallback=nil; proto.GetPhysicsObject=nil
     proto.LookupBone=nil; proto.timeToBoom=nil; proto.Arm=nil
     p.GetWeapons=nil; p.GetActiveWeapon=nil; p.SetNetVar=nil; p.inventory=nil
@@ -567,22 +636,74 @@ do
     gun.GetHoldType=function() return 'pistol' end
     ents.FindInSphere=function() return {q} end
     S.Held=function(u) if u==q then return gun end end
-    local rand=math.random
-    for choice,kind in ipairs({'flee','follow'}) do
-        math.random=function(n,...) if n==2 and not ... then return choice end return rand(n,...) end
-        P.Retarget(bomb,nil,P.O.MIMIC)
-        P.traces=8; P.paths=2
-        P.Behave(bomb,now,.08)
-        check(bomb.roam.react==kind and bomb.roam.person==q,'armed MIMIC '..kind)
-        local expiry=bomb.roam.untilTime
-        P.Behave(bomb,now+1.4,.08)
-        check(bomb.roam.react==kind and bomb.roam.untilTime==expiry,'no reroll on subsequent scan')
+    local old,view,priorAim=q.pos,q.view,aim
+    aim=nil
+    q.pos=bomb.e.pos+Vector(245,0,0); q.view=Angle()
+    P.Retarget(bomb,nil,P.O.MIMIC)
+    P.traces=40; P.paths=10
+    P.Behave(bomb,now,.08)
+    local m=bomb.roam
+    check(m.look==q and not m.react and m.attend>=now+1 and m.attend<=now+3,'STANDARD glances at an armed passer-by')
+    P.Behave(bomb,now+1.5,.08)
+    check(m.look==q and m.dest and bomb.drive,'glancing does not interrupt a route')
+    local dest=m.dest
+    for i=1,11 do
+        bomb.e.pos=bomb.e.pos+Vector(3,0,0)
+        P.Behave(bomb,now+1.5+i*.25,.08)
     end
-    math.random=rand; ents.FindInSphere=find; S.Held=held
+    check(not m.look and not m.react and m.dest==dest,'one glance then resume even if passer-by stays')
+    local barrel=0
+    P.traces=24; P.paths=3
+    isangle=isvector
+    gun.cache_trace={}
+    local cache=gun.cache_trace
+    gun.GetTrace=function(w)
+        w.cache_trace={}; return q:EyePos(),Angle(0,barrel,0)
+    end
+    q.view=Angle(0,180,0)
+    P.Behave(bomb,now+4.55,.08)
+    check(not m.react and gun.cache_trace==cache,'barrel wins over eye angle, shot cache restored')
+    barrel=180
+    wall=true; P.Behave(bomb,now+4.8,.08); wall=false
+    check(not m.react,'no threat through a wall')
+    P.Behave(bomb,now+5.05,.08)
+    check(m.react=='flee' and m.person==q and m.fast and m.dest~=dest,'STANDARD immediately runs on muzzle threat')
+    P.Command(bomb,11)
+    P.traces=60; P.paths=10
+    P.Behave(bomb,now+6,.08)
+    m=bomb.roam
+    check(m.pressure>now+6 and m.weave and (m.weave-bomb.e.pos):Dot(m.dest-bomb.e.pos)>0,'aimed SHY seeks a diagonal exit')
+    local dodge=m.weave
+    P.Behave(bomb,now+6.27,.08)
+    check(m.weave==dodge,'SHY commits to first side step')
+    local oldpos=bomb.e.pos
+    bomb.e.pos=dodge
+    P.Behave(bomb,now+7.18,.08)
+    check(m.weave and m.weave~=dodge and m.weave.x<dodge.x,'second leg still gains distance')
+    bomb.e.pos=oldpos
+    local hull=util.TraceHull
+    util.TraceHull=function() return {Hit=true} end
+    P.Command(bomb,11); P.Behave(bomb,now+8,.08)
+    check(not bomb.roam.weave and bomb.roam.dest,'no forced lateral move in a narrow passage')
+    util.TraceHull=hull
+    q.pos,q.view,aim=old,view,priorAim
+    ents.FindInSphere=find; S.Held=held
     P.Retarget(bomb,nil,P.O.MIMIC)
     P.Behave(bomb,now,.08)
     P.Behave(bomb,now+2,.08)
     check(bomb.roam.dest and bomb.drive,'unarmed MIMIC leaves idle via navmesh')
+    local first=bomb.e.pos
+    for i=1,12 do
+        local goal=bomb.roam.dest
+        assert(goal)
+        bomb.e.pos=goal
+        P.Behave(bomb,now+3*i,.08)
+        P.paths=3; P.traces=24
+        P.Behave(bomb,now+3*i+2.89,.08)
+        assert(bomb.roam.dest and bomb.roam.dest:DistToSqr(first)>400^2)
+    end
+    check(#bomb.roam.recent==10 and bomb.e.pos:Distance(first)>1000,'bounded STANDARD exploration trail')
+    bomb.e.pos=first
 end
 do
     local find=ents.FindInSphere
@@ -916,6 +1037,9 @@ do
     q.killed=true; check(P.LastHit(s)==r,'last living victim'); q.killed=false
     aim=nil; check(P.Use(s,now) and s.hunter.target==q,'E with no aim uses hit history')
     check(s.hunter.speed==q:GetWalkSpeed(),'walk until first observation')
+    local arrival=frames[#frames]
+    check(arrival[1]=='bz_pp_fx' and arrival[2][1]==P.events.arrival and arrival[3].pas==arrival[3].pvs
+        and arrival[3].pas==s.hunter.e.pos,'spatial birth sent to PAS and PVS')
     P.Confirm(r,bullet,nil,r,2)
     check(s.hunter.target==q,'later shots do not redirect')
     aim=q
@@ -973,6 +1097,26 @@ hooks.EntityTakeDamage(inv.e,d)
 check(d.n==0 and s.hunter==inv and inv.e:Health()>0,'explosion immunity before engine')
 P.ClearPath(inv)
 local prev=inv.e.pos
+do
+    local old=q.pos
+    q.pos=prev+Vector(12,0,0)
+    local before=computes
+    local messages=#frames
+    tick(inv.wake-now-.75)
+    tick(.72)
+    local opening=0
+    for i=messages+1,#frames do
+        local packet=frames[i]
+        if packet[1]=='bz_pp_fx' and packet[2][1]==P.events.fracture then
+            assert(packet[2][8]==q.id)
+            opening=opening+1
+        end
+    end
+    check(opening==1,'one cancellable prelude while still immobilised')
+    check(not inv.warn and not inv.drive and not hooks.SetupMove and inv.e.pos==prev and not q.killed
+        and computes==before,'no pursuit, contact or path during 5s arrival')
+    q.pos=old
+end
 partial=true; tick(.1)
 local blockedAt=computes
 check(inv.nav=='blocked' and inv.e.pos==prev and not inv.path:IsValid(),'partial path rejected')
@@ -1225,7 +1369,14 @@ do
     check(P.Use(owner,now),'new invasion')
     local hunter=owner.hunter
     target.pos=hunter.e.pos+Vector(40,0,0)
-    tick(.1); check(hunter.warn and hooks.SetupMove,'pull before contact')
+    tick(4.98); check(not hunter.warn and not hooks.SetupMove,'point blank remains safe until wake')
+    local sent=#frames
+    tick(.1); check(hunter.warn and hooks.SetupMove,'pull after wake')
+    local latch
+    for i=sent+1,#frames do
+        if frames[i][1]=='bz_pp_fx' and frames[i][2][1]==P.events.fusion then latch=frames[i][2] end
+    end
+    check(latch and #latch==9 and latch[8]==target.id and latch[9]==hunter.warn,'victim identity and deadline shared in one event')
     local mv={GetOrigin=function() return target.pos end,GetVelocity=function() return Vector(130,0,-15) end,
         SetVelocity=function(self,v) self.v=v end,SetForwardSpeed=noop,SetSideSpeed=noop,SetUpSpeed=noop}
     hooks.SetupMove(target,mv)
@@ -1247,6 +1398,7 @@ do
     aim=t
     check(P.Use(f,now) and P.Use(g,now),'two different pursuers of one player')
     t.pos=f.hunter.e.pos+Vector(28,0,0); tick(.13)
+    check(not f.hunter.warn and not g.hunter.warn,'both hunters wait independently'); tick(5)
     check((f.hunter.warn~=nil)~=(g.hunter.warn~=nil),'single pull per target')
     P.Suppress(f.p); P.Suppress(g.p)
     check(not hooks.SetupMove and not f.hunter and not g.hunter,'suppression breaks pulls')
@@ -1620,7 +1772,9 @@ do
         ent.InvalidateBoneCache=noop
     end
     local function stage(event)
-        play({'bz_pp_fx',{event,1,p,body.id,7,victim.id,body.pos}})
+        local payload={event,1,p,body.id,7,victim.id,body.pos,victim.id}
+        if event==P.events.fusion then payload[9]=now+.7 end
+        play({'bz_pp_fx',payload})
         hooks.Think()
     end
     body:SetNWFloat('BZ.PP.Fuse',now+.7)
@@ -1707,6 +1861,8 @@ do
     Matrix=function() return {Translate=noop,Rotate=noop,Scale=noop} end
     function mt:Cross(v) return Vector(self.y*v.z-self.z*v.y,self.z*v.x-self.x*v.z,self.x*v.y-self.y*v.x) end
     function mt:ToScreen() return {x=width/2,y=height/2,visible=true} end
+    math.atan2=math.atan2 or math.atan
+    function mt:Up() return Vector(0,0,1) end
     EyePos=function() return Vector() end; EyeAngles=function() return Angle() end
     CreateMaterial=function() return {SetTexture=noop} end
     Mesh=function() return {BuildFromTriangles=function(_,list)
@@ -1737,14 +1893,43 @@ do
     P.ScreenFold({{merge=true,start=now,center=Vector(1100,0,0)}})
     check(vertices==0 and negatives==0,'wall and distance suppress lens and negative')
     now=now+.07; P.ScreenFold(fx)
-    check(vertices==24*24*4 and negatives==0 and depth==0,'one bounded lens without full screen flash')
+    check(vertices==28*28*4 and negatives==1 and depth==0,'one bounded lens and brief near inversion')
+    now=now+.09; P.ScreenFold(fx)
+    check(vertices==28*28*8 and negatives==1 and depth==0,'tail after inversion restores blending')
     now=now+.9; P.ScreenFold(fx); P.Reset()
-    check(vertices==24*24*4 and freed==2,'lens expires and mesh released')
-    local initial=vertices
-    P.StartSwap(now)
-    now=now+.15; hooks.RenderScreenspaceEffects()
-    check(vertices==initial+3*2*60*4*4 and depth==0,'three refractive rings and pearl lips, balanced view')
-    P.Reset(); check(not hooks.RenderScreenspaceEffects,'transit cleared on reset')
+    check(vertices==28*28*8 and freed==2,'lens expires and mesh released')
+    P.ScreenFold({{merge=true,start=now,center=Vector(421,0,0)}})
+    check(negatives==1 and depth==0,'distant passers-by see no negative')
+    local mesh=_G.mesh
+    local maxRadius,blurTaps,iris,drawsAt=0,0,false,0
+    local function travel(t)
+        maxRadius=0; blurTaps=0; iris=false; drawsAt=0
+        mesh.Begin=function(_,n)
+            push()
+            iris=(n==52*6)
+            if iris then drawsAt=drawsAt+1 else blurTaps=blurTaps+1 end
+        end
+        mesh.Position=function(v)
+            if iris then maxRadius=math.max(maxRadius,(v-Vector(width/2,height/2,0)):Length2D()) end
+        end
+        now=t; hooks.RenderScreenspaceEffects()
+        return maxRadius
+    end
+    for _,size in ipairs({{1024,768},{1920,1080},{3440,1440}}) do
+        width,height=size[1],size[2]
+        local start=now
+        P.StartSwap(now)
+        local initial=travel(start)
+        check(initial>math.sqrt(width^2+height^2)/2 and blurTaps==3 and depth==0,'tunnel starts outside the view with a peripheral shutter')
+        local mid=travel(start+.085)
+        check(drawsAt==6 and mid<initial and depth==0,'three projected depths')
+        check(travel(start+.144)<mid*.6 and depth==0,'sections recede into the vanishing point')
+        travel(start+.225)
+        check(not hooks.RenderScreenspaceEffects,'transit expires at 224ms')
+    end
+    mesh.Begin=push; mesh.Position=noop
+    P.StartSwap(now); P.Reset()
+    check(not hooks.RenderScreenspaceEffects,'transit cleared on reset')
 
     local image,patches,slices=0,0,0
     render.SetColorModulation=noop; render.GetColorModulation=function() return 1,1,1 end
@@ -1792,13 +1977,24 @@ do
         e.RemoveCallback=function(v,_,key) assert(key==123); v.build=nil end
         e.DrawModel=function(v) v.drawn=true end
         e.GetBoneMatrix=function(v)
-            local m={GetTranslation=function() return v.pos+Vector(8,4,45) end}
+            local m={GetTranslation=function() return v.pos+Vector(8,4,45) end,GetAngles=Angle,SetAngles=noop}
             m.SetTranslation=function(_,at) v.deformed=at end
             m.Scale=function(_,s) v.shrink=s end
             return m
         end
         e.SetBoneMatrix=noop
         return e
+    end
+    local skins={}
+    ClientsideModel=function(path)
+        local ghost=rig(ents.Create(path))
+        skins[#skins+1]=ghost
+        ghost.SetupBones=function(self) self:build(1) end
+        ghost.DrawModel=function(self)
+            self.drawn=(self.drawn or 0)+1
+            if self.drawn==1 then self.initial=self.deformed end
+        end
+        return ghost
     end
     local hunter,prey=rig(ents.Create(P.class)),rig(person(pos+Vector(42,0,0)))
     hunter.pos=pos
@@ -1811,6 +2007,9 @@ do
     hooks.PostDrawTranslucentRenderables()
     check(hunter.drawn and prey.drawn and depth==0 and hunter.deformed:Distance(prey.deformed)<41,
         'both real bone callbacks converge with clipped reflections')
+    check(#skins==2 and skins[1].drawn==2 and skins[2].drawn==2
+        and skins[1].initial:Distance(skins[1].deformed)>3 and skins[2].initial:Distance(skins[2].deformed)>3,
+        'two distinct offsets per pose on two reused client skins')
     now=now+.37; hooks.Think()
     hunter:build(1); prey:build(1)
     check(hunter.deformed:Distance(prey.deformed)<1 and prey.shrink.z<.02,'one final point')
@@ -1818,6 +2017,8 @@ do
     P.Effect(P.events.merge,p,hunter.id,prey.id,pos,nil,94)
     now=now+.025; hooks.Think(); frame=8; hooks.PostDrawTranslucentRenderables()
     check(not hunter.build and not prey.build and not hooks.SetupMove and draws==before and depth==0,'no expanding debris after merge')
+    check(not IsValid(skins[1]) and not IsValid(skins[2]) and not skins[1].build and not skins[2].build,
+        'both client models and bone callbacks released at snap')
     local rag=rig(ents.Create('prop_ragdoll')); rag.pos=pos; rag.IsRagdoll=yes
     rag:SetNWFloat('BZ.PP.Fall',now)
     P.Effect(P.events.fall,p,hunter.id,rag.id,pos,nil,94)
@@ -1825,6 +2026,38 @@ do
     check(rag.shrink.x<.5 and rag.pos==pos,'debris deconstructs without moving physics')
     now=now+.76; hooks.Think()
     check(not rag.build and not hooks.Think and not hooks.RenderScreenspaceEffects,'rag callbacks and lens released')
+    -- First-person death camera can point completely away from the
+    -- contact. Only the confirmed event can invert the frame.
+    local oldPlay,cue=sound.Play
+    sound.Play=function(file,at,level) cue={file,at,level} end
+    P.Effect(P.events.arrival,p,0,0,pos,nil,98)
+    check(cue and cue[1]:find('rift.wav',1,true) and cue[2]:Distance(pos)==35 and cue[3]==90,
+        'positional arrival without a replicated NextBot')
+    P.ClearFX(p)
+    sound.Play=oldPlay
+    hunter.pos=Vector(-50,0,-35); prey.pos=Vector(-24,0,-35)
+    local behind=Vector(-37,0,-35)
+    local countBefore=vertices
+    P.ScreenFold({{merge=true,start=now,pos=behind}})
+    check(vertices==countBefore and negatives==1,'no inversion behind observer')
+    P.Effect(P.events.fracture,p,hunter.id,prey.id,behind,nil,94,p.id)
+    now=now+.34; frame=9; hooks.Think()
+    hooks.RenderScreenspaceEffects(); hooks.PostDrawTranslucentRenderables()
+    check(not hooks.SetupMove and vertices>countBefore and negatives==1 and not hunter.build,
+        'victim sees approaching fracture when turned away, no early pull')
+    hunter:SetNWFloat('BZ.PP.Fuse',now+.7)
+    P.Effect(P.events.fusion,p,hunter.id,prey.id,behind,nil,94,p.id,now+.7)
+    now=now+.29; frame=10; hooks.Think()
+    hunter:build(1); hooks.PostDrawTranslucentRenderables()
+    check(not prey.build and #skins==4 and skins[3].drawn==2 and skins[4].drawn==2 and skins[4].pos.x>0,
+        'victim sees both poses ahead, camera bones untouched')
+    hunter:SetNWFloat('BZ.PP.Fuse',0)
+    now=now+.02; hooks.Think()
+    check(not hooks.SetupMove and not hooks.Think and not hunter.build and not IsValid(skins[4]) and negatives==1,
+        'aborted pull leaves no inversion, ghost, control hook or bone override')
+    P.Effect(P.events.merge,p,hunter.id,prey.id,behind,nil,94,p.id)
+    now=now+.03; hooks.RenderScreenspaceEffects()
+    check(negatives==2 and depth==0,'confirmed collapse reaches victim after body removal')
     P.Reset()
 end
 print('PARALLEL PARADOX client:',count-serverChecks,'checks with net/renderer doubles')

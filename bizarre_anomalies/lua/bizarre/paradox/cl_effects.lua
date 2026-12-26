@@ -1,5 +1,6 @@
 include('bizarre/paradox/cl_fold.lua')
 include('bizarre/paradox/cl_reconstruct.lua')
+include('bizarre/paradox/cl_collision.lua')
 local P=BZ.Paradox
 local id='BZ.Parallel.FX'
 local fx={}
@@ -24,6 +25,7 @@ local function free(a)
         if not pending then hook.Remove('SetupMove',id) end
     end
     if a.patch then a.patch:Stop() end
+    P.FreeReflections(a)
     P.DropImage(a)
 end
 local function unbind()
@@ -41,50 +43,10 @@ function P.ClearFX(owner)
     end
     unbind()
 end
--- Distal bones wind inward first. Both meshes use the same moving centre,
--- with opposing handedness and different phases along each articulated chain.
-local function bend(a,ent,side)
-    if not IsValid(ent) or a.bones[ent] then return end
-    local count=math.min(ent:GetBoneCount() or 0,144)
-    if count==0 then return end
-    local chain={}
-    for i=0,count-1 do
-        local name=ent:GetBoneName(i) or ''
-        local distal=name:find('Hand') or name:find('Finger') or name:find('Foot') or name:find('Toe')
-        local joint=name:find('Arm') or name:find('Calf') or name:find('Thigh')
-        chain[i]={lead=distal and .32 or joint and .17 or 0,phase=name:find('_L_') and 1 or -1}
-    end
-    a.bones[ent]=ent:AddCallback('BuildBonePositions',function(b,n)
-        if not a.center then return end
-        local t=math.Clamp((CurTime()-a.start)/a.span,0,1)
-        local fold=smooth((t-.05)/.70)
-        local close=smooth((t-.64)/.35)
-        for i=0,math.min(n or b:GetBoneCount(),144)-1 do
-            local c=chain[i]
-            local m=c and b:GetBoneMatrix(i)
-            if m then
-                local v=m:GetTranslation()
-                local theta=(v.z-a.center.z)*.064+side*(5.6*fold+c.phase*c.lead*4)
-                local k=smooth((t*(1+c.lead)-.035)/.90)
-                -- Wind opposite halves around the body-to-body axis.
-                -- Phase varies continuously from ankles to shoulders.
-                local r=side*(6+c.lead*21)*fold*(1-close)
-                local drift=a.across*(math.cos(theta)*r)+a.rise*(math.sin(theta)*r)
-                local bend=math.sin(k*math.pi)*side
-                m:SetTranslation(LerpVector(k,v,a.center)+drift+a.axis*(bend*c.phase*c.lead*11))
-                local size=1-.994*close
-                local shear=math.sin(theta)*fold*(1-close)
-                m:Scale(Vector(size*(1+shear*.21),size*(1-k*c.lead),size*(1-shear*.24)))
-                b:SetBoneMatrix(i,m)
-            end
-        end
-    end)
-    ent:InvalidateBoneCache()
-end
 local function predict(p,mv)
     if p~=LocalPlayer() or BZ.Body(p)~=p then return end
     for _,a in ipairs(fx) do
-        if a.fusion and a.body==p and IsValid(a.e) and CurTime()<a.start+a.span then
+        if a.fusion and a.body==p and IsValid(a.e) and CurTime()<(a.deadline or a.start+a.span) then
             P.PullMove(mv,a.e:GetPos())
             return
         end
@@ -97,7 +59,7 @@ local function finish()
         local age=t-a.start
         -- Keep the compressed bones until the authoritative merge packet
         -- (one scheduler step plus replication), never predict a death.
-        local grace=a.fusion and .16 or 0
+        local grace=a.fusion and .16 or a.fracture and .28 or 0
         local done=age>=a.span+grace or IsValid(a.owner) and not a.owner:Alive()
         if not a.e then
             local e=Entity(a.index)
@@ -121,26 +83,22 @@ local function finish()
             a.center=a.body:WorldSpaceCenter()
             if age>=.45 then P.Unweave(a,a.body) end
         end
-        if a.tied then
+        if a.fracture then
+            if IsValid(a.e) and IsValid(a.body) then
+                P.Anchor(a)
+                a.pos=a.center-up
+                if a.width>=130 then done=true end
+            elseif age>.14 then done=true end
+        elseif a.tied then
             local e=a.e
-            if IsValid(e) and e:GetNWFloat('BZ.PP.Fuse',0)>0 then
-                if not a.locked then a.start=e:GetNWFloat('BZ.PP.Fuse')-a.span; a.locked=true end
-                a.pos=e:GetPos()
+            local finishTime=IsValid(e) and e:GetNWFloat('BZ.PP.Fuse',0) or 0
+            -- An event can arrive a snapshot before its NWFloat. Start
+            -- from the packet and use the replicated latch to detect abort.
+            if finishTime>0 or a.deadline and not a.locked and IsValid(e) and t<a.deadline then
+                if finishTime>0 then a.locked=true end
                 if a.fusion and IsValid(a.body) then
-                    local left,right=e:WorldSpaceCenter(),a.body:WorldSpaceCenter()
-                    a.center=(left+right)*.5
-                    if not a.axis then
-                        -- Anchor the frame once. When the two hulls overlap,
-                        -- normalising their separation each frame would flip it.
-                        local delta=right-left
-                        a.axis=delta:Length()>1 and delta:GetNormalized() or Vector(1,0,0)
-                        local pole=math.abs(a.axis.z)>.94 and Vector(0,1,0) or Vector(0,0,1)
-                        a.across=Vector(a.axis.y*pole.z-a.axis.z*pole.y,-a.axis.x*pole.z,a.axis.x*pole.y):GetNormalized()
-                        a.rise=pole-a.axis*a.axis:Dot(pole)
-                        a.rise=a.rise:GetNormalized()
-                        a.width=math.Clamp(delta:Length()*.5,12,34)
-                    end
-                    bend(a,e,1); bend(a,a.body,-1)
+                    P.Anchor(a)
+                    a.pos=a.center-up
                 end
             elseif age>.18 or a.center then done=true end
         end
@@ -190,7 +148,7 @@ local function seam(origin,k,after)
     render.DrawSprite(origin,8*rise+1,18+84*aperture,ivory)
 end
 local function shade(a,k)
-    if not a.center then return end
+    if not a.center or a.first then return end
     local gain=smooth((k-.23)/.6)*(1-smooth((k-.91)/.09))
     if gain<=0 then return end
     local old=render.GetBlend()
@@ -231,11 +189,18 @@ local function renderFX(depth,sky,sky3d)
             local age=t-a.start
             local k=math.Clamp(age/a.span,0,a.fusion and .999 or 1)
             local origin=a.center or a.pos+up
+            local plane=a
+            local gain=1
+            if a.fusion or a.fracture then k,gain=P.Phase(a,age) end
+            if a.fusion or a.fracture or a.merge then
+                origin,plane=P.ViewPlane(a,origin,k)
+            end
             if k<1 and (origin-EyePos()):Dot(EyeAngles():Forward())>-85 then
                 if not updated then render.UpdateRefractTexture(); updated=true end
                 local w=math.sin(math.pi*k)
                 if a.merge then w=(1-k)^3
-                elseif a.fusion then w=smooth(k/.64)*(1-smooth((k-.83)/.17))
+                elseif a.fracture then w=.58*gain
+                elseif a.fusion then w=(.58+.42*smooth(k/.64))*(1-smooth((k-.83)/.17))
                 elseif a.fall then w=w*smooth((age-.45)/.6) end
                 render.SetMaterial(lens)
                 render.DrawSprite(origin,43*w,95*w,Color(255,255,255,170*w))
@@ -249,10 +214,13 @@ local function renderFX(depth,sky,sky3d)
                         render.DrawSprite(origin,121*pulse,5*pulse,white)
                     end
                     seam(origin,k,true)
-                elseif a.fusion then
-                    shade(a,k)
-                    P.Fold(origin,k,a.serial,light,a)
-                    seam(origin,k,false)
+                elseif a.fusion or a.fracture then
+                    if a.fusion then
+                        shade(a,k)
+                        P.Reflections(a,origin,plane,k,ink)
+                        seam(origin,k,false)
+                    end
+                    P.Fold(origin,k,a.serial,light,plane,gain)
                 elseif not a.fall then
                     P.Reconstruct(a,age,ink)
                 end
@@ -260,14 +228,19 @@ local function renderFX(depth,sky,sky3d)
         end
     end
 end
-function P.Effect(kind,owner,index,body,pos,model,serial)
-    local span=spans[kind]
+function P.Effect(kind,owner,index,body,pos,model,serial,subject,deadline)
+    local arrival=kind==events.arrival
+    if arrival then kind=events.birth end
+    local fracture=kind==events.fracture
+    local span=fracture and P.C.invasion.approach or spans[kind]
+    local primed=false
     if not span or EyePos():DistToSqr(pos)>2400^2 then return end
     -- Retire the matching birth or pull immediately, including when a
     -- reused entity index already belongs to a different generation.
     for i=#fx,1,-1 do
         local old=fx[i]
-        if old.index==index and old.serial==serial and (old.tied or old.birth) then
+        if old.index==index and old.serial==serial and old.owner==owner and (old.tied or old.birth or old.fracture) then
+            if old.fracture then primed=true end
             free(table.remove(fx,i))
         end
     end
@@ -286,11 +259,15 @@ function P.Effect(kind,owner,index,body,pos,model,serial)
         })
     end
     local a={owner=owner,index=index,serial=serial,bodyIndex=body,pos=pos,span=span,model=model,
+        first=subject and IsValid(LocalPlayer()) and subject==LocalPlayer():EntIndex(),rigs={},fracture=fracture,primed=primed,deadline=deadline,
         start=CurTime(),bones={},birth=kind==events.birth,warning=kind==events.warning,
         fusion=kind==events.fusion,merge=kind==events.merge,fall=kind==events.fall}
+    if a.fusion and deadline then
+        a.start=a.start-math.Clamp(a.start+a.span-deadline,0,.09)
+    end
     a.tied=a.warning or a.fusion
     a.dismiss=kind==events.dismiss
-    a.tried=a.warning or a.fall or a.merge or a.fusion
+    a.tried=a.warning or a.fall or a.merge or a.fusion or a.fracture
     local cue=P.sounds[kind]
     local e=Entity(index)
     if IsValid(e) and e:GetClass()==P.class and e:GetNWInt('BZ.PP.Serial')==serial then
@@ -303,10 +280,15 @@ function P.Effect(kind,owner,index,body,pos,model,serial)
     end
     if cue then
         local path='bizarre_anomalies/paradox/'..cue..'.wav'
-        if (a.tied or a.birth) and a.e then
+        -- The birth packet often beats the NextBot into the PAS. Give
+        -- the stationary hunter a positional cue even without an entity.
+        if not arrival and (a.tied or a.birth or a.fracture) and a.e then
             a.patch=CreateSound(e,path)
         end
-        if a.patch then a.patch:PlayEx(.76,100) else sound.Play(path,pos+up,78,100,.66) end
+        if a.patch then a.patch:PlayEx(a.fusion and .94 or .76,100)
+        elseif a.merge then sound.Play(path,pos+up,87,100,.94)
+        elseif arrival then sound.Play(path,pos+up,90,100,.93)
+        else sound.Play(path,pos+up,78,100,.66) end
     end
     if a.fusion then hook.Add('SetupMove',id,predict) end
     if #fx==0 then

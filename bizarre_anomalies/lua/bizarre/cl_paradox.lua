@@ -188,10 +188,14 @@ net.Receive('bz_pp_fx',function()
     if state and owner==LocalPlayer() then
         if event==P.events.explode then state.broken[slot]=CurTime() end
     end
-    local model
+    local model,subject,deadline
+    if event==P.events.fracture or event==P.events.fusion or event==P.events.merge then
+        subject=net.ReadUInt(16)
+        if event==P.events.fusion then deadline=net.ReadFloat() end
+    end
     if event==P.events.dismiss or event==P.events.breakup or event==P.events.explode then
         model={path=net.ReadString(),skin=net.ReadUInt(10),yaw=net.ReadFloat(),seq=net.ReadUInt(16),cycle=net.ReadFloat()}
     end
-    P.Effect(event,owner,e,body,pos,model,serial)
+    P.Effect(event,owner,e,body,pos,model,serial,subject,deadline)
 end)
 for _,h in ipairs({'ShutDown','PreCleanupMap','OnReloaded'}) do hook.Add(h,id,P.Reset) end

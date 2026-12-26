@@ -47,6 +47,10 @@ local function line(x,y,w,c,h)
     surface.DrawRect(px+x*k,py+y*k,k*w,math.max(1,(h or 1)*k))
 end
 local function time(d) return string.format('%.1f',math.max(0,d)) end
+-- The existing owner deadline is stamped by the same server spawn.
+local function remaining(s,t)
+    return s.invasion-P.C.invasion.cd+P.C.invasion.delay-t
+end
 local function side(s,i,t,lang)
     local sign=i==1 and -1 or 1
     local x=sign*65
@@ -73,6 +77,7 @@ local function side(s,i,t,lang)
         if a.order==6 and a.mode~=P.standard then status=lang['mode'..a.mode] or status end
         if a.scout then status=lang.tracking end
         if a.frozen then status=lang.paused
+        elseif a.inv and remaining(s,t)>0 then status=lang.waiting
         elseif a.diving then status=lang.diving
         elseif a.warn>t then status=a.inv and lang.fusion or lang.warning
         elseif a.blocked then status=lang.noPath
@@ -108,7 +113,9 @@ function P.DrawHUD(s,lang,t)
     text('LAST CHANCE  ·  '..chance,0,-169,spent and rose or alive and cream or violet)
     if hunter then
         local fuse=hunter.warn-t
-        local value=hunter.frozen and lang.paused or fuse>0 and lang.fusion..'  '..time(fuse)
+        local delay=remaining(s,t)
+        local value=hunter.frozen and lang.paused or delay>0 and lang.waiting..'  '..time(delay)
+            or fuse>0 and lang.fusion..'  '..time(fuse)
             or hunter.blocked and lang.noPath or lang.immortal
         text('INVASION    '..value,0,-195,fuse>0 and cream or rose,2)
     end

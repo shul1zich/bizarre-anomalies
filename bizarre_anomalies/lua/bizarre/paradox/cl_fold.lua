@@ -1,7 +1,7 @@
 local P=BZ.Paradox
 local stone,screen,pearl
 local sponges={}
-local frame,remaining,facets,trails
+local frame,remaining,facets,trails,lastNegative
 local abs,sin,cos=math.abs,math.sin,math.cos
 local function ease(t)
     t=math.Clamp(t,0,1)
@@ -56,57 +56,68 @@ function P.PrepareFold()
     if not sponges[4] then build(4) end
 end
 function P.FreeFold()
+    lastNegative=nil
     for r,m in pairs(sponges) do m:Destroy(); sponges[r]=nil end
 end
 
--- Two oppositely wound sheets. Trails follow the actual helix a fraction
--- of a beat behind the stone, never crossing to a different fragment.
-local function orbit(a,o,side,phase,f,t)
-    local u=ease((t-.14*f)/(.99-.14*f))
-    local spin=phase+side*(1.6*t+4.2*t*t)
-    local r=(26+17*f)*(1-u)
-    local offset=side*(a.width*(1-u)+sin(phase*4.3)*sin(u*math.pi)*9)
-    return o+a.axis*offset+a.across*(cos(spin)*r*.79)+a.rise*(sin(spin)*r),spin
+-- Separate vaults surround the two bodies at first. Their planes tilt
+-- into each other, crossing the centreline on the .325s D4C accent.
+-- Every stone shares one terminal contraction, including the trail tips.
+local function orbit(a,o,side,phase,f,t,contract)
+    local k=math.max(t,0)
+    local collide=ease((k-.08)/.66)
+    local spin=phase+side*(.53*t+1.32*k*k+3.85*k*k*k)
+    local radius=(30+14*f)*(1-.24*collide)
+    local lateral=cos(spin)*radius
+    local height=sin(spin)*radius
+    local tilt=side*(.28+1.83*collide)
+    local span=side*(a.width*(1-collide)+7*sin(collide*math.pi))
+    local p=a.axis*(span+lateral*sin(tilt))+
+        a.across*(lateral*cos(tilt)+side*height*.31)+a.rise*height
+    return o+p*contract,spin
 end
-local trace=Color(182,120,250)
-function P.Fold(origin,t,seed,light,a)
-    if not a.axis then return end
+local trace=Color(180,119,242)
+function P.Fold(origin,t,seed,light,a,gain)
+    if not a.axis or t>=1 then return end
     if frame~=FrameNumber() then frame=FrameNumber(); remaining=44; facets=4; trails=6 end
     if remaining<=0 then return end
     local near=EyePos():DistToSqr(origin)<640^2
-    local count=math.min(remaining,near and 20 or 9)
-    local pull=ease((t-.48)/.52)
-    local beat=ease(1-abs(t-.32)/.10)+ease(1-abs(t-.79)/.14)
+    local count=math.min(remaining,near and 20 or 10)
+    local snap=ease((t-.73)/.27)
+    local scale=a.pov and .66 or 1
+    local contract=(1-snap)^1.42*scale
+    local tension=ease((t+.17)/.91)
+    local beat=ease(1-abs(t-.465)/.115)+ease(1-abs(t-.785)/.12)
     for i=1,count do
-        local phase=i*2.39996+seed*.61
+        local slot=math.floor((i-1)/2)
         local side=i%2==0 and 1 or -1
-        local f=.5+.5*sin(i*91+seed)
-        local k=ease((t-.06-f*.21)*5)*(1-pull)
-        if k>.005 then
-            local p,spin=orbit(a,origin,side,phase,f,t)
-            local size=(i<=4 and 10+5*f or 3+5*f)*k
+        local phase=slot*2.39996+seed*.61+side*.32
+        local f=.5+.5*sin(slot*91+seed*1.3)
+        local k=(gain or 1)*contract*ease((t+1-f*.26)*3.3)
+        if k>.004 then
+            local p,spin=orbit(a,origin,side,phase,f,t,contract)
+            local size=(i<=4 and 15+6*f or 5+7*f)*k
             local detail=near and facets>0 and i<=4 and size>5
             local r=detail and 4 or 1
             if not sponges[r] then build(r) end
             if detail then facets=facets-1 end
             local m=Matrix()
-            m:Translate(p); m:Rotate(Angle(spin*57,phase*89-t*135,spin*33))
-            local stretch=sin(pull*math.pi)*.68
-            m:Scale(Vector(size*(1+stretch),size*(1-stretch*.52),size))
+            m:Translate(p)
+            m:Rotate(Angle(spin*57,phase*89+side*tension*135,spin*33))
+            local stretch=tension*.44+beat*.24
+            m:Scale(Vector(size*(1+stretch),size*(.72-stretch*.3),size))
             render.SetMaterial(stone)
-            cam.PushModelMatrix(m)
-            sponges[r]:Draw()
-            cam.PopModelMatrix()
+            cam.PushModelMatrix(m); sponges[r]:Draw(); cam.PopModelMatrix()
             remaining=remaining-1
-            if near and trails>0 and i<=5 and k>.08 then
+            if near and trails>0 and i<=6 and k>.08 and t>.08 then
                 trails=trails-1
                 render.SetMaterial(light)
-                render.StartBeam(7)
-                for j=0,6 do
-                    local u=j/6
-                    local v=orbit(a,origin,side,phase,f,t-(1-u)*(.084+.044*beat))
-                    trace.a=(104+102*beat)*u*k
-                    render.AddBeam(v,.06+u*k*(1.5+beat),u,trace)
+                render.StartBeam(9)
+                for j=0,8 do
+                    local u=j/8
+                    local v=orbit(a,origin,side,phase,f,t-(1-u)*(.11+.067*beat),contract)
+                    trace.a=(110+95*beat)*u*tension*(1-snap)
+                    render.AddBeam(v,.06+u*k*(1.7+beat),u,trace)
                 end
                 render.EndBeam()
             end
@@ -128,12 +139,17 @@ local function sample(x,y,u,v,w,h)
     mesh.TexCoord(0,math.Clamp(u/w,0,1),math.Clamp(v/h,0,1))
     mesh.AdvanceVertex()
 end
--- Build the sampling grid once per selected lens. At its rim the mapping
--- is exactly the identity. The inner caustic contracts with the bodies.
-local function warp(x,y,r,amount,phase,rift)
+-- Project the two centres onto one sampling grid. The Jacobian reverses
+-- at a moving caustic around each focus. The two curves coalesce shortly
+-- before the sound cuts, then the shared lens recoils and rings down.
+local function warp(x,y,r,amount,phase,rift,angle,apart,tail)
     scene()
     local w,h=ScrW(),ScrH()
-    local n=rift and 16 or 24
+    local n=rift and 16 or 28
+    local ca,sa=cos(angle),sin(angle)
+    local focus=apart*(1-ease((phase+.12)/.78))
+    local spin=.16+.32*ease(phase)
+    local ring=.33-.255*ease((phase-.1)/.9)
     local function point(i,j)
         local u,v=i*2/n-1,j*2/n-1
         local d=u*u+v*v
@@ -144,10 +160,16 @@ local function warp(x,y,r,amount,phase,rift)
             du=.18*u+.059*sin(math.floor(j*.68)*71+phase*12)
             dv=.24*v
         else
-            local ring=1-ease(abs(d-(.28-.21*phase))/.14)
-            local pinch=1.05+.55*ring
-            local turn=.27+.36*phase
-            du,dv=u*pinch-v*turn,v*pinch+u*turn
+            local along=u*ca+v*sa
+            local across=v*ca-u*sa
+            local left,right=along-focus,along+focus
+            local d1,d2=left*left+across*across,right*right+across*across
+            local b1=.44/(.21+3*d1)+.6*ease(1-abs(d1-ring)/.12)
+            local b2=.44/(.21+3*d2)+.6*ease(1-abs(d2-ring)/.12)
+            local ripple=tail and .26*sin(21*d-16*tail) or 0
+            local ax=(left*b1+right*b2)*.75-across*spin+ripple*along
+            local ay=across*((b1+b2)*.58+ripple)+along*spin
+            du,dv=ax*ca-ay*sa,ax*sa+ay*ca
         end
         sample(px,py,px+r*f*du,py+r*f*dv,w,h)
     end
@@ -157,79 +179,152 @@ local function warp(x,y,r,amount,phase,rift)
     end end
     mesh.End()
 end
+
+-- A single, softened photographic negative. For a source grey g this
+-- blend gives g*(1-dst)+(1-g)*dst. Do not touch the depth or alpha buffer.
+local function invert(a,age,d,w,h)
+    if not a.merge or age<0 or age>=.151 or d>=360 then return end
+    if lastNegative and lastNegative~=a.start and math.abs(a.start-lastNegative)<.38 then return end
+    local weight=(1-ease((d-120)/240))*(1-ease((age-.036)/.115))
+    if weight<.02 then return end
+    lastNegative=a.start
+    local c=math.floor(weight*239)
+    surface.SetDrawColor(c,c,c,255)
+    render.OverrideBlend(true,BLEND_ONE_MINUS_DST_COLOR,BLEND_ONE_MINUS_SRC_COLOR,BLENDFUNC_ADD,
+        BLEND_ZERO,BLEND_ONE,BLENDFUNC_ADD)
+    surface.DrawRect(0,0,w,h)
+    render.OverrideBlend(false)
+end
+
 local lift=Vector(0,0,35)
 function P.ScreenFold(fx)
-    local best,center,power,phase,rift
+    local best,center,power,phase,rift,chosen,inside
     local now,eye=CurTime(),EyePos()
     for _,a in ipairs(fx) do
         local t=now-a.start
         local split=a.birth or a.dismiss or a.fall
-        if a.merge or a.fusion or split then
+        if a.merge or a.fusion or a.fracture or split then
             local pos=a.center or a.pos+lift
             local d=pos:Distance(eye)
+            local pov=P.Inside(a,pos)
             local strength,u
             if split then
                 u=a.birth and t or 1.22-(t-(a.fall and .45 or 0))*.8
                 strength=.5*ease(u/.15)*(1-ease((u-.95)/.27))*(.54+.46*ease(1-abs(u-P.lockTime)/.15))
-            elseif a.fusion then
-                u=ease(t/a.span)
-                strength=u
+            elseif a.merge then
+                u=1
+                strength=1.32*(1-ease(t/.90))^2
             else
-                u=1-ease(t/.86)
-                strength=u*u
+                local gain
+                u,gain=P.Phase(a,t)
+                strength=gain*(.32+.39*ease(u/.65)+.54*ease((u-.7)/.3))
             end
             strength=strength*(1-ease((d-85)/500))
-            if strength>(power or .01) and (pos-eye):Dot(EyeAngles():Forward())>0 then
-                if now>=(a.checkSight or 0) then
+            if strength>(power or .01) and (pov or (pos-eye):Dot(EyeAngles():Forward())>0) then
+                if not pov and now>=(a.checkSight or 0) then
                     local ray=util.TraceLine({start=eye,endpos=pos,mask=MASK_SHOT,filter={LocalPlayer(),a.e,a.body}})
                     a.exposed=not ray.Hit and not ray.StartSolid
                     a.checkSight=now+.06
                 end
-                if a.exposed then best,center,power,phase,rift=d,pos,strength,u,split end
+                if pov or a.exposed then best,center,power,phase,rift,chosen,inside=d,pos,strength,u,split,a,pov end
             end
         end
     end
     if not best then return end
-    cam.Start3D()
-    local p=center:ToScreen()
-    cam.End3D()
     local w,h=ScrW(),ScrH()
-    local r=h*math.Clamp((rift and 49 or 105)/math.max(1,best),.06,rift and .49 or .78)
-    if not p.visible or p.x< -r or p.y< -r or p.x>w+r or p.y>h+r then return end
+    local x,y,angle,apart=w*.5,h*.5,0,.31
+    local r=h*math.Clamp((rift and 49 or 105+(chosen.width or 0)*.54)/math.max(1,best),.06,rift and .49 or .88)
+    if inside then
+        r=h*1.04
+    else
+        cam.Start3D()
+        local p=center:ToScreen()
+        local q=chosen.axis and (center+chosen.axis*chosen.width):ToScreen()
+        cam.End3D()
+        x,y=p.x,p.y
+        if not p.visible or x< -r or y< -r or x>w+r or y>h+r then return end
+        if q and q.visible then
+            local dx,dy=q.x-x,q.y-y
+            angle=math.atan2(dy,dx)
+            apart=math.Clamp(math.sqrt(dx*dx+dy*dy)/r,.13,.58)
+        end
+    end
+    local age=now-chosen.start
     cam.Start2D()
-    warp(p.x,p.y,r,power,phase,rift)
+    warp(x,y,r,power,phase,rift,angle,apart,chosen.merge and age)
+    if x>=0 and x<=w and y>=0 and y<=h then invert(chosen,age,best,w,h) end
     cam.End2D()
 end
 
--- Owner-only transit. Project three approaching hoops in perspective.
--- Refract only the annuli, then lay a feathered pearl lip on the near edge.
+-- Owner only. Treat the current world image as the lining of a short
+-- tunnel. The three displaced cross-sections move away from the eye:
+-- their apparent radii are inversely proportional to their depth.
 local transit='BZ.Parallel.Transit'
-local circle={}
-local steps=60
-local stops={-1,-.38,0,.24,1}
-local ray={0,-.38,1,.46,0}
-local rim={0,.09,1,.32,0}
-local function hoop(x,y,r,band,gain,lit)
-    local w,h=ScrW(),ScrH()
-    local function point(i,j)
-        local dir=circle[i]
-        local radius=r+band*stops[j]
-        local px,py=x+dir.x*radius,y+dir.y*radius
-        if lit then
-            mesh.Position(Vector(px,py,0))
-            mesh.TexCoord(0,.5,.5)
-            mesh.Color(242,239,255,math.floor(106*gain*rim[j]))
-            mesh.AdvanceVertex()
-        else
-            local d=radius+band*gain*.38*ray[j]
-            sample(px,py,x+dir.x*d,y+dir.y*d,w,h)
-        end
+local circle,steps={},52
+local shutter
+local function prepare()
+    if circle[1] then return end
+    for i=1,steps+1 do
+        local a=math.pi*2*(i-1)/steps
+        circle[i]={x=cos(a),y=sin(a),light=.73+.26*cos(a*3-.7)}
     end
-    mesh.Begin(MATERIAL_QUADS,steps*4)
-    for i=1,steps do for j=1,4 do
-        point(i,j); point(i+1,j); point(i+1,j+1); point(i,j+1)
+    local params={['$basetexture']='vgui/white',['$vertexcolor']='1',['$vertexalpha']='1',
+        ['$translucent']='1',['$nocull']='1',['$ignorez']='1'}
+    pearl=CreateMaterial('bz_pp_transit','UnlitGeneric',params)
+    params['$basetexture']=render.GetScreenEffectTexture():GetName()
+    shutter=CreateMaterial('bz_pp_shutter','UnlitGeneric',params)
+end
+local function strip(n,point)
+    mesh.Begin(MATERIAL_QUADS,steps*(n-1))
+    for i=1,steps do for j=1,n-1 do
+        point(circle[i],j); point(circle[i+1],j)
+        point(circle[i+1],j+1); point(circle[i],j+1)
     end end
     mesh.End()
+end
+
+-- Three shutter samples from the same frame. No temporal accumulation
+-- or blur texture survives the swap. Leave the reticle region untouched.
+local field={.12,.27,.48,.73,1.02}
+local function peripheral(w,h,gain)
+    scene()
+    shutter:SetTexture('$basetexture',render.GetScreenEffectTexture())
+    render.SetMaterial(shutter)
+    for pass=1,3 do
+        local function point(v,j)
+            local u=field[j]
+            local r=u*math.min(w*.5/math.max(.001,abs(v.x)),h*.5/math.max(.001,abs(v.y)))
+            local d=gain*ease((u-.12)/.88)
+            local move=r*(1-d*pass*.034)
+            mesh.Color(255,255,255,math.floor(97*d))
+            sample(w*.5+r*v.x,h*.5+r*v.y,w*.5+move*v.x,h*.5+move*v.y,w,h)
+        end
+        strip(#field,point)
+    end
+end
+local stops={-1,-.48,-.15,0,.17,.45,1}
+local ray={0,-.28,-.63,.9,.53,.16,0}
+local rim={0,.06,.24,1,.43,.14,0}
+local function section(w,h,r,u,layer,gain)
+    local span=r*(.162-.053*u)
+    local tilt=.12*sin(3.1*u)
+    local function point(v,j)
+        -- Perspective divide on the slanted tube. The iris is attached
+        -- to the refracted scene, not drawn in HUDPaint or on the HUD.
+        local depth=1+tilt*(v.x*.78-v.y*.63)
+        local radius=(r+span*stops[j])/depth
+        local cx,cy=w*.5+r*tilt*.28,h*.5-r*tilt*.18
+        local px,py=cx+radius*v.x,cy+radius*v.y
+        if layer==2 then
+            mesh.Color(234,228,255,math.floor(190*gain*rim[j]*v.light))
+            mesh.Position(Vector(px,py,0))
+            mesh.TexCoord(0,.5,.5); mesh.AdvanceVertex()
+        else
+            local shift=span*gain*ray[j]
+            sample(px,py,px+shift*(v.x-.21*v.y),py+shift*(v.y+.21*v.x),w,h)
+        end
+    end
+    strip(#stops,point)
 end
 function P.StopSwap()
     hook.Remove('RenderScreenspaceEffects',transit)
@@ -237,27 +332,21 @@ end
 function P.StartSwap(t)
     hook.Add('RenderScreenspaceEffects',transit,function()
         local age=CurTime()-t
-        if age<0 or age>=.335 or not IsValid(LocalPlayer()) or not LocalPlayer():Alive() then P.StopSwap(); return end
-        if not circle[1] then
-            for i=1,steps+1 do
-                local a=math.pi*2*(i-1)/steps
-                circle[i]={x=cos(a),y=sin(a)}
-            end
-            pearl=CreateMaterial('bz_pp_transit','UnlitGeneric',{
-                ['$basetexture']='vgui/white',['$vertexcolor']='1',['$vertexalpha']='1',
-                ['$translucent']='1',['$nocull']='1',['$ignorez']='1'
-            })
-        end
+        if age<0 or age>=.224 or not IsValid(LocalPlayer()) or not LocalPlayer():Alive() then P.StopSwap(); return end
+        prepare()
         local w,h=ScrW(),ScrH()
+        local r0=math.sqrt(w*w+h*h)*.62
         cam.Start2D()
+        peripheral(w,h,(.4+.6*sin(math.pi*age/.224))*(1-ease((age-.17)/.054)))
+        scene()
         for layer=1,2 do
-            if layer==1 then scene() else render.SetMaterial(pearl) end
+            if layer==2 then render.SetMaterial(pearl) end
             for i=0,2 do
-                local u=(age-i*.06)/.215
-                if u>0 and u<1 then
-                    local r=h*.14/(1.08-u)
-                    local gain=ease(u/.37)*(1-ease((u-.89)/.11))
-                    hoop(w*.5,h*.5,r,r*(.042+.085*u*u),gain,layer==2)
+                local u=(age-i*.034)/.156
+                if u>=0 and u<1 then
+                    local r=r0*(1-u)/(1+u*1.25)
+                    local gain=ease((r/h-.048)/.185)*(1-ease((u-.74)/.26))
+                    if gain>.001 then section(w,h,r,u,layer,gain) end
                 end
             end
         end

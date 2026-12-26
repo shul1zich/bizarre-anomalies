@@ -59,6 +59,7 @@ function P.Spawn(s,slot,target,t,invasion,replace)
         e:SetNWInt('BZ.PP.Serial',serial)
         x.speed=invasion and original:GetWalkSpeed() or original:GetRunSpeed()
         if invasion then
+            x.wake=t+C.invasion.delay
             e:SetNWBool('BZ.PP.Immortal',true)
             e:SetNWEntity('BZ.PP.Prey',target)
         end
@@ -80,7 +81,7 @@ function P.Spawn(s,slot,target,t,invasion,replace)
     s.slots[slot]=x; e.BZParallel=x
     if invasion then s.hunter=x; s.invasion=t+C.invasion.cd else s.focus=slot end
     e:SetNWBool('BZ.PP.Grin',x.order==P.O.HUNT)
-    P.FX('birth',x,BZ.Body(original))
+    P.FX(invasion and 'arrival' or 'birth',x,BZ.Body(original))
     return x
 end
 -- Debris only, no owner reference, organism, inventory or corpse rewards.
@@ -162,6 +163,12 @@ function P.Destroy(x,why)
     x.dead=true
     if s.slots[x.slot]==x then s.slots[x.slot]=nil end
     if s.hunter==x then s.hunter=nil; P.Proximity(CurTime(),true) end
+    -- One death path for direct damage, NextBot:OnKilled and the live
+    -- dive rag. Take the hand/velocity snapshot before releasing either.
+    if why=='broken' and x.grenade and IsValid(e) and IsValid(s.p) then
+        local ok,err=pcall(P.DropCargo,x)
+        if not ok then ErrorNoHalt('[PARALLEL] death drop '..tostring(err)..'\n') end
+    end
     x.grenade=nil
     local exit
     if x.dive then
@@ -245,6 +252,26 @@ local function near(e,b,limit,target)
     local tr=util.TraceHull(ray)
     return not tr.Hit and not tr.StartSolid
 end
+-- The first .86s of the score are anticipation only. Once per approach,
+-- never reserve the victim, change speed or pull before actual contact.
+local function anticipate(x,t,body)
+    local c=C.invasion
+    if x.wake and x.wake-t>c.approach then return end
+    local range=c.pull+(x.wake and 0 or x.speed*c.approach)
+    local e=x.e
+    if e:GetPos():DistToSqr(body:GetPos())>(range+240)^2 then x.approached=nil; return end
+    local gap=e:NearestPoint(body:WorldSpaceCenter())
+    local d=gap:DistToSqr(body:NearestPoint(gap))
+    if d>(range+95)^2 then x.approached=nil; return end
+    if x.approached or d>range^2 or t<(x.previewAt or 0) or P.traces<1
+        or x.target:InVehicle() or pulls[x.target] then return end
+    P.traces=P.traces-1
+    x.previewAt=t+.24
+    if near(e,body,range,x.target) then
+        x.approached=true; x.previewAt=t+2
+        P.FX('fracture',x,body)
+    end
+end
 local function fuse(x,t,dt,body)
     local target,e=x.target,x.e
     if x.fusingBody and x.fusingBody~=body then cancel(x) end
@@ -252,7 +279,7 @@ local function fuse(x,t,dt,body)
         cancel(x); P.Rest(x,dt); return
     end
     if not near(e,body,x.warn and C.invasion.pull+26 or C.invasion.pull,target) then
-        cancel(x); P.Chase(x,target,t,dt); return
+        cancel(x); anticipate(x,t,body); P.Chase(x,target,t,dt); return
     end
     if not x.warn then
         if not next(pulls) then hook.Add('SetupMove','BZ.Parallel.Pull',pull) end
@@ -329,6 +356,10 @@ function P.Update(x,t)
             if m.seen then m.seen=m.seen+elapsed end
             if m.arrive then m.arrive=m.arrive+elapsed end
             if m.hide then m.hide=m.hide+elapsed end
+            if m.pressure then m.pressure=m.pressure+elapsed end
+            if m.dodgeAt then m.dodgeAt=m.dodgeAt+elapsed end
+            if m.straighten then m.straighten=m.straighten+elapsed end
+            if m.untilTime then m.untilTime=m.untilTime+elapsed end
         end
         for _,k in ipairs(paused) do if x[k] then x[k]=x[k]+elapsed end end
         if not x.frozen then
@@ -354,6 +385,18 @@ function P.Update(x,t)
         x.rising=nil; x.low=nil; e:SetNetVar('BZ.PP.Down',false)
     end
     if target and (P.Protected(target) or P.Protected(s.p)) then P.Quiet(x); x.kick=nil; x.laugh=nil; x.entry=nil; cancel(x); P.Rest(x,dt); return end
+    -- No path, door actions or pull before the full five seconds have
+    -- elapsed. Watch can update gaze and speed without moving the feet.
+    if x.wake then
+        if t<x.wake then
+            P.Watch(x,t)
+            anticipate(x,t,BZ.Body(target))
+            P.Look(x,x.eyes)
+            P.Rest(x,dt,nil,x.aimPitch,false,x.head)
+            return
+        end
+        x.wake=nil
+    end
     if x.yielding and P.YieldDoor(x,t) then return end
     P.StepKick(x,t)
     P.Chatter(x,t)

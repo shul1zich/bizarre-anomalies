@@ -101,6 +101,47 @@ local function plan(x,m,t)
         m.dest=best; m.shelter=shelter; m.arrive=t+math.Clamp(pos:Distance(best)/math.max(1,x.speed)*2+2,5,14)
     end
 end
+-- Steer via a short reachable waypoint on the way to real cover. The
+-- follower retains sole control of the feet. No lateral velocity kicks.
+local step=Vector(0,0,10)
+local bounds=Vector(14,14,52)
+local function weave(x,m,pos,t)
+    if m.weave and (pos:DistToSqr(m.weave)<35^2 or t>=m.straighten or x.nav=='blocked') then
+        m.weave=nil
+    end
+    if m.weave or t<(m.dodgeAt or 0) or not m.visible or t-m.seen>.36
+        or P.paths<1 or P.traces<2 or x.entry or x.stairs or x.e.loco:IsUsingLadder() then return end
+    local aimed=t<(m.pressure or 0)
+    local leg=aimed and math.Rand(146,197) or math.Rand(210,270)
+    m.dodgeAt=t+(aimed and math.Rand(.82,1.12) or math.Rand(1.35,2.15))
+    local direction=m.dest-pos
+    if direction:Length2D()<leg+123 then return end
+    direction.z=0
+    direction=direction:GetNormalized()
+    local lateral=Vector(-direction.y,direction.x,0)
+    local width=aimed and math.Rand(78,112) or math.Rand(48,76)
+    local side=m.side or x.side
+    local best,score
+    for sign=1,-1,-2 do
+        local v=side*sign
+        local candidate=P.AreaAt(pos+direction*leg+lateral*(width*v))
+        if candidate and math.abs(candidate.z-pos.z)<20
+            and (candidate-pos):Dot(lateral)*v>width*.65 and (candidate-pos):Dot(direction)>leg*.72
+            and candidate:DistToSqr(m.lastPos)>pos:DistToSqr(m.lastPos) and P.traces>=2 then
+            P.traces=P.traces-2
+            local tr=util.TraceHull({start=pos+step,endpos=candidate+step,filter=x.e,
+                mins=Vector(-14,-14,0),maxs=bounds,mask=MASK_PLAYERSOLID})
+            if not tr.Hit and not tr.StartSolid then
+                local sight=util.TraceLine({start=m.lastPos+eyes,endpos=candidate+eyes,filter={m.person,x.e},mask=MASK_VISIBLE})
+                local rank=sign+(sight.Hit and not sight.StartSolid and not sight.HitSky and 4 or 0)
+                if not score or rank>score then best,score=candidate,rank; m.side=-v end
+            end
+        end
+    end
+    if best then
+        m.weave=best; m.straighten=t+math.min(1.42,leg/math.max(x.speed,1)+.42)
+    end
+end
 function P.Flee(x,m,t,dt)
     local pos=x.e:GetPos()
     m.fast=true
@@ -109,7 +150,7 @@ function P.Flee(x,m,t,dt)
     local settled=not m.dest or pos:DistToSqr(m.dest)<65^2
     if not m.visible and unseen>=2.4 and not m.hide and
         (far and settled and (m.shelter or unseen>=6) or unseen>16) then
-        m.hide=t+math.Rand(4,7); m.dest=nil
+        m.hide=t+math.Rand(4,7); m.dest=nil; m.weave=nil
         P.ClearPath(x)
     end
     if m.hide then
@@ -117,12 +158,23 @@ function P.Flee(x,m,t,dt)
         return
     end
     x.low=nil; x.aimPitch=nil
+    if m.weave and x.nav=='blocked' then
+        m.weave=nil; m.dodgeAt=t+1.25
+        P.ClearPath(x)
+    end
     if x.nav=='blocked' or m.dest and t>=m.arrive then
         m.failed=m.dest; m.dest=nil; m.planAt=t+.65
         P.ClearPath(x)
     end
     if (not m.dest or m.reconsider) and t>=m.planAt then plan(x,m,t) end
     if not m.dest then P.Rest(x,dt); return end
+    if x.mode==P.shy then
+        weave(x,m,pos,t)
+        if m.weave then
+            if P.Travel(x,m.weave,t,dt,x.speed,22) then m.weave=nil end
+            return
+        end
+    end
     if P.Travel(x,m.dest,t,dt,x.speed,18) then
         m.dest=nil; m.planAt=t+.1
     end

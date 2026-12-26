@@ -3,7 +3,7 @@ local P={owners={}}
 BZ.Paradox=P
 BZ.Config.ParallelParadox={
     lastChance={cooldown=300,blood=2000},targetRange=2400,aimRadius=44,aimSlack=2.4,
-    invasion={cd=45,fusion=.7,pull=42,sight=2400,observe=.12,hysteresis=.30,
+    invasion={cd=45,delay=5,approach=.86,fusion=.7,pull=42,sight=2400,observe=.12,hysteresis=.30,
         warningRange=1400,warningSound='bizarre_anomalies/paradox/pursuit.wav'},
     double={hp=60,warning=.48,kickCD=5,diveMin=12,diveMax=15,diveDistance=225},
     swap={cd=8,identity=2.5},
@@ -20,8 +20,8 @@ P.variants={[6]=P.standard,[11]=P.shy,[12]=P.curious}
 P.profiles={'STANDARD','SHY','CURIOUS'}
 -- Final transient of rift.wav, shared by rendering and collision handoff.
 P.lockTime=.82
-P.events={birth=1,fall=2,warning=3,fusion=4,breakup=5,explode=6,merge=7,dismiss=8}
-P.sounds={'rift','dissolve','warning','fusion','breakup',nil,'collapse','dissolve'}
+P.events={birth=1,fall=2,warning=3,fusion=4,breakup=5,explode=6,merge=7,dismiss=8,arrival=9,fracture=10}
+P.sounds={'rift','dissolve','warning','fusion','breakup',nil,'collapse','dissolve','rift','fracture'}
 -- Shared prediction only during the latch. Leave aiming and the trigger alone.
 function P.PullMove(move,point)
     local v=point-move:GetOrigin()

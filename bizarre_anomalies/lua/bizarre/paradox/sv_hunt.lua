@@ -44,18 +44,27 @@ function P.GiveGrenade(x,kind)
         end
     end
     if not choice then return false,found and 'pin' or 'noGrenade' end
+    -- Z-City stacks grenades on the owned SWEP, not in an ammo pool.
+    -- Debit before equipment callbacks can run. Never strip a different
+    -- weapon just because it has the same class as the transferred one.
     local w=choice
-    x.grenade={kind=kind,class=w.ENT,model=w.WorldModel,offset=w.HoldPos,angle=w.HoldAng}
+    local class=w:GetClass()
+    local item={kind=kind,class=w.ENT,model=w.WorldModel,offset=w.HoldPos,angle=w.HoldAng}
     w.count=w.count-1
+    x.grenade=item
     if w.count==0 then
-        local inv=p.inventory and p.inventory.Weapons
-        if inv and inv[w:GetClass()]==w then
-            inv[w:GetClass()]=nil
-            p:SetNetVar('Inventory',p.inventory)
+        local inv=p.inventory or p:GetNetVar('Inventory')
+        local weapons=inv and inv.Weapons
+        if weapons and (weapons[class]==w or weapons[class] and not IsValid(weapons[class])) then
+            weapons[class]=nil
+            p:SetNetVar('Inventory',inv)
         end
         if w.RemoveFake then w:RemoveFake() end
         if active==w then p:SelectWeapon(S.C.hands) end
-        w:Remove()
+        if IsValid(w) then
+            if p.GetWeapon and p:GetWeapon(class)==w then p:StripWeapon(class)
+            else w:Remove() end
+        end
     end
     -- A pending kick against a person must not steal this attack. Door
     -- kicks still work, and a knockdown already applied stays applied.
@@ -67,43 +76,55 @@ function P.GiveGrenade(x,kind)
     return true,kind==1 and 'fragGiven' or 'flashGiven'
 end
 
--- Never arm inside a wall, the carrier or the victim. The sweep starts
--- inside the carrier; the final clearance test excludes no bodies.
+-- Keep live releases out of occupied hulls. Death has one opportunity
+-- only: perform a bounded local sweep even if navigation used its budget.
 local shell=Vector(3,3,3)
-local function clearPoint(x,body,hand,dir)
+local function clearPoint(x,body,hand,dir,dying)
     local side=Vector(-dir.y,dir.x,0)
     local start=body:WorldSpaceCenter()
     local filter={body,x.e}
-    for _,offset in ipairs({side*12+up*8,up*19-side*13,up*31,-dir*16+up*12}) do
-        if P.traces<2 then return end
+    local offsets={side*12+up*8,up*19-side*13,up*31,-dir*16+up*12}
+    if dying then table.insert(offsets,1,vector_origin) end
+    for _,offset in ipairs(offsets) do
+        if not dying and P.traces<2 then return end
         local pos=hand+offset
-        P.traces=P.traces-1
+        if not dying then P.traces=P.traces-1 end
         local path=util.TraceHull({start=start,endpos=pos,mins=-shell,maxs=shell,filter=filter,mask=MASK_SOLID})
         if not path.StartSolid and not path.Hit then
-            P.traces=P.traces-1
+            if not dying then P.traces=P.traces-1 end
             local room=util.TraceHull({start=pos,endpos=pos,mins=-shell,maxs=shell,mask=MASK_SHOT})
             if not room.StartSolid and not room.Hit then return pos end
         end
     end
+    if dying then
+        -- The dead carrier is about to become debris. In tight quarters
+        -- retract along the wrist line rather than crossing a closed door.
+        local tr=util.TraceHull({start=start,endpos=hand,mins=-shell,maxs=shell,mask=MASK_SOLID,filter=filter})
+        if not tr.StartSolid and not tr.AllSolid then
+            return tr.Hit and LerpVector(math.max(0,(tr.Fraction or 0)-.06),start,hand) or hand
+        end
+        local room=util.TraceHull({start=hand,endpos=hand,mins=-shell,maxs=shell,mask=MASK_SOLID,filter=filter})
+        if not room.StartSolid and not room.Hit then return hand end
+    end
 end
-local function release(x,d,t)
+local function release(x,d,t,dying)
     local g=x.grenade
-    if not g or x.releasing or d and d.released or t<(x.releaseRetry or 0) then return end
+    if not g or x.releasing or not dying and (d and d.released or t<(x.releaseRetry or 0)) then return end
     local body=d and d.rag or x.e
     local dir=d and d.dir or body:GetForward()
     local hand
-    if d then
-        hand=IsValid(d.hand) and d.hand:GetPos() or body:WorldSpaceCenter()
+    if d and IsValid(d.hand) then
+        hand=d.hand:GetPos()
     else
         local bone=body:LookupBone('ValveBiped.Bip01_R_Hand')
         local matrix=bone and body:GetBoneMatrix(bone)
         hand=matrix and matrix:GetTranslation()
         if not hand or hand:DistToSqr(body:WorldSpaceCenter())>72^2 then
-            hand=body:WorldSpaceCenter()+dir*19
+            hand=d and body:WorldSpaceCenter() or body:WorldSpaceCenter()+dir*19
         end
     end
     x.releaseRetry=t+.24
-    local pos=clearPoint(x,body,hand,dir)
+    local pos=clearPoint(x,body,hand,dir,dying)
     if not pos then return end
     local velocity
     if d then
@@ -111,10 +132,15 @@ local function release(x,d,t)
         velocity=d.impactVelocity or IsValid(root) and root:GetVelocity() or body:GetVelocity()
     else
         velocity=body.loco:GetVelocity()
+        -- Source may already have zeroed locomotion by OnKilled. Only
+        -- trust a recent animation sample in that particular case.
+        if dying and body:Health()<=0 and velocity:LengthSqr()<1 and x.velocity
+            and t-(x.animationTime or -1) < .15 then velocity=x.velocity end
     end
     -- One committed native entity per paid item, even if Spawn/Arm
     -- invokes other addons synchronously. On failure keep the cargo.
     x.releasing=true
+    x.grenade=nil
     local ent
     local ok,armed=pcall(function()
         ent=ents.Create(g.class)
@@ -126,7 +152,7 @@ local function release(x,d,t)
         ent:SetAngles(dir:Angle()); ent:SetPos(pos); ent:Spawn()
         if not IsValid(ent) or not ent.Explode or not isnumber(ent.timeToBoom) then return end
         local ph=ent:GetPhysicsObject()
-        if not IsValid(ph) or x.dead or x.grenade~=g then return end
+        if not IsValid(ph) then return end
         ph:SetVelocity(velocity)
         local fuse=t-ent.timeToBoom+C.warning
         if g.kind==2 then
@@ -142,12 +168,18 @@ local function release(x,d,t)
     x.releasing=nil
     if not ok or not armed then
         if IsValid(ent) then ent:Remove() end
+        if not x.dead then x.grenade=g end
         if not ok then ErrorNoHalt('[PARALLEL] grenade '..tostring(armed)..'\n') end
         return
     end
-    x.grenade=nil; x.s.dirty=true; x.releaseRetry=nil
+    x.s.dirty=true; x.releaseRetry=nil
     if d then d.released=true end
-    if IsValid(x.e) then P.Dress(x) end
+    if not x.dead and IsValid(x.e) then P.Dress(x) end
+end
+function P.DropCargo(x)
+    local d=x.dive
+    if d and not IsValid(d.rag) then d=nil end
+    release(x,d,CurTime(),true)
 end
 
 local function knock(p,dir,dive)
