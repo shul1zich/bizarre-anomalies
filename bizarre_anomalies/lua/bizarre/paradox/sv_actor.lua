@@ -29,7 +29,7 @@ end
 local serial=0
 function P.Spawn(s,slot,target,t,invasion,replace)
     if not P.HasMesh() or (slot~=1 and slot~=2) or s.slots[slot]~=replace then return end
-    if replace and (replace.inv or invasion) then return end
+    if replace and (replace.inv or replace.releasing or invasion) then return end
     if invasion and (not S.Live(target) or s.hunter or t<s.invasion) then return end
     local pos=P.SpawnPoint(s.p)
     if not pos then return end
@@ -46,6 +46,12 @@ function P.Spawn(s,slot,target,t,invasion,replace)
         e:Spawn()
         if not IsValid(e) then return end
         P.CopyAppearance(e,original)
+        -- Pass players during assembly, retaining world collision, traces
+        -- and damage. Never create a second solid at the audio cue.
+        x.group=e:GetCollisionGroup()
+        x.forming=t+P.lockTime
+        e:SetCollisionGroup(COLLISION_GROUP_PASSABLE_DOOR)
+        e:DrawShadow(false)
         -- NextBot expects positive engine health. Damage to a pursuer is vetoed.
         e:SetMaxHealth(C.double.hp); e:SetHealth(C.double.hp)
         e:SetNWEntity('BZ.PP.Master',s.p)
@@ -57,6 +63,7 @@ function P.Spawn(s,slot,target,t,invasion,replace)
             e:SetNWEntity('BZ.PP.Prey',target)
         end
         x.order=invasion and 0 or target and P.O.HUNT or P.O.MIMIC
+        x.grenade=replace and replace.grenade or nil
         P.Dress(x); P.Rest(x,0,yaw)
     end)
     if not ok or not IsValid(e) then
@@ -66,7 +73,10 @@ function P.Spawn(s,slot,target,t,invasion,replace)
     end
     -- Do not lose a live copy on a failed replacement. Only the new
     -- instance can own the slot after publication.
-    if replace then P.Destroy(replace,'replace') end
+    if replace then
+        replace.grenade=nil
+        P.Destroy(replace,'replace')
+    end
     s.slots[slot]=x; e.BZParallel=x
     if invasion then s.hunter=x; s.invasion=t+C.invasion.cd else s.focus=slot end
     e:SetNWBool('BZ.PP.Grin',x.order==P.O.HUNT)
@@ -282,9 +292,25 @@ local function fuse(x,t,dt,body)
     else P.Chase(x,target,t,dt) end
 end
 local paused={'talkAt','identity','escape','reload','nextShot','duck','glance','up','kickAt','diveAt'}
+local function settle(x,t)
+    local e=x.e
+    if not x.dive then e:DrawShadow(true) end
+    if e:GetCollisionGroup()==COLLISION_GROUP_PASSABLE_DOOR then
+        local pos=e:GetPos()
+        local tr=util.TraceHull({start=pos,endpos=pos,mins=P.mins,maxs=P.maxs,
+            ignoreworld=true,mask=MASK_PLAYERSOLID,filter=function(v) return v:IsPlayer() end})
+        if tr.StartSolid or tr.Hit then
+            x.forming=t+.24
+            return
+        end
+        e:SetCollisionGroup(x.group)
+    end
+    x.forming=nil; x.group=nil
+end
 function P.Update(x,t)
     local s,e,target=x.s,x.e,x.target
     if not IsValid(e) then P.Destroy(x,'lost'); return end
+    if x.forming and t>=x.forming then settle(x,t) end
     if x.cut and t>=x.cut then e:RemoveEffects(EF_NOINTERP); x.cut=nil end
     local elapsed=math.max(0,t-x.last)
     x.last=t
@@ -298,6 +324,8 @@ function P.Update(x,t)
         local m=x.roam
         if m and m.danger then
             m.danger.untilTime=m.danger.untilTime+elapsed
+            if m.previous then m.previous.untilTime=m.previous.untilTime+elapsed end
+            if m.anchorExpiry then m.anchorExpiry=m.anchorExpiry+elapsed end
             if m.seen then m.seen=m.seen+elapsed end
             if m.arrive then m.arrive=m.arrive+elapsed end
             if m.hide then m.hide=m.hide+elapsed end

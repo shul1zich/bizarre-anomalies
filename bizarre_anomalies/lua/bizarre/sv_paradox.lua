@@ -62,6 +62,7 @@ function P.FX(name,x,body,origin)
     end
     local recipients=RecipientFilter()
     recipients:AddPAS(pos)
+    recipients:AddPVS(pos)
     recipients:AddPlayer(x.s.p)
     if IsValid(x.target) then recipients:AddPlayer(x.target) end
     net.Start('bz_pp_fx')

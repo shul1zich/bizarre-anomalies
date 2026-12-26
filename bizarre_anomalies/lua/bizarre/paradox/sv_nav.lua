@@ -144,7 +144,8 @@ function P.Travel(x,goal,t,dt,desired,stopAt,look)
         end
         x.sample=pos; x.progress=t+1.25
     end
-    local moved=x.goal and x.goal:DistToSqr(goal)>54^2
+    local following=x.roam and x.roam.react=='watch'
+    local moved=x.goal and x.goal:DistToSqr(goal)>(following and 38 or 54)^2
     if x.drive and not path:IsValid() and not moved then
         if x.finish and pos:DistToSqr(x.finish)>(x.tolerance+18)^2 then
             failed(x,t)
@@ -175,7 +176,7 @@ function P.Travel(x,goal,t,dt,desired,stopAt,look)
             failed(x,t)
             return false
         end
-        x.goal=goal; x.repath=t+C.refresh; x.retry=nil
+        x.goal=goal; x.repath=t+(following and .32 or C.refresh); x.retry=nil
         x.finish=dest; x.tolerance=tolerance
         if not x.drive then x.sample=pos; x.progress=t+1.25 end
         x.drive=true

@@ -1,102 +1,153 @@
 local P,S=BZ.Paradox,BZ.Schultz
 local C=P.C.double
 local up=Vector(0,0,1)
-local grenades={
-    {weapon_hg_grenade_tpik='ent_hg_grenade_m67',weapon_hg_f1_tpik='ent_hg_grenade',
-        weapon_hg_rgd_tpik='ent_hg_grenade_rgd5',weapon_hg_type59_tpik='ent_hg_grenade_type59'},
-    {weapon_hg_flashbang_tpik='ent_hg_grenade_flashbang'}
+-- Match both sides of the native SWEP -> projectile contract. In
+-- particular, several non-frags also derive from weapon_hg_grenade_tpik.
+local types={
+    weapon_hg_grenade_tpik='ent_hg_grenade_m67',
+    weapon_hg_f1_tpik='ent_hg_grenade',
+    weapon_hg_rgd_tpik='ent_hg_grenade_rgd5',
+    weapon_hg_type59_tpik='ent_hg_grenade_type59',
+    weapon_hg_hl2nade_tpik='ent_hg_grenade_hl2grenade',
+    weapon_hg_flashbang_tpik='ent_hg_grenade_flashbang'
 }
--- TPIK stacks live in SWEP.count. A primed weapon can throw on Holster
--- and the post-throw animation defers its debit; never touch either.
+local kinds={}
+for _,projectile in pairs(types) do
+    kinds[projectile]=projectile=='ent_hg_grenade_flashbang' and 2 or 1
+end
+local function ready(w,t)
+    -- ResetThrow leaves Thrower behind. The pin, spoon, throw animation
+    -- and trap state determine safety, not that stale player reference.
+    return not w.ReadyToThrow and not w.InThrowing and not w.SpoonTime
+        and not w.TrappingRN and not w.ReadyToTrap and not w:GetNWBool('PlacedTrap',false)
+        and (w.CoolDown or 0)<=t and (w.ReloadCD or 0)<=t
+        and w:GetShowPin() and w:GetShowGrenade() and (not w.GetShowSpoon or w:GetShowSpoon())
+        and scripted_ents.GetStored(w.ENT) and isstring(w.WorldModel) and w.WorldModel~=''
+end
 function P.GiveGrenade(x,kind)
-    if x.dead or x.inv or x.dive or x.identity or not grenades[kind] then return false,'busy' end
+    if x.dead or x.inv or x.dive or x.identity or x.releasing or not IsValid(x.e)
+        or (kind~=1 and kind~=2) then return false,'busy' end
     if x.grenade then return false,'loaded' end
     local p=x.s.p
-    local found
+    local active,t=p:GetActiveWeapon(),CurTime()
+    local choice,found
     for _,w in ipairs(p:GetWeapons()) do
-        local class=w:GetClass()
-        local projectile=grenades[kind][class]
-        if projectile and w.ENT==projectile and w:GetOwner()==p and (w.count or 0)>=1 then
-            found=true
-            if not w.ReadyToThrow and not w.InThrowing and not w.SpoonTime and not w.Thrower
-                and not w:GetNWBool('PlacedTrap',false) and (w.CoolDown or 0)<=CurTime()
-                and w:GetShowPin() and w:GetShowGrenade() and scripted_ents.GetStored(projectile) then
-                local inv=p.inventory and p.inventory.Weapons
-                x.grenade={kind=kind,class=projectile,model=w.WorldModel,
-                    offset=kind==2 and w.HoldPos or nil,angle=kind==2 and w.HoldAng or nil}
-                x.loadout=nil; x.visual=0; x.s.dirty=true
-                w.count=w.count-1
-                if w.count==0 then
-                    if inv and inv[class]==w then
-                        inv[class]=nil
-                        p:SetNetVar('Inventory',p.inventory)
-                    end
-                    if p:GetActiveWeapon()==w then p:SelectWeapon(S.C.hands) end
-                    w:Remove()
+        if IsValid(w) and kinds[w.ENT]==kind and w:GetOwner()==p and (w.count or 0)>=1 then
+            local base=types[w:GetClass()] or types[w.Base]
+            if base==w.ENT or not types[w:GetClass()] and w.Base=='weapon_hg_grenade_tpik' then
+                found=true
+                if ready(w,t) then
+                    choice=w
+                    if w==active then break end
                 end
-                return true,kind==1 and 'fragGiven' or 'flashGiven'
             end
         end
     end
-    return false,found and 'pin' or 'noGrenade'
+    if not choice then return false,found and 'pin' or 'noGrenade' end
+    local w=choice
+    x.grenade={kind=kind,class=w.ENT,model=w.WorldModel,offset=w.HoldPos,angle=w.HoldAng}
+    w.count=w.count-1
+    if w.count==0 then
+        local inv=p.inventory and p.inventory.Weapons
+        if inv and inv[w:GetClass()]==w then
+            inv[w:GetClass()]=nil
+            p:SetNetVar('Inventory',p.inventory)
+        end
+        if w.RemoveFake then w:RemoveFake() end
+        if active==w then p:SelectWeapon(S.C.hands) end
+        w:Remove()
+    end
+    -- A pending kick against a person must not steal this attack. Door
+    -- kicks still work, and a knockdown already applied stays applied.
+    if x.kick and not x.kick.done and x.kick.target==x.target then
+        x.kick=nil; x.sequence=nil; x.e:SetNWFloat('BZ.PP.Kick',0)
+    end
+    x.s.dirty=true
+    P.Dress(x)
+    return true,kind==1 and 'fragGiven' or 'flashGiven'
 end
 
--- Native M84 tests visibility to the grenade origin. A hand can be under
--- the torso or embedded in the floor on contact. Use a short clear arc
--- from the hand, with both a world sweep and a free endpoint.
+-- Never arm inside a wall, the carrier or the victim. The sweep starts
+-- inside the carrier; the final clearance test excludes no bodies.
 local shell=Vector(3,3,3)
-local function flashPoint(d,hand)
-    local side=Vector(-d.dir.y,d.dir.x,0)
-    local start=d.rag:WorldSpaceCenter()
-    local filter={d.rag,d.target,BZ.Body(d.target)}
-    for _,offset in ipairs({up*18+side*14,up*24-side*16,up*31,up*10-d.dir*18}) do
+local function clearPoint(x,body,hand,dir)
+    local side=Vector(-dir.y,dir.x,0)
+    local start=body:WorldSpaceCenter()
+    local filter={body,x.e}
+    for _,offset in ipairs({side*12+up*8,up*19-side*13,up*31,-dir*16+up*12}) do
+        if P.traces<2 then return end
         local pos=hand+offset
+        P.traces=P.traces-1
         local path=util.TraceHull({start=start,endpos=pos,mins=-shell,maxs=shell,filter=filter,mask=MASK_SOLID})
         if not path.StartSolid and not path.Hit then
+            P.traces=P.traces-1
             local room=util.TraceHull({start=pos,endpos=pos,mins=-shell,maxs=shell,mask=MASK_SHOT})
             if not room.StartSolid and not room.Hit then return pos end
         end
     end
 end
-
--- Arm at contact (or on landing after a miss). Z-City owns the actual
--- projectile, fuse, shrapnel, visibility and flashbang network effect.
 local function release(x,d,t)
-    if not x.grenade or d.released then return end
-    d.released=true
     local g=x.grenade
-    local pos=IsValid(d.hand) and d.hand:GetPos() or d.rag:WorldSpaceCenter()
-    if g.kind==2 then
-        pos=flashPoint(d,pos)
-        if not pos then return end -- still carrying it, never spawn through a wall
+    if not g or x.releasing or d and d.released or t<(x.releaseRetry or 0) then return end
+    local body=d and d.rag or x.e
+    local dir=d and d.dir or body:GetForward()
+    local hand
+    if d then
+        hand=IsValid(d.hand) and d.hand:GetPos() or body:WorldSpaceCenter()
+    else
+        local bone=body:LookupBone('ValveBiped.Bip01_R_Hand')
+        local matrix=bone and body:GetBoneMatrix(bone)
+        hand=matrix and matrix:GetTranslation()
+        if not hand or hand:DistToSqr(body:WorldSpaceCenter())>72^2 then
+            hand=body:WorldSpaceCenter()+dir*19
+        end
     end
-    local ent=ents.Create(g.class)
-    if not IsValid(ent) then return end
-    ent:SetOwner(x.s.p)
-    ent.owner=x.s.p; ent.owner2=x.s.p; ent.shouldBoom=true
-    if g.kind==2 then
-        ent.Owner=x.s.p
-        ent:SetAngles(d.dir:Angle())
+    x.releaseRetry=t+.24
+    local pos=clearPoint(x,body,hand,dir)
+    if not pos then return end
+    local velocity
+    if d then
+        local root=IsValid(d.torso) and d.torso or body:GetPhysicsObject()
+        velocity=d.impactVelocity or IsValid(root) and root:GetVelocity() or body:GetVelocity()
+    else
+        velocity=body.loco:GetVelocity()
     end
-    ent:SetPos(pos); ent:Spawn()
-    if not IsValid(ent) or not ent.Explode or not ent.timeToBoom or g.kind==2 and not ent.Arm then
+    -- One committed native entity per paid item, even if Spawn/Arm
+    -- invokes other addons synchronously. On failure keep the cargo.
+    x.releasing=true
+    local ent
+    local ok,armed=pcall(function()
+        ent=ents.Create(g.class)
+        if not IsValid(ent) then return end
+        local owner=x.s.p
+        ent:SetOwner(owner)
+        ent.owner=owner; ent.owner2=owner; ent.Owner=owner; ent.shouldBoom=true
+        ent.team=owner:Team(); ent.steamid=owner:SteamID()
+        ent:SetAngles(dir:Angle()); ent:SetPos(pos); ent:Spawn()
+        if not IsValid(ent) or not ent.Explode or not isnumber(ent.timeToBoom) then return end
+        local ph=ent:GetPhysicsObject()
+        if not IsValid(ph) or x.dead or x.grenade~=g then return end
+        ph:SetVelocity(velocity)
+        local fuse=t-ent.timeToBoom+C.warning
+        if g.kind==2 then
+            if not ent.Arm then return end
+            ent:Arm(fuse)
+        else
+            -- Same timer path as the native TPIK throw. No synthetic blast.
+            ent.timer=fuse
+            ent:EmitSound('weapons/m67/handling/m67_pinpull.wav',65)
+        end
+        return ent.timer~=nil
+    end)
+    x.releasing=nil
+    if not ok or not armed then
         if IsValid(ent) then ent:Remove() end
+        if not ok then ErrorNoHalt('[PARALLEL] grenade '..tostring(armed)..'\n') end
         return
     end
-    x.grenade=nil; x.s.dirty=true; x.loadout=nil
-    x.e:SetNWBool('BZ.PP.Cargo',false)
-    local fuse=t-ent.timeToBoom+C.warning
-    local ph=ent:GetPhysicsObject()
-    if g.kind==2 then
-        -- Arm ejects the spoon. The inherited Think calls M84:Explode
-        -- exactly once, including hg.isVisible and the flashbang packet.
-        ent:Arm(fuse)
-        if IsValid(ph) then ph:SetVelocity(d.dir*42+up*112) end
-    else
-        ent.timer=fuse
-        if IsValid(ph) then ph:SetVelocity(d.dir*26) end
-        ent:EmitSound('weapons/m67/handling/m67_pinpull.wav',65)
-    end
+    x.grenade=nil; x.s.dirty=true; x.releaseRetry=nil
+    if d then d.released=true end
+    if IsValid(x.e) then P.Dress(x) end
 end
 
 local function knock(p,dir,dive)
@@ -117,6 +168,7 @@ end
 -- The Z-City leg sequence is an external animation on some models.
 -- A client-side leg pose covers those that don't embed the sequence.
 function P.Kick(x,target,t)
+    if x.grenade and target:IsPlayer() then return end
     if x.kick or t<(x.kickAt or 0) or not x.e.loco:IsOnGround() then return end
     local e=x.e
     x.kickAt=t+C.kickCD
@@ -201,7 +253,11 @@ local function startDive(x,t,dir)
     d.filter={rag,e}
     d.cb=rag:AddCallback('PhysicsCollide',function(_,data)
         -- Defer changes to the next decision step, outside VPhysics.
-        if data.Speed>75 and S.Live(d.target) and data.HitEntity==BZ.Body(d.target) then d.contact=true end
+        if not d.released and not d.contact and data.Speed>75 and S.Live(d.target)
+            and data.HitEntity==BZ.Body(d.target) then
+            d.contact=true
+            d.impactVelocity=data.OurOldVelocity
+        end
     end)
     x.diveAt=t+math.Rand(C.diveMin,C.diveMax)
     x.s.dirty=true
@@ -274,7 +330,7 @@ function P.StepDive(x,t)
                 release(x,d,t); d.released=true
                 knock(x.target,d.dir,true)
             end
-            d.contact=nil
+            d.contact=nil; d.impactVelocity=nil
         end
         if t>=d.release then release(x,d,t); d.released=true end
     else d.released=true end
@@ -301,27 +357,8 @@ function P.Hunt(x,t,dt,b)
         P.Rest(x,dt,(x.kick.target:WorldSpaceCenter()-e:WorldSpaceCenter()):Angle().y)
         return
     end
-    -- A carrier caught at point blank needs room to accelerate. Back up
-    -- only on clear navmesh, retaining the target as the facing direction.
-    if close and x.grenade and not x.runup and dist>1 and dist<100 and not x.takeoff and t>=(x.diveAt or 0)
-        and t>=(x.backoff or 0) and P.traces>0 then
-        x.backoff=t+3
-        local dest=P.AreaAt(e:GetPos()-dir*146)
-        if dest and (dest-e:GetPos()):Length2D()>105 then
-            P.traces=P.traces-1
-            local tr=util.TraceHull({start=e:GetPos()+up*4,endpos=dest+up*4,mins=P.mins,maxs=P.maxs,
-                filter=e,mask=MASK_PLAYERSOLID})
-            if not tr.Hit and not tr.StartSolid then x.takeoff=dest end
-        end
-    end
-    if x.takeoff then
-        if dist<186 and t<x.backoff-1.6 and not P.Travel(x,x.takeoff,t,dt,x.speed,12,delta:Angle().y) then
-            x.runup=nil
-            return
-        end
-        x.takeoff=nil
-        P.ClearPath(x)
-    end
+    -- If there was no room to dive, let go at the hand instead of
+    -- repeatedly backing away or kicking with a loaded cargo slot.
     if close and dist<72 and P.traces>0 then
         P.traces=P.traces-1
         local tr=util.TraceLine({start=e:WorldSpaceCenter(),endpos=b:WorldSpaceCenter(),
@@ -329,7 +366,9 @@ function P.Hunt(x,t,dt,b)
         if tr.Hit or tr.StartSolid then return P.Chase(x,x.target,t,dt) end
         x.runup=nil
         P.Rest(x,dt,delta:Angle().y)
-        if facing and b==x.target then P.Kick(x,x.target,t) end
+        if x.grenade then
+            if facing and e.loco:IsOnGround() then release(x,nil,t) end
+        elseif facing and b==x.target then P.Kick(x,x.target,t) end
         return
     end
     if toward>115 and facing then x.runup=x.runup or t else x.runup=nil end

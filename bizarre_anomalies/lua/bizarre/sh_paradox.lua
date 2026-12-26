@@ -18,6 +18,8 @@ P.dismiss,P.replace,P.frag,P.flash=7,8,9,10
 P.standard,P.shy,P.curious=1,2,3
 P.variants={[6]=P.standard,[11]=P.shy,[12]=P.curious}
 P.profiles={'STANDARD','SHY','CURIOUS'}
+-- Final transient of rift.wav, shared by rendering and collision handoff.
+P.lockTime=.82
 P.events={birth=1,fall=2,warning=3,fusion=4,breakup=5,explode=6,merge=7,dismiss=8}
 P.sounds={'rift','dissolve','warning','fusion','breakup',nil,'collapse','dissolve'}
 -- Shared prediction only during the latch. Leave aiming and the trigger alone.

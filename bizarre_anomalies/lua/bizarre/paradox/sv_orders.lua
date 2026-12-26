@@ -14,7 +14,7 @@ function P.Retarget(x,target,order,point,mode)
     x.scout=nil
     x.yielding=nil; x.retreat=nil; x.panel=nil; x.front=nil; x.waitKey=nil
     x.entry=nil; x.door=nil; x.avoid=nil; x.avoidPoint=nil; x.inspect=0
-    x.formation=nil; x.roam=nil; x.kick=nil; x.laugh=nil; x.runup=nil; x.takeoff=nil; x.backoff=nil
+    x.formation=nil; x.roam=nil; x.kick=nil; x.laugh=nil; x.runup=nil; x.releaseRetry=nil
     releasePose(x)
     x.mode=mode or P.standard
     x.order=order or (target and O.HUNT or O.MIMIC)
@@ -63,7 +63,7 @@ local holdTypes={ar2='AR2',smg='SMG1',shotgun='SHOTGUN',crossbow='CROSSBOW',
     revolver='REVOLVER',pistol='PISTOL',knife='KNIFE',melee='MELEE',grenade='GRENADE'}
 function P.Dress(x,weapon)
     local w=P.weaponEcho and (weapon or S.Held(x.original)) or nil
-    local carrying=x.grenade and not x.identity and x.order~=O.ENGAGE
+    local carrying=x.grenade and x.order~=O.ENGAGE
     local gun=IsValid(w) and S.Kind(w)=='gun'
     local proxy=P.weaponEcho and x.order==O.ENGAGE and not gun
     local key=carrying and x.grenade or proxy and 'prop' or IsValid(w) and w or false
@@ -162,6 +162,7 @@ function P.Capture(p,plan,t)
 end
 function P.Continue(x,c,t)
     P.Retarget(x,nil)
+    if x.forming then x.forming=t end
     x.carry=c; x.identity=t+P.C.swap.identity
     local e=x.e
     x.velocity=c.velocity; x.low=c.low; x.face=c.view.y; x.crouch=c.low and 1 or 0
@@ -284,13 +285,13 @@ local function eligible(x,q)
 end
 local function contact(x,q,src)
     local dest=S.Eyes(q)
-    if src:DistToSqr(dest)>640^2 then return false end
+    if src:DistToSqr(dest)>(x.mode==P.shy and 920 or 640)^2 then return false end
     P.traces=P.traces-1
     local tr=util.TraceLine({start=src,endpos=dest,filter={x.e,q,BZ.Body(q)},mask=MASK_VISIBLE})
     return not tr.Hit and not tr.StartSolid
 end
 local function forget(x,m,t)
-    m.start=nil; m.visible=nil; m.reconsider=nil; m.failed=nil
+    m.pace=nil; m.start=nil; m.visible=nil; m.reconsider=nil; m.failed=nil
     m.react=nil; m.dest=nil; m.person=nil; m.look=nil; m.lastPos=nil; m.rest=nil; m.hide=nil; m.untilTime=nil
     m.calm=t+math.Rand(3,6); m.wait=t+math.Rand(.65,1.5)
     x.base=x.e:GetAngles().y; x.formation=nil; x.avoid=nil; x.avoidPoint=nil
@@ -320,7 +321,7 @@ local function observe(x,m,t)
     end
     local best,range,armed,distance=nil,math.huge,nil,math.huge
     local budget=4
-    for _,q in ipairs(ents.FindInSphere(src,535)) do
+    for _,q in ipairs(ents.FindInSphere(src,shy and 720 or 535)) do
         if budget<=0 or P.traces<=0 then break end
         if eligible(x,q) and (not shy or q~=m.person) then
             local dist=src:DistToSqr(S.Eyes(q))
@@ -346,22 +347,36 @@ local function observe(x,m,t)
     m.dest=nil; m.wait=0; x.low=nil
     P.ClearPath(x)
 end
+-- Follow the subject's *outgoing* velocity. Following raw speed even
+-- while the player is walking towards us caused repeated full stops.
 local function curiousFollow(x,m,t,dt)
     local fresh=m.visible and t-m.seen<.4
-    local pos=fresh and BZ.Body(m.person):GetPos() or m.lastPos
+    local body=fresh and BZ.Body(m.person)
+    local pos=body and body:GetPos() or m.lastPos
     local delta=pos-x.e:GetPos()
+    local floor=math.abs(delta.z)<26
+    delta.z=0
     local d=delta:Length2D()
-    if math.abs(delta.z)<26 and d<(m.rest and 106 or 80) then
-        m.rest=true
-        local yaw=P.Look(x,fresh and S.Eyes(m.person) or pos+Vector(0,0,57))
+    local along=body and body:GetVelocity():Dot(delta:GetNormalized()) or 0
+    local tracking=along>32
+    local stop=tracking and 72 or 92
+    local start=tracking and 112 or 134
+    if floor and d<=(m.rest and start or stop) then
+        m.rest=true; m.pace=0
+        local yaw=P.Look(x,body and S.Eyes(m.person) or pos+Vector(0,0,57))
         P.Rest(x,dt,yaw,x.aimPitch)
         return
     end
     m.rest=nil
-    local speed=fresh and BZ.Body(m.person):GetVelocity():Length2D() or 0
-    local pace=math.Clamp(speed+math.max(0,d-86)*2,50,math.max(x.speed,speed))
-    P.Travel(x,pos,t,dt,pace,72)
-    if fresh then P.Look(x,S.Eyes(m.person)) end
+    local wanted=math.max(0,along)+2.15*(d-102)
+    if not floor then wanted=math.max(115,wanted) end
+    wanted=math.Clamp(wanted,40,x.speed)
+    local pace=m.pace or math.min(x.speed,x.e.loco:GetVelocity():Length2D())
+    m.pace=math.Approach(pace,wanted,dt*(wanted>pace and 345 or 530))
+    -- Retain a short tolerance on moving paths. We brake against the
+    -- current distance, not the follower's older snapshot of the goal.
+    P.Travel(x,pos,t,dt,m.pace,tracking and 14 or 40)
+    if body then P.Look(x,S.Eyes(m.person)) end
 end
 local function roam(x,m,t,away)
     local origin=x.e:GetPos()

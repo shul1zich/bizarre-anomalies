@@ -238,9 +238,11 @@ return function(actor)
         local rag=self:GetNWEntity('BZ.PP.Dive')
         if IsValid(rag) then
             BZ.Paradox.Face(rag)
-            if self:GetNWBool('BZ.PP.Cargo') then held(self,rag) end
+            held(self,rag)
             return
         end
+        local image=self.ppBirth
+        if image and IsValid(image.ghost) and CurTime()-image.start<BZ.Paradox.lockTime then return end
         BZ.Paradox.Face(self)
         if not self.ppHook and math.max(self:GetNWFloat('BZ.PP.DownEnd',0),self:GetNWFloat('BZ.PP.Kick',0))>CurTime() then
             self.ppHook=self:AddCallback('BuildBonePositions',arms)

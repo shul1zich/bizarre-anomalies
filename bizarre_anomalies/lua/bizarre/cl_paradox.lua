@@ -84,10 +84,9 @@ local function lang() return BZ.Words('pp') end
 -- These patches are never emitted on the server. Compare authoritative
 -- state edges so prediction, the first snapshot and HUD refreshes are silent.
 local audio={}
-local gradients
-local function stopLocal(s)
+local function stopLocal()
     for k,patch in pairs(audio) do patch:Stop(); audio[k]=nil end
-    if s then s.veil=nil end
+    P.StopSwap()
 end
 local function localCue(file,volume)
     if audio[file] then audio[file]:Stop() end
@@ -95,33 +94,14 @@ local function localCue(file,volume)
     audio[file]=patch
     if patch then patch:PlayEx(volume,100) end
 end
-local function edges(age)
-    if not gradients then
-        gradients={}
-        for i,k in ipairs({'l','r','u','d'}) do gradients[i]=Material('vgui/gradient-'..k) end
-    end
-    local k=math.Clamp((age-.035)/.31,0,1)
-    local f=(1-k*k*(3-2*k))*math.min(1,age/.035)
-    local w,h=ScrW(),ScrH()
-    local dx,dy=w*(.12+f*.08),h*(.13+f*.1)
-    surface.SetDrawColor(248,246,255,82*f)
-    for i,mat in ipairs(gradients) do
-        surface.SetMaterial(mat)
-        surface.DrawTexturedRectUV(i==2 and w-dx or 0,i==4 and h-dy or 0,i<=2 and dx or w,i<=2 and h or dy,0,0,1,1)
-    end
-end
 local function drawOwner()
     local p=LocalPlayer()
     if state and IsValid(p) and p:Alive() then
-        if state.veil then
-            local age=CurTime()-state.veil
-            if age<0 or age>=.345 then state.veil=nil else edges(age) end
-        end
         P.DrawHUD(state,lang(),CurTime())
     end
 end
 local function remove()
-    stopLocal(state)
+    stopLocal()
     state=nil
     P.StopOrders()
     wheel(false)
@@ -143,12 +123,12 @@ net.Receive('bz_pp_state',function()
     s.choice=choice; s.focus=net.ReadUInt(2)
     s.save=net.ReadFloat(); s.suppressed=net.ReadBool()
     s.invasion=net.ReadFloat(); s.swap=net.ReadFloat()
-    if s.suppressed then stopLocal(s)
+    if s.suppressed then stopLocal()
     elseif previous then
         if choice~=previous then localCue('schultz/mori/select.wav',.45) end
         if s.swap>swap+.01 and s.swap>t then
             localCue('bizarre_anomalies/paradox/swap.wav',.64)
-            s.veil=t
+            P.StartSwap(t)
         end
     end
     local msg=net.ReadString()

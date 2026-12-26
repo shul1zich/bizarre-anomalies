@@ -87,6 +87,14 @@ function P.Motion(x,velocity,yaw,pitch,dt,crouch,look)
     local low=x.crouch>.48
     local mode=x.inv and (speed>6 and 'walk' or 'idle') or low and (speed>6 and 'sneak' or 'crouch') or speed<6 and 'idle'
         or speed>(x.seq=='run' and 135 or 154) and 'run' or 'walk'
+    if x.roam and x.roam.react=='watch' then
+        -- Don't flip gait for a single near-zero velocity sample on a
+        -- corner or a follower refresh. Preserve the current step phase.
+        if speed>15 then x.stepUntil=CurTime()+.13 end
+        if speed<9 and (x.roam.rest or CurTime()>=(x.stepUntil or 0)) then mode='idle'
+        elseif speed>(x.seq=='run' and 132 or 175) then mode='run'
+        else mode='walk' end
+    end
     if x.laugh and x.laugh.animated then e:SetPlaybackRate(1.4); return end
     if x.kick and x.kick.sequence then
         e:SetPlaybackRate(1)
@@ -126,6 +134,7 @@ function P.Motion(x,velocity,yaw,pitch,dt,crouch,look)
         if ground<1 then ground=low and 65 or mode=='run' and 225 or 105 end
         rate=math.Clamp(speed/ground,.28,1.55)
     end
+    if mode=='walk' and speed<=6 then rate=.22 end
     if copy and speed<=6 and copy.pace>0 then rate=copy.pace end
     e:SetPlaybackRate(rate)
 end
