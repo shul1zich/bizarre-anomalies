@@ -1,5 +1,18 @@
 -- Client-facing BZR copy. Keep IDs and format arguments aligned across languages.
 local text={
+    ['help.off_axis']="GRAVITY WALK · Посмотрите на поверхность. Нажмите H для перехода или удерживайте для предпросмотра и отпустите для перехода. Двойное H вернёт земную гравитацию.",
+    ['settings.bz_axis_key']="Клавиша GRAVITY WALK (код KEY_).",
+    ['axis.ground']="Пол",
+    ['axis.wall']="Стена",
+    ['axis.slope']="Наклон",
+    ['axis.ceiling']="Потолок",
+    ['axis.air']="В воздухе",
+    ['axis.shift']="Переход",
+    ['axis.blocked']="Недоступно",
+    ['axis.rag']="Рэгдолл",
+    ['axis.tap']="Переход",
+    ['axis.double']="Сброс",
+    ['axis.hold']="Обзор",
     ['admin.all']="Все двери · 100%",
     ['admin.applied']="Эффект применён.",
     ['admin.badWeapon']="Оружие не зарегистрировано в BZR.",

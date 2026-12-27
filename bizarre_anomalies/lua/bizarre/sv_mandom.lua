@@ -381,6 +381,7 @@ local function restorePlayer(a,q)
         p:SetHull(s.hullMin,s.hullMax); p:SetHullDuck(s.duckMin,s.duckMax); p:SetViewOffset(s.view); p:SetViewOffsetDucked(s.duckView)
         p:SetVelocity(s.vel-p:GetVelocity())
     end
+    if BZ.Axis then BZ.Axis.Rewind(p,s) end
     -- Ammo restoration is conservative for looted corpses / boundary transfers.
     local safeAmmo=not a.external
     if corpseInv and corpseInv.Ammo then

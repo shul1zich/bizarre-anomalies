@@ -168,6 +168,7 @@ function S.Player(p,t,epoch)
     s.appearance=S.Copy(p.CurAppearance); s.team=p:Team(); s.skin=p:GetSkin(); s.groups={}
     for i=0,p:GetNumBodyGroups()-1 do s.groups[i]=p:GetBodygroup(i) end
     s.ducking=p.Crouching and p:Crouching() or false; s.hullMin,s.hullMax=p:GetHull(); s.duckMin,s.duckMax=p:GetHullDuck(); s.view=p:GetViewOffset(); s.duckView=p:GetViewOffsetDucked()
+    if BZ.Axis then BZ.Axis.Snapshot(p,s) end
     for _,w in ipairs(p:GetWeapons()) do s.weapons[w]=S.Weapon(w,t) end
     return s
 end

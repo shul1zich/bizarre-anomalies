@@ -203,22 +203,23 @@ local function open(catalog)
                     local help=kind==1 and ('help.'..id) or ('weapon.'..id:sub(11))
                     if BZ.L(help)~=help then BZ.BindText(row,'SetTooltip',help) end
                     local beta=kind==1 and (id=='parallel_paradox' or id=='schultz_ii')
+                    local badge=beta and 'BETA' or kind==1 and id=='off_axis' and 'EXPERIMENTAL'
                     local titleWidth,badgeWidth
-                    if beta then
+                    if badge then
                         surface.SetFont('DermaDefaultBold')
                         titleWidth=surface.GetTextSize(name)
-                        badgeWidth=surface.GetTextSize('BETA')+12
+                        badgeWidth=surface.GetTextSize(badge)+12
                     end
                     row.Paint=function(self,w,h)
                         local target=selected(); local on=kind==1 and BZ.AnomalyActive(target,id)
                         draw.RoundedBox(5,0,0,w,h,on and palette.active or self:IsHovered() and palette.hover or palette.neutral)
                         if on then draw.RoundedBox(2,0,4,4,h-8,palette.green) end
-                        if beta then
+                        if badge then
                             local limit=math.max(1,w-32-badgeWidth)
                             BZ.DrawLabel(limit,name,'DermaDefaultBold',12,10,palette.text)
                             local x=20+math.min(titleWidth,limit)
                             draw.RoundedBox(4,x,8,badgeWidth,18,betaFill)
-                            draw.SimpleText('BETA','DermaDefaultBold',x+6,10,betaText)
+                            draw.SimpleText(badge,'DermaDefaultBold',x+6,10,betaText)
                         else
                             draw.SimpleText(name,'DermaDefaultBold',12,10,palette.text)
                         end

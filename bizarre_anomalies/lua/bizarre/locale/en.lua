@@ -1,5 +1,18 @@
 -- Client-facing BZR copy. Keep IDs and format arguments aligned across languages.
 local text={
+    ['help.off_axis']="GRAVITY WALK · Aim at a surface. Tap H to shift, hold to preview and release to commit. Double-tap H to return to world gravity.",
+    ['settings.bz_axis_key']="GRAVITY WALK key (KEY_ code).",
+    ['axis.ground']="Ground",
+    ['axis.wall']="Wall",
+    ['axis.slope']="Slope",
+    ['axis.ceiling']="Ceiling",
+    ['axis.air']="Airborne",
+    ['axis.shift']="Shifting",
+    ['axis.blocked']="Blocked",
+    ['axis.rag']="Ragdoll",
+    ['axis.tap']="Shift",
+    ['axis.double']="Reset",
+    ['axis.hold']="Preview",
     ['admin.all']="All doors · 100%",
     ['admin.applied']="Effect applied.",
     ['admin.badWeapon']="Weapon not registered with BZR.",
