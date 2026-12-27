@@ -1,7 +1,7 @@
 local P,S=BZ.Paradox,BZ.Schultz
 local C=P.C
 local id='BZ.Parallel'
-for _,v in ipairs({'state','cycle','fx','order','reveal','fire','proximity','rescue'}) do util.AddNetworkString('bz_pp_'..v) end
+for _,v in ipairs({'state','cycle','fx','order','reveal','fire','proximity','rescue','shock'}) do util.AddNetworkString('bz_pp_'..v) end
 include('bizarre/paradox/sv_space.lua')
 include('bizarre/paradox/sv_nav.lua')
 include('bizarre/paradox/sv_voice.lua')
@@ -9,6 +9,7 @@ include('bizarre/paradox/sv_motion.lua')
 include('bizarre/paradox/sv_orders.lua')
 include('bizarre/paradox/sv_pursuit.lua')
 include('bizarre/paradox/sv_hunt.lua')
+include('bizarre/paradox/sv_shock.lua')
 include('bizarre/paradox/sv_actor.lua')
 include('bizarre/paradox/sv_chance.lua')
 function P.Protected(p)
@@ -180,16 +181,20 @@ net.Receive('bz_pp_cycle',function(bits,p)
     if s.choice==3 and BZ.Body(p)~=p then s.choice=(2+step)%3+1 end
     P.Sync(s)
 end)
--- Only a slot, instance id and instruction cross the wire. Trace with the
--- server's view at confirmation; never accept an arbitrary endpoint or player.
+-- MOVE adds the rendered point and door index for authoritative re-tracing.
 net.Receive('bz_pp_order',function(bits,p)
     local t,s=CurTime(),P.owners[p]
-    if bits~=38 or not s or t<(s.nextOrder or 0) or not control(s,t) then return end
+    if (bits~=38 and bits~=150) or not s or t<(s.nextOrder or 0) or not control(s,t) then return end
     s.nextOrder=t+.12
     local slot=net.ReadUInt(2)
     local idx=net.ReadUInt(16)
     local serial=net.ReadUInt(16)
     local action=net.ReadUInt(4)
+    local hint
+    if bits==150 then
+        if action~=P.O.MOVE then return end
+        hint={pos=Vector(net.ReadFloat(),net.ReadFloat(),net.ReadFloat()),index=net.ReadUInt(16)}
+    end
     local x=s.slots[slot]
     if not x or x.dead or x.serial~=serial or not IsValid(x.e) or x.e:EntIndex()~=idx then return end
     local ok,reason
@@ -205,7 +210,7 @@ net.Receive('bz_pp_order',function(bits,p)
         ok=P.Spawn(s,slot,nil,t,false,x)
         if not ok then reason='space' end
     elseif P.orders[action] or P.variants[action] then
-        ok,reason=P.Command(x,action)
+        ok,reason=P.Command(x,action,hint)
     else return end
     if ok then s.focus=slot; clearInput(s) end
     P.Sync(s,reason)
@@ -315,10 +320,18 @@ function P.Remove(p)
     if not next(P.owners) then bind(false) end
     return true
 end
-local function gone(p)
+local function gone(p,disconnect)
+    P.ForgetKiller(p,disconnect==true)
     P.Remove(p)
     for _,s in pairs(P.owners) do
-        s.marks[p]=nil
+        if s.marks[p] then
+            s.marks[p]=nil
+            if IsValid(p) and IsValid(s.p) then
+                net.Start('bz_pp_reveal')
+                net.WriteUInt(p:EntIndex(),16); net.WriteUInt(p:UserID(),32); net.WriteFloat(0)
+                net.Send(s.p)
+            end
+        end
         if s.hits then s.hits[p]=nil end
         for i=1,2 do
             local x=s.slots[i]
@@ -331,6 +344,7 @@ local function gone(p)
     end
 end
 function P.Reset()
+    P.ResetShock()
     for p in pairs(P.owners) do P.Remove(p) end
     P.Silence()
     pending=false; nextStep=0; work={}
@@ -340,7 +354,7 @@ local function resetRound()
     P.cooldown={}
 end
 for _,event in ipairs({'PlayerDeath','PlayerSilentDeath'}) do hook.Add(event,id,gone) end
-hook.Add('PlayerDisconnected',id,function(p) gone(p); P.cooldown[p]=nil end)
+hook.Add('PlayerDisconnected',id,function(p) gone(p,true); P.cooldown[p]=nil end)
 hook.Add('PlayerSpawn',id,function(p) if not OverrideSpawn then gone(p) end end)
 for _,event in ipairs({'PreCleanupMap','PostCleanupMap','ShutDown','ZB_EndRound','ZB_PreRoundStart','OnReloaded'}) do hook.Add(event,id,resetRound) end
 include('bizarre/paradox/sv_debug.lua')

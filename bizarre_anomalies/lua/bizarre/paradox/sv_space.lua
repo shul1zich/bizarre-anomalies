@@ -199,6 +199,7 @@ function P.Exchange(s,x,plan,t,save)
     p:SetPos(plan.to)
     if save then p:SetVelocity(-p:GetVelocity()) end
     if plan.rise then p:SetEyeAngles(plan.view) end
-    if carry then s.transit=plan.to; P.Continue(x,carry,t) end
+    s.transit=plan.to
+    if carry then P.Continue(x,carry,t) end
     return true
 end

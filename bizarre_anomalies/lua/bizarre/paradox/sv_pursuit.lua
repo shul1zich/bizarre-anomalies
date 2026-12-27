@@ -1,11 +1,11 @@
 local P,S=BZ.Paradox,BZ.Schultz
 local C=P.C.invasion
 
--- One ordinal per living victim, not a growing history of impacts.
+-- Confirmed shots and double killers share the same owner-local order.
 function P.LastHit(s)
     local last,n=nil,0
     for p,id in pairs(s.hits or {}) do
-        if id>n and S.Live(p) then last,n=p,id end
+        if id>n and p~=s.p and S.Live(p) then last,n=p,id end
     end
     return last
 end

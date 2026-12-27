@@ -32,6 +32,7 @@ function mt:Forward() return Vector(math.cos(math.rad(self.y)),math.sin(math.rad
 function mt:Right() return Vector(0,1,0) end
 function mt:Up() return Vector(0,0,1) end
 function mt:RotateAroundAxis() end
+function mt:Cross(v) return Vector(self.y*v.z-self.z*v.y,self.z*v.x-self.x*v.z,self.x*v.y-self.y*v.x) end
 function mt:Dot(b) return self.x*b.x+self.y*b.y+self.z*b.z end
 mt.DotProduct=mt.Dot
 function mt:LengthSqr() return self:Dot(self) end
@@ -905,7 +906,8 @@ do
     local opens,blasts=0,0
     door.GetParent=noop; door.GetName=function() return '' end
     door.GetInternalVariable=function(_,name) if name=='m_eDoorState' then return 0 end end
-    door.Fire=function(_,name) assert(name=='Open'); opens=opens+1 end
+    bomb.e.SetName=function(e,name) e.doorName=name end
+    door.Fire=function(_,name,value,_,activator) assert(name=='OpenAwayFrom' and value==activator.doorName); opens=opens+1 end
     door.pos=bomb.e.pos+Vector(46,0,0)
     local old=hook.Run
     util.IsValidProp=yes; hgIsDoor=yes; hgBlastThatDoor=function(e) assert(e==door); blasts=blasts+1 end
@@ -1249,7 +1251,20 @@ local close=s.slots[1]
 close.e.pos=pre+Vector(100,0,0)
 local remote=P.Spawn(s,2,nil,now,false)
 remote.e.pos=pre+Vector(555,0,0)
+local function rescueSignal(u,first)
+    local cues=0
+    for i=first,#frames do
+        local f=frames[i]
+        if f[1]=='bz_pp_state' and f[3]==u and f[2][8] then
+            assert(f[2][4]==P.cooldown[u] and f[2][9]:DistToSqr(u:GetPos())<1)
+            cues=cues+1
+        end
+    end
+    check(cues==1,'one private rescue packet with final exit and deadline')
+end
+local beforeFatal=#frames+1
 local saved,dmg=hit(.7,12)
+rescueSignal(p,beforeFatal)
 check(saved and dmg==0 and p.pos~=pre and P.cooldown[p]==now+400 and s.slots[1]==close and not s.slots[2] and p.pos.x==remote.e.pos.x,'fatal headshot consumes farthest once')
 check(p.hp==100 and p.organism.wounds==w and p.organism.blood==2150 and p.organism.brain==.69 and p.organism.larmamputated,'old injuries kept and charged once')
 s.choice=2; tick(20); check(P.Use(s,now) and not P.CanSave(s),'second rescue not allowed')
@@ -1328,7 +1343,9 @@ do
     hg={FakeUp=function(p) p.FakeRagdoll=nil; return true end}
     check(not P.Use(owner,now) and not P.cooldown[u] and not a.dead and not b.dead,'no exit costs nothing')
     mode='far blocked'
+    local first=#frames+1
     hooks.KeyPress(u,IN_USE); tick(.04)
+    rescueSignal(u,first)
     check(b.dead and not a.dead and P.cooldown[u] and u.pos.x<50,'single conscious E tries next copy on blocked aimed exit')
     util.TraceHull=hull; hg=oldHg; P.Remove(u)
 end
@@ -1408,6 +1425,7 @@ do
     local sent=0
     hg.send_organism=function(o,to) assert(o==u.organism and to==u and not o.otrub); sent=sent+1 end
     constraint.HasConstraints=yes
+    local first=#frames+1
     packet={fake.id+1}; receivers.bz_pp_rescue(16,u)
     check(not owner.action and not P.cooldown[u],'reject stale body on rescue')
     packet={fake.id}; receivers.bz_pp_rescue(16,u)
@@ -1417,6 +1435,7 @@ do
     check(not u.FakeRagdoll and owner.slots[1]==actor and far.dead and u.pos.x==610,'unconscious single E consumes far clone')
     check(u.hp==100 and u.organism.canmove and not u.organism.otrub and u.organism.blood==3000 and sent==1,'wake, price and targeted snapshot')
     hooks.KeyPress(u,IN_USE); tick(.04)
+    rescueSignal(u,first)
     check(P.cooldown[u]==now-.04+400 and not owner.action and owner.swap==0 and sent==1,'same input does not swap back')
     hg.send_organism=nil; constraint.HasConstraints=no
     P.Remove(u)
@@ -1525,10 +1544,10 @@ do
     util.TraceLine=traceLine
     local d=damage(60); d.GetAttacker=function() return target end
     actor.e:OnTakeDamage(d)
-    check(owner.marks[target]==now+2 and frames[#frames-1][1]=='bz_pp_fx' and not actor.e.valid,'two second reveal on destroy')
+    check(owner.marks[target]==now+5 and frames[#frames-1][1]=='bz_pp_fx' and not actor.e.valid,'five second reveal on destroy')
     local private=frames[#frames-2]
     check(private[1]=='bz_pp_reveal' and private[3]==u,'owner only mark')
-    tick(2.01); check(not next(owner.marks),'reveal expires')
+    tick(5.01); check(not next(owner.marks),'reveal expires')
     owner.choice=1; aim=target
     check(P.Use(owner,now),'new invasion')
     local hunter=owner.hunter
@@ -1613,6 +1632,235 @@ do
     P.Remove(v); hooks.PlayerDisconnected(u)
     check(not next(g.falls) and not P.cooldown[u] and liveActors()==0,'no leaked actor or debris after disconnect')
 end
+-- Feed the real MOVE receiver a client preview. The marker is on the
+-- summoner's side and the double starts on the opposite side.
+do
+    local u=person(Vector())
+    assert(P.Apply(u))
+    local owner=P.owners[u]
+    local bot=assert(P.Spawn(owner,1,nil,now,false))
+    local e=bot.e
+    e.pos=Vector(243,0,0); e.view=Angle(0,180,0)
+    local leaf=ents.Create('prop_door_rotating')
+    leaf.pos=Vector(200,0,0); leaf.GetParent=noop
+    leaf.OBBMins=function() return Vector(-2,-24,0) end
+    leaf.OBBMaxs=function() return Vector(2,24,80) end
+    local state,locked,opens,thuds=0,false,0,0
+    leaf.GetInternalVariable=function(d,k)
+        if k=='m_bLocked' then return locked end
+        if d.class=='prop_door_rotating' and k=='m_eDoorState' then return state end
+        if d.class~='prop_door_rotating' and k=='m_toggle_state' then return state==0 and 1 or 0 end
+    end
+    e.SetName=function(obj,name) obj.name=name end
+    leaf.Fire=function(d,action,name,_,actor)
+        assert(not locked and actor==e)
+        if d.class=='prop_door_rotating' then assert(action=='OpenAwayFrom' and name==e.name)
+        else assert(action=='Open') end
+        opens=opens+1
+    end
+    leaf.EmitSound=function() thuds=thuds+1 end
+    local line,hull=util.TraceLine,util.TraceHull
+    local hint=Vector(198,0,u:EyePos().z)
+    local function contact(src)
+        local side=src.x<200 and -1 or 1
+        return {Hit=true,HitPos=Vector(200+side*2,0,src.z),HitNormal=Vector(side,0,0),Entity=leaf}
+    end
+    util.TraceLine=function(ray)
+        if ray.mask==MASK_SHOT then return contact(ray.start) end
+        return trace(ray)
+    end
+    util.TraceHull=function(ray)
+        if ray.mask==MASK_SHOT then return contact(ray.start) end
+        return trace(ray)
+    end
+    local function request(idx,delta)
+        now=now+.15
+        packet={1,e.id,bot.serial,3,hint.x+(delta or 0),hint.y,hint.z,idx}
+        receivers.bz_pp_order(150,u)
+    end
+    request(leaf.id+1); request(leaf.id,-36)
+    check(not bot.doorOrder,'replaced or occluded MOVE panel refused')
+    P.traces=80; P.paths=10
+    for _,kind in ipairs({'prop_door_rotating','func_door','func_door_rotating','prop_door'}) do
+        leaf.class=kind
+        for _,lock in ipairs({true,false}) do
+            now=now+6; locked=lock
+            local prior,hits=opens,thuds
+            request(leaf.id)
+            check(bot.order==3 and bot.doorOrder and bot.point.x==243,'approach actor side of '..kind)
+            e.view=Angle()
+            P.Behave(bot,now,.08)
+            check(not bot.kick and math.abs(bot.face)==180,'face door before attempting a kick')
+            e.view=Angle(0,180,0)
+            P.Behave(bot,now+.12,.08)
+            check(bot.kick and bot.kick.target==leaf,'single MOVE kick scheduled')
+            P.StepKick(bot,now+.49); P.StepKick(bot,now+.53)
+            P.StepKick(bot,now+.9); P.Behave(bot,now+.9,.08); P.Behave(bot,now+5.8,.08)
+            check(thuds==hits+1 and opens==prior+(lock and 0 or 1) and not leaf.HP and not bot.doorOrder
+                and not bot.kick and bot.order==P.O.HOLD,'one contact then HOLD, no lock damage '..kind)
+        end
+    end
+    leaf.class='prop_door_rotating'; locked=true
+    e.pos=Vector(153,0,0)
+    local dest=Vector(400,0,0)
+    local approach,oldApproach=nil,e.loco.Approach
+    e.loco.Approach=function(_,point) approach=point end
+    local obstacle=contact(e:WorldSpaceCenter())
+    local shut=false
+    util.TraceHull=function(ray)
+        if ray.endpos.x>200 and (shut or ray.endpos.y<40) then return obstacle end
+        return trace(ray)
+    end
+    local n=computes
+    for _,pair in ipairs({{1},{3},{4},{6,P.shy},{6,P.standard},{6,P.curious},{0}}) do
+        bot.inv=false; P.Retarget(bot,nil,pair[1],nil,pair[2])
+        bot.inv=pair[1]==0
+        bot.stairs=nil; bot.drive=true; P.traces=20
+        e.pos=Vector(153,0,0)
+        check(P.Obstacle(bot,obstacle,now,dest) and bot.lane and not bot.kick and not bot.entry,
+            'free half of the doorway takes priority in order '..pair[1])
+        P.Drive(bot,now); assert(approach.y>40 and approach.x<200)
+        e.pos=approach
+        P.Travel(bot,dest,now+.1,.08,150,10)
+        P.Drive(bot,now+.1); assert(approach.y>40 and approach.x>200)
+        e.pos=approach
+        check(not P.Crossing(bot,dest,now+.4,150) and not bot.lane and not bot.drive,
+            'clears the jamb and hands back to path follower')
+    end
+    check(n==computes,'no path builds in the short door corridor')
+    bot.inv=false; P.Retarget(bot,nil,P.O.HOLD)
+    P.Behave(bot,now,.08)
+    check(not bot.drive and not bot.lane and not bot.kick,'HOLD never probes or opens')
+    e.pos=Vector(153,0,0)
+    P.Retarget(bot,nil,P.O.FOLLOW)
+    P.Obstacle(bot,obstacle,now,dest)
+    shut=true; e.pos=bot.lane.at
+    check(not P.Crossing(bot,dest,now+.2,150) and not bot.drive,'closing second leaf cancels crossing')
+    P.Obstacle(bot,obstacle,now+.3,dest)
+    check(bot.avoid==leaf and not bot.kick,'FOLLOW requests an alternate route when locked')
+    state=1; P.YieldDoor(bot,now+.4)
+    check(bot.yielding and not bot.drive,'wait for swinging prop')
+    state=2
+    check(not P.YieldDoor(bot,now+1) and not bot.avoid and not bot.retreat,'clear swing resets avoidance')
+    e.loco.Approach=oldApproach
+    util.TraceHull=hull; util.TraceLine=line
+    P.Remove(u); leaf:Remove()
+end
+-- Real damage route and real server packets. No synthetic owner tags,
+-- no artificial kill counters, and no restart between the two owners.
+do
+    local u,v,k=person(Vector()),person(Vector(80,0,0)),person(Vector(500,400,0))
+    local id='BZ.Parallel.Shock'
+    assert(P.Apply(u) and P.Apply(v))
+    local a,b=P.owners[u],P.owners[v]
+    local o=k.organism
+    o.avgpain=8; o.pain=8; o.painadd=0
+    local function kill(s,order)
+        local x=assert(P.Spawn(s,1,nil,now,false))
+        P.Retarget(x,nil,order)
+        local d=damage(59)
+        d.GetAttacker=function() return k end
+        local n=#frames
+        hooks.EntityTakeDamage(x.e,d)
+        assert(not x.dead and n==#frames)
+        d.n=1
+        hooks.EntityTakeDamage(x.e,d)
+        local final=#frames
+        P.Broken(x,d)
+        check(final==#frames and x.dead and frames[n+1][1]=='bz_pp_shock' and frames[n+1][3]==k
+            and frames[n+1][2][1]==now+7 and frames[n+2][1]=='bz_pp_reveal' and frames[n+2][3]==s.p
+            and s.marks[k]==now+5,'one private shock + owner-only trace per lethal hit')
+    end
+    for _,reason in ipairs({'dismiss','replace','lost','sacrifice','expired'}) do
+        local x=assert(P.Spawn(a,1,nil,now,false))
+        local n=#frames
+        if reason=='lost' then x.e:Remove() else P.Destroy(x,reason) end
+        for i=n+1,#frames do assert(frames[i][1]~='bz_pp_shock' and frames[i][1]~='bz_pp_reveal') end
+    end
+    local selfHit=damage(60)
+    selfHit.GetAttacker=function() return u end
+    hooks.EntityTakeDamage(assert(P.Spawn(a,1,nil,now,false)).e,selfHit)
+    check(not a.hits and not next(a.marks) and not timers[id],'self and technical removals have no side effects')
+    local shot=damage(7)
+    shot.IsBulletDamage=yes
+    shot.GetAttacker=function() return u end
+    P.Confirm(v,shot,nil,v,7)
+    kill(a,P.O.HOLD)
+    check(P.LastHit(a)==k and not timers[id] and o.avgpain==8,'killer supersedes shot, first visual only')
+    aim=nil; a.choice=1
+    check(P.Use(a,now) and a.hunter.target==k,'automatic killer target')
+    P.Destroy(a.hunter,'dismiss')
+    P.Confirm(v,shot,nil,v,7)
+    check(P.LastHit(a)==v,'later confirmed shot wins in same tick')
+    kill(b,P.O.FOLLOW)
+    now=now+1; kill(a,P.O.MOVE)
+    check(not timers[id] and o.avgpain==8 and a.marks[k]==now+5,'two for A, one for B, no pain')
+    a.invasion=0; aim=v
+    check(P.Use(a,now) and a.hunter.target==v and P.LastHit(a)==k,'manual selection overrides killer')
+    P.Destroy(a.hunter,'dismiss'); aim=nil
+    kill(a,P.O.MIMIC)
+    local function pass(dt) now=now+dt; assert(timers[id])() end
+    pass(.26)
+    check(o.avgpain>8 and o.avgpain<60,'gradual pain onset')
+    pass(.45)
+    check(o.avgpain==76 and o.painadd==0 and o.blood==4200 and k.hp==63,'strong bounded native pain only')
+    o.avgpain=o.avgpain+12
+    pass(1)
+    check(o.avgpain==76,'limit applies to the contribution, preserves a new injury')
+    local snap={avgpain=o.avgpain,pain=76}
+    P.ShockSnapshot(k,snap)
+    check(snap.avgpain==20 and snap.pain==20,'rewind records the new wound without the overlay')
+    BZ.Mandom.IsProtected=yes
+    o.avgpain=snap.avgpain; P.ShockRestored(k); pass(1)
+    check(o.avgpain==20,'no overwrite of protected rewind')
+    BZ.Mandom.IsProtected=no
+    pass(4.2)
+    check(o.avgpain==76,'restore exactly once, hold through seven seconds')
+    pass(1.7)
+    local tail=o.avgpain
+    check(tail>20 and tail<76,'three second release')
+    kill(a,P.O.HUNT); pass(0)
+    check(o.avgpain==tail,'fourth kill renews from current intensity')
+    pass(.8); check(o.avgpain==76,'refresh does not stack pain')
+    BZ.TimeStop.Frozen=yes
+    pass(10); check(o.avgpain==76,'no frozen physiology writes')
+    BZ.TimeStop.Frozen=no
+    pass(.1); check(not timers[id] and o.avgpain==20,'natural pain survives expiry')
+    kill(a,P.O.HOLD); pass(1)
+    hooks.PlayerDeath(k)
+    check(not timers[id] and o.avgpain==20 and not a.marks[k] and P.LastHit(a)==v,'killer death clears timer and both histories')
+    kill(a,P.O.HOLD); kill(a,P.O.HOLD)
+    check(not timers[id],'fresh life has a fresh count')
+    kill(a,P.O.HOLD)
+    local full=os.getenv('BZ_ZCITY_FULL_ROOT')
+    if full then
+        local path=full..'/lua/homigrad/organism/tier_1/modules/sv_pain.lua'
+        local file=assert(io.open(path))
+        local code=file:read('*a'):gsub('//','--'):gsub('!=','~='):gsub('!','not ')
+        file:close()
+        local organism={module={},fake_spine2=1,fake_spine3=1}
+        local env=setmetatable({hg={organism=organism}},{__index=_G})
+        assert(load(code,'@'..path,'t',env))()
+        local pain=organism.module.pain
+        pain[1](o)
+        o.spine2,o.spine3,o.consciousness,o.disorientation=0,0,1,0
+        o.adrenaline,o.adrenalineAdd,o.lleg,o.rleg,o.larm,o.rarm=0,0,0,0,0,0
+        local peak=0
+        for i=1,101 do
+            now=now+.1
+            if timers[id] then timers[id]() end
+            pain[2](k,o,.1)
+            peak=math.max(peak,o.pain)
+            assert(not o.needotrub and o.shock==0 and o.pain<80)
+        end
+        check(not timers[id] and peak>60 and o.pain==0 and o.avgpain==0,'native sv_pain onset, release, no standalone blackout')
+    end
+    hooks.PlayerDisconnected(k)
+    check(not timers[id] and not a.marks[k],'disconnect clears shock resources')
+    kill(a,P.O.HOLD); kill(a,P.O.HOLD); kill(a,P.O.HOLD)
+    hooks.ZB_EndRound()
+    check(not timers[id] and not next(P.owners) and liveActors()==0,'round cleanup during shock')
+end
 print('PARALLEL PARADOX server:',count,'checks with engine doubles',nativeRise and 'native hg.FakeUp + sv_lungs death gate' or '',baseFile and 'Facepunch behaviour driver' or '')
 
 -- Decode real packets in actual client handlers, exercise scales/selection and
@@ -1633,6 +1881,7 @@ CreateSound=function(who,file)
     assert(who==p)
     return {PlayEx=function() soundsPlayed[file]=(soundsPlayed[file] or 0)+1 end,Stop=function() soundsOff[file]=true end}
 end
+local ownerAudio=CreateSound
 surface={DrawTexturedRectRotated=noop,SetMaterial=noop,SetDrawColor=noop,CreateFont=noop,DrawPoly=noop,DrawTexturedRectUV=noop,DrawRect=noop}
 draw={NoTexture=noop,SimpleTextOutlined=function(text,_,x,y)
     assert(text and x>0 and x<width and y>0 and y<height)
@@ -1734,8 +1983,25 @@ do
         hover(x,y); panel:OnMousePressed(MOUSE_LEFT)
         if expected>=3 and expected<=5 then
             check(#sent==n and not IsValid(panel),'go back to world before confirming a point or person')
+            local original=util.TraceLine
+            if expected==3 then
+                local goal=p:EyePos()+p:GetForward()*400-Vector(0,0,50)
+                util.TraceLine=function() return {Hit=true,HitPos=goal,HitNormal=Vector(0,0,1)} end
+                hooks.Think()
+                check(hooks.PostDrawTranslucentRenderables,'MOVE marker starts on a surface')
+                now=now+.06
+                goal=goal+Vector(1,0,0)
+            end
             btn=MOUSE_MIDDLE; hooks.Think(); hooks.Think()
             btn=nil; hooks.Think()
+            util.TraceLine=original
+            if expected==3 then
+                local m=sent[n+1]
+                check(m and #m==8 and m[8]==0 and m[5]>(p:EyePos()+p:GetForward()*400).x and m[5]<(p:EyePos()+p:GetForward()*400).x+1,
+                    'MOVE transmits the interpolated position once')
+                now=now+.45; hooks.PostDrawTranslucentRenderables()
+                check(not hooks.PostDrawTranslucentRenderables,'confirmed marker expires')
+            end
         end
         local msg=sent[n+1]
         check(not P.OrdersOpen() and #sent==n+1 and msg[1]==2 and msg[2]==two.id
@@ -1779,6 +2045,31 @@ do
     end
     for i=1,13 do check((i==5)==(not icons[i]),'unexpected order glyph state '..i) end
     local before=#sent
+    do
+        local old,mat,line=render,CreateMaterial,util.TraceLine
+        local panelDoor=ents.Create('func_door')
+        local at=p:EyePos()+p:GetForward()*180
+        local alpha,n=0,0
+        CreateMaterial=function(_,_,params)
+            assert(params['$ignorez']=='0' and params['$nocull']=='1'); return {}
+        end
+        render={SetMaterial=noop,DrawQuad=function(a,b,c,d,col)
+            for _,pt in ipairs({a,b,c,d}) do assert(math.abs((pt-at).x+.6)<.07) end
+            n=n+1; alpha=col.a
+        end}
+        activate(); hover(-165,0); panel:OnMousePressed(MOUSE_LEFT)
+        util.TraceLine=function() return {Hit=true,HitPos=at,Entity=panelDoor,HitNormal=Vector(-1,0,0)} end
+        hooks.Think()
+        now=now+.12; hooks.PostDrawTranslucentRenderables(false,false,false)
+        check(n==6 and alpha==255,'chevron is anchored and depth tested on the door face')
+        btn=MOUSE_RIGHT; hooks.Think(); btn=nil; hooks.Think()
+        now=now+.12; hooks.PostDrawTranslucentRenderables(false,false,false)
+        check(alpha>0 and alpha<255 and #sent==before,'RMB fades in place without issuing MOVE')
+        now=now+.08; hooks.PostDrawTranslucentRenderables(false,false,false)
+        check(not hooks.PostDrawTranslucentRenderables,'cancelled marker releases world hook')
+        render,CreateMaterial,util.TraceLine=old,mat,line
+        panelDoor:Remove()
+    end
     activate(); hover(165,0); panel:OnMousePressed(MOUSE_LEFT)
     panel:OnMousePressed(MOUSE_RIGHT)
     check(IsValid(panel) and #sent==before,'RMB leaves branch before closing')
@@ -1856,11 +2147,18 @@ do
     s.slots[2]=b; b.scout=nil; sync()
     other:Remove(); body:Remove()
     local seen=0
-    halo.Add=function(list,_,_,_,_,_,through) if list[1]==BZ.Body(r) and through then seen=seen+1 end end
-    play({'bz_pp_reveal',{r.id,r:UserID(),now+2}})
-    hooks.PreDrawHalos(); now=now+1.99; hooks.PreDrawHalos()
-    now=now+.01; hooks.PreDrawHalos()
-    check(seen==2,'killer halo through walls, expires at two seconds')
+    local red={}
+    halo.Add=function(list,col,_,_,_,_,through)
+        if list[1]==BZ.Body(r) and through then seen=seen+1; red[seen]=col.r end
+    end
+    play({'bz_pp_reveal',{r.id,r:UserID(),now+5}})
+    hooks.PreDrawHalos(); now=now+2; hooks.PreDrawHalos()
+    now=now+2.8; hooks.PreDrawHalos()
+    play({'bz_pp_reveal',{r.id,r:UserID(),now+5}})
+    hooks.PreDrawHalos(); now=now+.3; hooks.PreDrawHalos()
+    now=now+4.71; hooks.PreDrawHalos()
+    check(seen==5 and red[1]==0 and red[2]==255 and red[3]>0 and red[3]<255 and math.abs(red[4]-red[3])<=1 and red[5]==255,
+        'five second through-wall trace fades and refreshes continuously')
     halo.Add=old
 end
 p.lock=true; P.Suppress(p); play(lastOwnerFrame()); drawHUD()
@@ -2048,7 +2346,6 @@ do
     local frame=1
     FrameNumber=function() return frame end
     Matrix=function() return {Translate=noop,Rotate=noop,Scale=noop} end
-    function mt:Cross(v) return Vector(self.y*v.z-self.z*v.y,self.z*v.x-self.x*v.z,self.x*v.y-self.y*v.x) end
     function mt:ToScreen() return {x=width/2,y=height/2,visible=true} end
     math.atan2=math.atan2 or math.atan
     function mt:Up() return Vector(0,0,1) end
@@ -2127,7 +2424,53 @@ do
         travel(now+.07); check(cues==1,'one local cue')
         p.pos=old
     end
+    -- Real server encoder / client decoder, including a duplicate state
+    -- packet after the sacrificed slot has already been removed.
+    do
+        local audio=CreateSound; CreateSound=ownerAudio
+        local sample='bizarre_anomalies/paradox/swap.wav'
+        local heard=soundsPlayed[sample] or 0
+        local s={p=p,choice=3,swap=0,invasion=0,slots={}}
+        P.cooldown[p]=nil
+        P.Sync(s); play(lastOwnerFrame())
+        P.cooldown[p]=now+400; s.transit=p:GetPos()
+        P.Sync(s); play(lastOwnerFrame()); play(lastOwnerFrame())
+        local start=now
+        local radius=travel(start+.086)
+        CreateSound=audio
+        check(radius>0 and drawsAt==8 and depth==0 and soundsPlayed[sample]==heard+1,
+            'rescue has split rims and one private cue on server confirmation')
+        travel(start+.26)
+        check(hooks.RenderScreenspaceEffects and blurTaps==3 and drawsAt==0,'emergency shutter settles after the rings')
+        travel(start+.34); check(not hooks.RenderScreenspaceEffects,'rescue leaves no persistent effect')
+        P.cooldown[p]=nil
+        play({'bz_pp_state',{false}})
+    end
     mesh.Begin=push; mesh.Position=noop
+    do
+        local saturation
+        DrawColorModify=function(grade)
+            saturation=grade['$pp_colour_colour']
+            assert(grade['$pp_colour_brightness']==0 and grade['$pp_colour_contrast']==1)
+        end
+        local before=vertices
+        play({'bz_pp_shock',{now+7}})
+        now=now+.2; hooks.RenderScreenspaceEffects()
+        check(saturation>.68 and saturation<1 and depth==0 and vertices-before==12*18*4*2,'fading non-darkening bounded shock')
+        now=now+.4; hooks.RenderScreenspaceEffects()
+        check(math.abs(saturation-.68)<.001,'moderate saturation floor')
+        now=now+5.9; hooks.RenderScreenspaceEffects()
+        local tail=saturation
+        play({'bz_pp_shock',{now+7}}); hooks.RenderScreenspaceEffects()
+        check(tail>.68 and math.abs(saturation-tail)<.00001,'shock refresh does not flash')
+        now=now+.9; hooks.RenderScreenspaceEffects()
+        check(math.abs(saturation-.68)<.001,'renewed duration, same peak')
+        now=now+6.11; hooks.RenderScreenspaceEffects()
+        check(not hooks.RenderScreenspaceEffects and depth==0,'seven second shock releases renderer')
+        play({'bz_pp_shock',{now+7}}); play({'bz_pp_shock',{0}})
+        check(not hooks.RenderScreenspaceEffects,'death/round signal clears effect')
+        DrawColorModify=nil
+    end
     P.StartSwap(now); P.Reset()
     check(not hooks.RenderScreenspaceEffects,'transit cleared on reset')
 

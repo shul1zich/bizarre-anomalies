@@ -115,9 +115,7 @@ function P.Confirm(p,d,group,body,harm)
         local victim=BZ.PlayerOfBody(body) or BZ.PlayerOfBody(p)
         if owner and victim~=attacker and BZ.Schultz.Live(victim) and not BZ.Suppressed(attacker)
             and not BZ.Damage.IsReplaying() and not BZ.Mirror.IsRedirecting(victim) then
-            owner.hits=owner.hits or {}
-            owner.ordinal=(owner.ordinal or 0)+1
-            owner.hits[victim]=owner.ordinal
+            P.RecordTarget(owner,victim)
         end
     end
     local ctx=active[p]

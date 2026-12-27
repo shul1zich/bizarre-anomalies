@@ -306,7 +306,7 @@ end
 local stops={-1,-.48,-.15,0,.17,.45,1}
 local ray={0,-.28,-.63,.9,.53,.16,0}
 local rim={0,.06,.24,1,.43,.14,0}
-local function section(w,h,r,u,layer,gain)
+local function section(w,h,r,u,layer,gain,fracture,phase,echo)
     local span=r*(.162-.053*u)
     local tilt=.12*sin(3.1*u)
     local function point(v,j)
@@ -315,13 +315,24 @@ local function section(w,h,r,u,layer,gain)
         local depth=1+tilt*(v.x*.78-v.y*.63)
         local radius=(r+span*stops[j])/depth
         local cx,cy=w*.5+r*tilt*.28,h*.5-r*tilt*.18
+        if fracture then
+            -- Continuous harmonics keep the seams closed as the rim buckles.
+            local bend=sin(phase+v.x*6+v.y*3)
+            radius=radius*(1+fracture*(.046*bend+.019*cos(phase*1.6-v.y*12)))
+            cx=cx+span*fracture*.29*cos(phase)
+            cy=cy+span*fracture*.17*sin(phase*1.3)
+            if echo then radius=radius+span*fracture*(.46+.33*bend) end
+        end
         local px,py=cx+radius*v.x,cy+radius*v.y
         if layer==2 then
-            mesh.Color(234,228,255,math.floor(190*gain*rim[j]*v.light))
+            if echo then
+                local arc=ease(.4+.9*cos(phase*.6+3*v.y-2*v.x))
+                mesh.Color(222,141,255,math.floor(145*gain*rim[j]*arc))
+            else mesh.Color(234,228,255,math.floor(190*gain*rim[j]*v.light)) end
             mesh.Position(Vector(px,py,0))
             mesh.TexCoord(0,.5,.5); mesh.AdvanceVertex()
         else
-            local shift=-span*gain*ray[j]
+            local shift=-span*gain*ray[j]*(fracture and 1+.47*fracture or 1)
             sample(px,py,px+shift*(v.x-.21*v.y),py+shift*(v.y+.21*v.x),w,h)
         end
     end
@@ -330,7 +341,7 @@ end
 function P.StopSwap()
     hook.Remove('RenderScreenspaceEffects',transit)
 end
-function P.StartSwap(t,dest,cue)
+function P.StartSwap(t,dest,cue,emergency)
     -- Reliable state may precede the origin snapshot. Latch sound and
     -- refraction on the first frame in the new space, never move the view.
     local started
@@ -348,12 +359,14 @@ function P.StartSwap(t,dest,cue)
             begin(now)
         end
         local age=now-started
-        if age<0 or age>=.224 then P.StopSwap(); return end
+        local duration=emergency and .33 or .224
+        if age<0 or age>=duration then P.StopSwap(); return end
         prepare()
         local w,h=ScrW(),ScrH()
         local r0=math.sqrt(w*w+h*h)*.62
         cam.Start2D()
-        peripheral(w,h,(.4+.6*sin(math.pi*age/.224))*(1-ease((age-.17)/.054)))
+        local fade=1-ease((age-.17)/(duration-.17))
+        peripheral(w,h,(.4+.6*sin(math.pi*age/duration))*fade*(emergency and 1.28 or 1))
         scene()
         for layer=1,2 do
             if layer==2 then render.SetMaterial(pearl) end
@@ -362,10 +375,95 @@ function P.StartSwap(t,dest,cue)
                 if u>=0 and u<1 then
                     local r=r0*(.053+.947*u/(2.4-1.4*u))
                     local gain=(.4+.6*ease(u/.28))*(1-ease((r/r0-.91)/.09))
-                    if gain>.001 then section(w,h,r,u,layer,gain) end
+                    if gain>.001 then
+                        local fracture=emergency and fade
+                        local phase=age*83+i*2.35
+                        section(w,h,r,u,layer,gain,fracture,phase)
+                        if fracture and layer==2 and i~=1 then section(w,h,r,u,layer,gain,fracture,phase,true) end
+                    end
                 end
             end
         end
         cam.End2D()
     end)
 end
+
+-- Two offset samples of a single frame, never a feedback buffer. Keep
+-- the entire frame equally exposed and leave the player's angles alone.
+local shockId='BZ.Parallel.Shock'
+local shock
+local grade={
+    ['$pp_colour_addr']=0,['$pp_colour_addg']=0,['$pp_colour_addb']=0,
+    ['$pp_colour_mulr']=0,['$pp_colour_mulg']=0,['$pp_colour_mulb']=0,
+    ['$pp_colour_brightness']=0,['$pp_colour_contrast']=1,['$pp_colour_colour']=1
+}
+local function intensity(t)
+    return (shock.initial+(1-shock.initial)*ease((t-shock.start)/.48))*ease((shock.finish-t)/1.15)
+end
+function P.StopShock()
+    if not shock then return end
+    hook.Remove('RenderScreenspaceEffects',shockId)
+    shock=nil
+end
+local cols,rows=12,18
+local lattice={}
+local function shockFrame()
+    local t,p=CurTime(),LocalPlayer()
+    if not IsValid(p) or not p:Alive() or t>=shock.finish then P.StopShock(); return end
+    local strength=intensity(t)
+    if strength<=0 then return end
+    prepare()
+    grade['$pp_colour_colour']=1-.32*strength
+    DrawColorModify(grade)
+    local w,h=ScrW(),ScrH()
+    local scale=h*strength
+    local sep=scale*(.0055+.0025*cos(t*4.6))
+    for j=0,rows do
+        local y=j/rows
+        local wave=sin(y*14-t*3.1)
+        local slip=scale*(.003*wave+.004*sin(y*25+t*4)*cos(y*8-t*2)^12)
+        for i=0,cols do
+            local x=i/cols
+            local index=j*(cols+1)+i
+            local v=lattice[index] or {}
+            lattice[index]=v
+            v.x,v.y=x*w,y*h
+            v.u=v.x+slip+scale*.003*sin(x*11+y*7+t*2.7)
+            v.v=v.y+scale*.0025*cos(x*10+y*5-t*3.5)
+            v.dx,v.dy=sep*(1+.27*wave),sep*.42*sin(y*8+t*4)
+        end
+    end
+    cam.Start2D()
+    scene()
+    for pass=1,2 do
+        local ghost=pass==2
+        if ghost then
+            shutter:SetTexture('$basetexture',render.GetScreenEffectTexture())
+            render.SetMaterial(shutter)
+        end
+        local alpha=math.floor(62*strength)
+        local function vertex(k)
+            local v=lattice[k]
+            if ghost then
+                mesh.Color(235,219,255,alpha)
+                sample(v.x,v.y,v.u+v.dx,v.v+v.dy,w,h)
+            else sample(v.x,v.y,v.u,v.v,w,h) end
+        end
+        mesh.Begin(MATERIAL_QUADS,rows*cols)
+        for j=0,rows-1 do
+            for i=0,cols-1 do
+                local k=j*(cols+1)+i
+                vertex(k); vertex(k+1); vertex(k+cols+2); vertex(k+cols+1)
+            end
+        end
+        mesh.End()
+    end
+    cam.End2D()
+end
+net.Receive('bz_pp_shock',function()
+    local t,finish=CurTime(),net.ReadFloat()
+    if finish<=t then P.StopShock(); return end
+    local initial=shock and intensity(t) or 0
+    if not shock then hook.Add('RenderScreenspaceEffects',shockId,shockFrame) end
+    shock={start=t,finish=finish,initial=initial}
+end)

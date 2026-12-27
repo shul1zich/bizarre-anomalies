@@ -24,7 +24,7 @@ local function state(x,mode)
 end
 local function stop(x)
     if x.path and x.path:IsValid() then x.path:Invalidate() end
-    x.drive=nil; x.goal=nil; x.progress=nil; x.finish=nil
+    x.lane=nil; x.drive=nil; x.goal=nil; x.progress=nil; x.finish=nil
     if IsValid(x.e) then x.e.loco:SetDesiredSpeed(0) end
 end
 function P.ClearPath(x)
@@ -40,6 +40,12 @@ end
 function P.Drive(x,t)
     local e=x.e
     if BZ.TimeStop.world or BZ.Mandom.TemporalBusy() then return end
+    if x.lane then
+        if e.loco:IsStuck() then e.loco:ClearStuck(); failed(x,t); return end
+        e.loco:FaceTowards(x.lane.at)
+        e.loco:Approach(x.lane.at,1)
+        return
+    end
     if not x.path:IsValid() then
         -- A closed door or deleted nav area can invalidate a good path.
         -- Do not immediately recompute the same failing route.
@@ -77,7 +83,7 @@ end
 -- Only inspect the next segment of an active follower. Leave moving
 -- doors, scripted locks and doors owned by an anomaly alone.
 include('bizarre/paradox/sv_passage.lua')
-local probe=Vector(9,9,13)
+local probe=Vector(14,14,13)
 local function ahead(x,t,blockedGoal)
     if x.entry or x.kick or t<(x.inspect or 0) or P.traces<1 or x.carry or x.warn then return end
     x.inspect=t+.21
@@ -101,7 +107,7 @@ local function ahead(x,t,blockedGoal)
     P.traces=P.traces-1
     local tr=util.TraceLine({start=src,endpos=src+dir*78,mask=MASK_SHOT,filter=P.PanelFilter(x)})
     -- A centre ray can miss a partially swung leaf at a narrow frame.
-    if not tr.Hit and P.traces>0 and (blockedGoal or x.inv or x.order==P.O.HUNT) then
+    if not tr.Hit and P.traces>0 then
         P.traces=P.traces-1
         local edge=util.TraceHull({start=src,endpos=src+dir*67,mins=-probe,maxs=probe,
             mask=MASK_SHOT,filter=P.PanelFilter(x)})
@@ -118,6 +124,7 @@ end
 function P.Travel(x,goal,t,dt,desired,stopAt,look)
     local e=x.e
     if (x.panel or x.door or x.avoid or x.yielding) and P.YieldDoor(x,t) then return false end
+    if x.lane and P.Crossing(x,goal,t,desired) then return false end
     local pos=e:GetPos()
     local f=x.front
     if f then
@@ -150,7 +157,11 @@ function P.Travel(x,goal,t,dt,desired,stopAt,look)
     if x.drive and not e.loco:IsUsingLadder() and x.progress and t>=x.progress then
         if pos:DistToSqr(x.sample)<9^2 then
             x.inspect=0
-            if ahead(x,t,goal) or P.StepAround(x,t) then return false end
+            if ahead(x,t,goal) then
+                if x.drive and not x.lane then failed(x,t) end
+                return false
+            end
+            if P.StepAround(x,t) then return false end
             failed(x,t)
             return false
         end
@@ -182,7 +193,7 @@ function P.Travel(x,goal,t,dt,desired,stopAt,look)
             local avoiding=x.avoid
             x.inspect=0
             ahead(x,t,dest)
-            if x.entry or x.avoid~=avoiding or x.yielding or x.inv and x.door then return false end
+            if x.lane or x.entry or x.avoid~=avoiding or x.yielding or x.door and x.retry and x.retry>t then return false end
             if P.FindPanel(x,path,dest,t) then return false end
             x.front=nil
             failed(x,t)
@@ -201,7 +212,7 @@ function P.Travel(x,goal,t,dt,desired,stopAt,look)
         desired=math.min(desired,math.sqrt(1800*math.max(1,rem-tolerance)))
     end
     if ahead(x,t) then
-        if x.drive then failed(x,t) end
+        if x.drive and not x.lane then failed(x,t) end
         return false
     end
     if x.stairs and not x.inv and not x.carry then desired=math.min(desired,155) end

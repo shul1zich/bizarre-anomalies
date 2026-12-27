@@ -60,6 +60,7 @@ end
 function S.Organism(p)
     local out={}; local budget={n=4096}; for k,v in pairs(p.organism or {}) do if not skip[k] then out[k]=S.Copy(v,nil,0,budget) end end
     if BZ.Puppet and BZ.Puppet.NormalizeOrganismSnapshot then BZ.Puppet.NormalizeOrganismSnapshot(p,out) end
+    if BZ.Paradox and BZ.Paradox.ShockSnapshot then BZ.Paradox.ShockSnapshot(p,out) end
     return out
 end
 function S.RestoreOrg(p,s)
@@ -70,6 +71,7 @@ function S.RestoreOrg(p,s)
         else org[k]=S.Copy(v) end
     end
     for _,k in ipairs({'fencingEnd','heartstoptime','just_damaged_bone'}) do if s.org[k]==nil then org[k]=nil end end
+    if BZ.Paradox and BZ.Paradox.ShockRestored then BZ.Paradox.ShockRestored(p) end
     org.stun=org.stun or 0; org.lightstun=org.lightstun or 0
     org.owner=p; org.alive=true; org.dmgstack={}; org.LodgedEntities=nil; org.SpawnedBrainChunks=nil
     for _,k in ipairs({'wounds','arterialwounds'}) do

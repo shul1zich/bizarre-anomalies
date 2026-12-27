@@ -59,7 +59,14 @@ local function halos()
         local q=Entity(idx)
         if CurTime()>=mark.untilTime then s.marks[idx]=nil
         elseif IsValid(q) and q:IsPlayer() and q:UserID()==mark.user then
-            if q:Alive() then halo.Add({BZ.Body(q)},bright,1.6,1.6,2,true,true) else s.marks[idx]=nil end
+            if q:Alive() then
+                local left=mark.untilTime-CurTime()
+                local f=math.Clamp(math.min((CurTime()-mark.start)/.18,left/.4),0,1)
+                f=f*f*(3-2*f)
+                local c=mark.color
+                c.r,c.g,c.b=math.floor(255*f),math.floor(199*f),math.floor(237*f)
+                halo.Add({BZ.Body(q)},c,1.6,1.6,2,true,true)
+            else s.marks[idx]=nil end
         end
     end
     scoutHalos(s,CurTime())
@@ -127,6 +134,7 @@ local function remove()
 end
 function P.Reset()
     remove()
+    P.StopShock()
     P.StopWarning()
     P.ClearFX()
 end
@@ -134,7 +142,7 @@ net.Receive('bz_pp_state',function()
     if not net.ReadBool() then remove(); P.ClearFX(LocalPlayer()); return end
     local t=CurTime()
     local s=state or {slots={},broken={},marks={},contacts={}}
-    local previous,swap=s.choice,s.swap
+    local previous,swap,save=s.choice,s.swap,s.save
     local choice=net.ReadUInt(2)
     if s.choice~=choice then s.changed=t; s.untilMsg=0 end
     s.choice=choice; s.focus=net.ReadUInt(2)
@@ -144,10 +152,11 @@ net.Receive('bz_pp_state',function()
     if s.suppressed then stopLocal()
     elseif previous then
         if choice~=previous then localCue('schultz/mori/select.wav',.45) end
-        if s.swap>swap+.01 and s.swap>t then
+        local emergency=destination and s.save>save+.01 and s.save>t
+        if emergency or s.swap>swap+.01 and s.swap>t then
             P.StartSwap(t,destination,function()
                 localCue('bizarre_anomalies/paradox/swap.wav',.64)
-            end)
+            end,emergency)
         end
     end
     local msg=net.ReadString()
@@ -195,7 +204,15 @@ net.Receive('bz_pp_reveal',function()
     local idx=net.ReadUInt(16)
     local user=net.ReadUInt(32)
     local untilTime=net.ReadFloat()
-    if state and not state.suppressed then state.marks[idx]={user=user,untilTime=untilTime} end
+    if not state or state.suppressed then return end
+    local old=state.marks[idx]
+    local t=CurTime()
+    if untilTime<=t then
+        if old and old.user==user then state.marks[idx]=nil end
+        return
+    end
+    local gain=old and old.user==user and math.Clamp(math.min((t-old.start)/.18,(old.untilTime-t)/.4),0,1) or 0
+    state.marks[idx]={user=user,start=t-.18*gain,untilTime=untilTime,color=Color(0,0,0)}
 end)
 net.Receive('bz_pp_fx',function()
     local event=net.ReadUInt(4)

@@ -4,9 +4,73 @@ local P=BZ.Paradox
 local ring,point,held,back
 local id='BZ.Parallel.Orders'
 local ink,rose,cream=Color(22,14,35,244),Color(242,164,193),Color(250,229,199)
-local function send(item,action)
+-- A depth-tested chevron on the hit plane. Smooth only small movements
+-- across one face so the pointer never drifts across door frames.
+local marker,chevron
+local function removeMarker()
+    if not marker then return end
+    marker=nil
+    hook.Remove('PostDrawTranslucentRenderables',id)
+end
+local function fadeMarker(confirm)
+    if not marker or marker.finish then return end
+    marker.finish=RealTime()+(confirm and .43 or .19)
+end
+local function drawMarker(depth,sky,sky3D)
+    if depth or sky or sky3D or not marker then return end
+    local m,t=marker,RealTime()
+    if m.finish and t>=m.finish then removeMarker(); return end
+    local f=math.min(1,(t-m.start)/.09,m.finish and (m.finish-t)/.19 or 1)
+    local alpha=f*f*(3-2*f)
+    local normal=m.normal
+    local v=m.forward
+    local side=normal:Cross(v)
+    local k=m.size
+    local tip=m.pos+normal*.55+v*(k*.36)
+    local right,left=tip+side*k-v*k,tip-side*k-v*k
+    chevron=chevron or CreateMaterial('bz_pp_waypoint','UnlitGeneric',{
+        ['$basetexture']='vgui/white',['$vertexcolor']='1',['$vertexalpha']='1',
+        ['$nocull']='1',['$translucent']='1',['$ignorez']='0'
+    })
+    render.SetMaterial(chevron)
+    local function stroke(width,col)
+        local d=v*(width*k)
+        render.DrawQuad(left,tip,tip-d,left-d,col)
+        render.DrawQuad(tip,right,right-d,tip-d,col)
+    end
+    stroke(.53,Color(25,17,42,197*alpha))
+    tip=tip+normal*.06
+    stroke(.36,Color(170,134,225,230*alpha))
+    tip=tip+normal*.06
+    stroke(.19,Color(249,242,255,255*alpha))
+end
+local function updateMarker(s,p)
+    local src=BZ.Body(p)==p and p:EyePos() or s.aimFrom or p:EyePos()
+    local tr,door=P.MoveRay(p,s.slots,src)
+    if not tr then fadeMarker(); return end
+    local t,n,pos=RealTime(),tr.HitNormal,tr.HitPos
+    local m=marker
+    if not m or m.finish then
+        m={start=t}; marker=m
+        hook.Add('PostDrawTranslucentRenderables',id,drawMarker)
+    elseif tr.Entity==m.entity and n:Dot(m.normal)>.999 and pos:DistToSqr(m.pos)<10^2 then
+        local shift=m.pos-pos
+        pos=pos+(shift-n*shift:Dot(n))*math.exp(-65*(t-m.last))
+    end
+    local forward=n.z<.65 and Vector(0,0,-1) or Angle(0,p:EyeAngles().y,0):Forward()
+    m.forward=(forward-n*forward:Dot(n)):GetNormalized()
+    m.size=math.Clamp(src:Distance(pos)*.013,3.8,14)
+    m.last=t; m.pos=pos; m.normal=n; m.entity=tr.Entity
+    m.index=door and door:EntIndex() or 0
+    return m
+end
+local function send(item,action,hit)
     net.Start('bz_pp_order')
     net.WriteUInt(item.slot,2); net.WriteUInt(item.index,16); net.WriteUInt(item.serial,16); net.WriteUInt(action,4)
+    if hit then
+        net.WriteFloat(hit.pos.x); net.WriteFloat(hit.pos.y); net.WriteFloat(hit.pos.z)
+        net.WriteUInt(hit.index,16)
+    end
     net.SendToServer()
 end
 local function current(s,item)
@@ -14,6 +78,7 @@ local function current(s,item)
     return not s.suppressed and x and x.id==item.index and x.serial==item.serial
 end
 local function clear()
+    fadeMarker()
     if IsValid(ring) then ring:Remove() end
     ring=nil; point=nil
 end
@@ -262,8 +327,12 @@ function P.OrderInput(s)
         or point and not current(s,point) then clear(); return end
     if IsValid(ring) or vgui.CursorVisible() then return end
     if point then
-        if close then clear()
-        elseif click then send(point,point.action); clear() end
+        if close then clear(); return end
+        local hit=point.action==3 and updateMarker(s,p)
+        if click and (point.action~=3 or hit) then
+            send(point,point.action,hit)
+            fadeMarker(true); clear()
+        end
     elseif click and s.aim and s.aim>0 and s.slots[s.aim] then open(s,s.aim) end
 end
 local function acquisition(s,k)
@@ -306,7 +375,7 @@ function P.OrderHint(s,lang,k)
     end
     acquisition(s,k)
     if point then
-        local caption=point.action==3 and lang.point or lang.enemy
+        local caption=point.action==3 and (marker and not marker.finish and marker.index>0 and lang.kickDoor or lang.point) or lang.enemy
         draw.SimpleTextOutlined(lang['order'..point.action]..'    /    '..caption..'    ·    '..lang.back,
             'PP.Value',ScrW()*.5,ScrH()*.61,cream,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER,1,ink)
     elseif s.aim and s.aim>0 and not IsValid(ring) then
@@ -314,7 +383,7 @@ function P.OrderHint(s,lang,k)
     end
 end
 function P.StopOrders()
-    clear(); held=nil; back=nil
+    clear(); removeMarker(); held=nil; back=nil
     hook.Remove('Think',id)
     hook.Remove('PlayerBindPress',id)
 end

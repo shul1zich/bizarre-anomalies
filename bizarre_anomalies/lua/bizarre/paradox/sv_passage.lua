@@ -1,15 +1,18 @@
 -- Door policy for a single follower. Never change shared NavArea flags.
 local P=BZ.Paradox
 local up=Vector(0,0,36)
-local kinds={prop_door_rotating=true,func_door=true,func_door_rotating=true}
+local kinds=P.panels
 local blows=setmetatable({},{__mode='k'})
 local function flag(v) return v==true or v==1 or v=='1' end
 local function locked(e)
-    return flag(e:GetInternalVariable('m_bLocked')) or flag(e:GetInternalVariable('m_bIsLocked'))
+    if flag(e:GetInternalVariable('m_bLocked')) or flag(e:GetInternalVariable('m_bIsLocked')) then return true end
+    local master=e:GetInternalVariable('m_hMaster')
+    return IsValid(master) and (flag(master:GetInternalVariable('m_bLocked')) or flag(master:GetInternalVariable('m_bIsLocked')))
 end
 local function closed(e)
     if not IsValid(e) or not kinds[e:GetClass()] or e:GetNoDraw() then return false end
-    if e:GetClass()=='prop_door_rotating' then return e:GetInternalVariable('m_eDoorState')==0 end
+    local state=e:GetInternalVariable('m_eDoorState')
+    if state~=nil then return state==0 end
     return e:GetInternalVariable('m_toggle_state')==1
 end
 local function protected(e)
@@ -56,7 +59,7 @@ function P.CheckSlab(v)
     if not IsValid(v) or v:GetClass()~='prop_physics' or debris[v]
         or math.abs(v:GetModelScale()-.9)>.001 then return end
     for _,door in ipairs(ents.FindInSphere(v:GetPos(),112)) do
-        if door:GetClass()=='prop_door_rotating' and door:GetNoDraw() and not door:IsSolid()
+        if kinds[door:GetClass()] and door:GetNoDraw() and not door:IsSolid()
             and door:GetModel()==v:GetModel() and door:GetSkin()==v:GetSkin() then
             debris[v]=true
             v:CollisionRulesChanged()
@@ -75,11 +78,9 @@ function P.PanelFilter(x)
 end
 local function moving(e)
     if not IsValid(e) or not kinds[e:GetClass()] or e:GetNoDraw() then return false end
-    if e:GetClass()=='prop_door_rotating' then
-        local state=e:GetInternalVariable('m_eDoorState')
-        return state==1 or state==3
-    end
-    local state=e:GetInternalVariable('m_toggle_state')
+    local state=e:GetInternalVariable('m_eDoorState')
+    if state~=nil then return state==1 or state==3 end
+    state=e:GetInternalVariable('m_toggle_state')
     return state==2 or state==3
 end
 -- Wait for the panel to clear. Walk backwards on the same floor only,
@@ -95,7 +96,11 @@ function P.YieldDoor(x,t)
             local dir=door:WorldSpaceCenter()-e:WorldSpaceCenter()
             dir.z=0
             x.face=dir:Angle().y
-            if dir:Length2D()<86 and e.loco:IsOnGround() and P.traces>0 then
+            -- Compare the panel centre before/after opening. A rotating
+            -- prop can have zero linear velocity at its hinge.
+            local travel=door==x.openLeaf and door:WorldSpaceCenter()-x.openCenter or door:GetVelocity()
+            local away=travel:Dot(dir:GetNormalized())>1
+            if not away and dir:Length2D()<86 and e.loco:IsOnGround() and P.traces>0 then
                 local point=pos-dir:GetNormalized()*38
                 P.traces=P.traces-1
                 local tr=util.TraceHull({start=pos+Vector(0,0,3),endpos=point+Vector(0,0,3),
@@ -108,8 +113,9 @@ function P.YieldDoor(x,t)
         return true
     end
     if x.yielding or door and (not closed(door) or door==x.avoid and x.waitKey and not locked(door)
-        and (x.inv or x.order==P.O.HUNT)) then
-        x.yielding=nil; x.retreat=nil; x.panel=nil; x.door=nil
+        and not (x.order==P.O.MIMIC and x.mode==P.curious)) then
+        x.yielding=nil; x.retreat=nil; x.panel=nil; x.door=nil; x.attempted=nil; x.openLeaf=nil; x.openCenter=nil
+        x.triedLane=nil
         x.avoid=nil; x.avoidPoint=nil; x.waitKey=nil; x.inspect=0
         P.ClearPath(x)
     end
@@ -120,7 +126,7 @@ end
 -- the frontier only as a probe origin. A fresh complete path to the
 -- near side is still mandatory, including on maps with several floors.
 function P.FindPanel(x,path,dest,t)
-    if not (x.inv or x.order==P.O.HUNT) or x.avoid or x.entry or x.panel or x.front or x.warn then return end
+    if x.order==P.O.HOLD or x.avoid or x.entry or x.panel or x.front or x.warn then return end
     local e=x.e
     local function probe(pos,limit)
         if P.traces<1 then return end
@@ -132,7 +138,7 @@ function P.FindPanel(x,path,dest,t)
         local src=pos+up
         P.traces=P.traces-1
         local tr=util.TraceLine({start=src,endpos=src+dir*math.min(len,limit),mask=MASK_SHOT,filter=P.PanelFilter(x)})
-        if not tr.Hit or tr.StartSolid or not closed(tr.Entity) then return end
+        if not tr.Hit or tr.StartSolid or not closed(tr.Entity) or x.doorOrder and x.doorOrder.door==tr.Entity then return end
         local at=tr.HitPos-up
         if (at-e:GetPos()):Length2D()<64 then return end
         local point=P.AreaAt(at-dir*36)
@@ -160,13 +166,105 @@ function P.FindPanel(x,path,dest,t)
     end
 end
 
+-- Z-City's leg kick uses OpenAwayFrom (swinging props) / Open (brushes).
+-- FastOpenDoor itself calls Player:ViewPunch and modifies player stamina.
+-- Keep the physical hit, direction and door input on the NextBot instead.
+local function openPanel(x,door)
+    x.openLeaf=door; x.openCenter=door:WorldSpaceCenter()
+    local e=x.e
+    if door:GetClass()=='prop_door_rotating' then
+        local name='bz_pp_kicker_'..e:EntIndex()..'_'..x.serial
+        e:SetName(name)
+        door:Fire('OpenAwayFrom',name,0,e,e)
+    else door:Fire('Open','',0,e,e) end
+end
+
+-- One explicit MOVE order. Sample both sides at floor level, starting
+-- with the side facing the actor, independent of the summoner's side.
+function P.DoorOrder(x,door,tr)
+    if not closed(door) or protected(door) then return end
+    local center=door:WorldSpaceCenter()
+    local normal=Vector(tr.HitNormal.x,tr.HitNormal.y,0)
+    if normal:Length2D()<.7 then return end
+    normal=normal:GetNormalized()
+    if (x.e:GetPos()-center):Dot(normal)<0 then normal=-normal end
+    local points={}
+    for sign=1,-1,-2 do
+        local at=center+normal*(sign*43)
+        local floor=util.TraceLine({start=at,endpos=at-up*4,filter=P.PanelFilter(x),mask=MASK_PLAYERSOLID})
+        if floor.Hit and not floor.StartSolid and floor.HitNormal.z>=.65 then
+            local pt=P.AreaAt(floor.HitPos)
+            if pt and pt:DistToSqr(floor.HitPos)<15^2 and (pt-center):Dot(normal)*sign>24 then
+                local test=util.TraceHull({start=pt+Vector(0,0,1),endpos=pt+Vector(0,0,1),
+                    mins=P.mins,maxs=P.maxs,mask=MASK_PLAYERSOLID,filter=P.PanelFilter(x)})
+                if not test.Hit and not test.StartSolid then points[#points+1]=pt end
+            end
+        end
+    end
+    if points[1] then return {door=door,points=points,center=center} end
+end
+function P.MoveDoor(x,t,dt)
+    local a,e=x.doorOrder,x.e
+    local door=a.door
+    local function finish()
+        P.Retarget(x,nil,P.O.HOLD)
+    end
+    local function otherSide()
+        if not a.points[2] then return finish() end
+        x.point=a.points[2]; a.points[2]=nil
+        P.ClearPath(x)
+        x.avoid=nil; x.avoidPoint=nil; x.inspect=0
+    end
+    local delta=a.center-e:WorldSpaceCenter()
+    delta.z=0
+    if moving(door) then
+        x.panel=door
+        if not P.YieldDoor(x,t) then finish() end
+        return
+    end
+    if a.started then
+        if not x.kick then return finish() end
+        P.Rest(x,dt,delta:Angle().y)
+        return
+    end
+    if not closed(door) or protected(door) or door:WorldSpaceCenter():DistToSqr(a.center)>4^2 then return finish() end
+    if not P.Travel(x,x.point,t,dt,x.speed,10) then
+        if x.nav=='blocked' then otherSide() end
+        return
+    end
+    local dir=delta:GetNormalized()
+    P.Rest(x,dt,dir:Angle().y)
+    if e:GetForward():Dot(dir)<.985 or P.traces<1 or t<(x.kickAt or 0) then return end
+    P.traces=P.traces-1
+    local src=e:WorldSpaceCenter()
+    local tr=util.TraceLine({start=src,endpos=src+dir*78,filter=P.PanelFilter(x),mask=MASK_SHOT})
+    if tr.StartSolid or tr.Entity~=door then return otherSide() end
+    P.Kick(x,door,t)
+    if x.kick and x.kick.target==door then a.started=true end
+end
+
+-- Brush doors cannot produce Z-City prop debris. Honor the key,
+-- scripted controls and native veto, and kick an unlocked brush open.
+local function kickable(x,door,hit)
+    if x.inv or door:GetClass()=='prop_door_rotating' then return canBreak(x,door,hit) end
+    return x.order==P.O.HUNT and closed(door) and not protected(door) and not locked(door)
+        and hgIsDoor(door) and not door.NoBreak and not door.Indestructible
+        and hook.Run('hg_CanDestroyDoor',door,x.s.p,hit,1,1)~=false
+end
 function P.StrikeDoor(x,tr,t)
     local e=tr.Entity
-    if x.inv or (blows[e] or 0)>t or not canBreak(x,e,tr.HitPos) then return end
+    if x.doorOrder and x.doorOrder.door==e then
+        if not closed(e) or protected(e) then return end
+        e:EmitSound('physics/wood/wood_crate_impact_hard'..math.random(1,4)..'.wav')
+        if not locked(e) then openPanel(x,e) end
+        return
+    end
+    if x.inv or (blows[e] or 0)>t or not kickable(x,e,tr.HitPos) then return end
     blows[e]=t+P.C.double.kickCD
     e:EmitSound('physics/wood/wood_crate_impact_hard'..math.random(1,4)..'.wav')
     if x.order==P.O.HUNT then
-        blast(e,x.e:GetForward()*125)
+        if e:GetClass()=='prop_door_rotating' then blast(e,x.e:GetForward()*125)
+        else openPanel(x,e); x.panel=e end
         x.entry=nil
     else
         e.HP=(e.HP or 200)-(tr.MatType==MAT_METAL and 10 or 20)
@@ -232,23 +330,115 @@ function P.Route(x,path,dest)
     return not crosses(prev,dest)
 end
 
+-- PathFollower often routes down the seam of a double door, even with
+-- one leaf open. Validate an actual hull corridor on the current floor,
+-- then commit to the entry and exit without recomputing the same path.
+local lift=Vector(0,0,2)
+local function clearLeg(x,a,b)
+    P.traces=P.traces-1
+    local h=util.TraceHull({start=a+lift,endpos=b+lift,filter=P.PanelFilter(x),
+        mins=P.mins,maxs=P.maxs,mask=MASK_PLAYERSOLID})
+    return not h.StartSolid and not h.Hit
+end
+local function bypass(x,tr,t,dest)
+    local door=tr.Entity
+    if not dest or not tr.HitNormal or tr.StartSolid or x.lane or x.entry or x.stairs
+        or not x.e.loco:IsOnGround() or P.traces<2 or x.triedLane==door and t<x.laneAt then return end
+    local pos=x.e:GetPos()
+    local center=door:WorldSpaceCenter()
+    local fwd=-tr.HitNormal
+    fwd.z=0
+    if fwd:Length2D()<.7 then return end
+    fwd=fwd:GetNormalized()
+    local dir=dest-pos
+    dir.z=0
+    if dir:Dot(fwd)<15 or not closed(door) then
+        fwd=dir:GetNormalized()
+        center=tr.HitPos
+    end
+    local across=Vector(-fwd.y,fwd.x,0)
+    local distance=(center-pos):Dot(fwd)
+    if distance<8 or distance>88 or dir:Dot(fwd)<distance+7 then return end
+    x.triedLane=door; x.laneAt=t+.85
+    local width=door:OBBMaxs()-door:OBBMins()
+    local offset=math.Clamp(math.max(width.x,width.y)*.5+23,37,78)
+    if not closed(door) then offset=26 end
+    local first=(pos+dir*.25-center):Dot(across)<0 and -1 or 1
+    for side=first,-first,-2*first do
+        if P.traces<2 then return end
+        local mid=center+across*(offset*side)
+        mid.z=pos.z
+        local a=mid-fwd*math.Clamp(distance,29,44)
+        local b=mid+fwd*36
+        if P.OnMesh(a) and P.OnMesh(b) and clearLeg(x,pos,a) and clearLeg(x,a,b) then
+            P.ClearPath(x)
+            x.front=nil; x.avoid=nil; x.avoidPoint=nil; x.door=nil
+            x.lane={at=a,exit=b,goal=dest,untilTime=t+math.Clamp((pos:Distance(a)+a:Distance(b))/math.max(1,x.speed)+1,1.4,6),test=t+.16}
+            x.drive=true
+            x.e.loco:SetDesiredSpeed(math.min(x.speed,145))
+            return true
+        end
+    end
+end
+function P.Crossing(x,goal,t,speed)
+    local lane=x.lane
+    local pos=x.e:GetPos()
+    if pos:DistToSqr(lane.at)<9^2 then lane.at=lane.exit; lane.exit=nil end
+    if not lane.at or t>=lane.untilTime or goal:DistToSqr(lane.goal)>185^2 then
+        P.ClearPath(x); x.inspect=0
+        return false
+    end
+    if t>=lane.test and P.traces>0 then
+        lane.test=t+.16
+        if not clearLeg(x,pos,lane.at) then
+            P.ClearPath(x); x.inspect=0
+            return false
+        end
+    end
+    x.e.loco:SetDesiredSpeed(math.min(speed,145))
+    return true
+end
+
 function P.Obstacle(x,tr,t,dest,failed)
     local door=tr.Entity
     if moving(door) then
         x.panel=door
         return P.YieldDoor(x,t)
     end
-    if not closed(door) then x.door=nil; P.CheckSlab(door); return end
+    if x.doorOrder and x.doorOrder.door==door then
+        if not closed(door) or not dest or not tr.HitPos then return end
+        -- A look-ahead ray can extend beyond the end of our approach.
+        local from,to=x.e:GetPos()-tr.HitPos,dest-tr.HitPos
+        from.z=0; to.z=0
+        if to:Dot(from)>=0 then return end
+        if x.avoid~=door then
+            P.ClearPath(x)
+            x.avoid=door; x.avoidPoint=tr.HitPos
+        end
+        return true
+    end
+    if IsValid(door) and kinds[door:GetClass()] and not door:GetNoDraw() and bypass(x,tr,t,dest) then return true end
+    if not closed(door) then
+        x.door=nil
+        if P.CheckSlab(door) then x.inspect=0 end
+        return
+    end
     local hunt=x.order==P.O.HUNT
     local curious=x.order==P.O.MIMIC and x.mode==P.curious
-    if not (x.inv or hunt or curious) then
-        if protected(door) or locked(door) then return end
-        if x.door==door and t>=x.tryKick and t>=(x.kickAt or 0) and (blows[door] or 0)<=t and canBreak(x,door,tr.HitPos) then
+    if not (x.inv or hunt or curious or protected(door) or locked(door)) then
+        if x.avoid==door then return true end
+        if x.door==door and x.attempted~=door and t>=x.tryKick and t>=(x.kickAt or 0) and (blows[door] or 0)<=t and canBreak(x,door,tr.HitPos) then
             P.Kick(x,door,t)
+            if x.kick then x.attempted=door end
+        elseif x.attempted==door and not x.kick then
+            P.ClearPath(x)
+            x.avoid=door; x.avoidPoint=tr.HitPos
+            return true
         elseif x.door~=door or t>=(x.openAgain or 0) then
             x.door=door; x.openAgain=t+3; x.tryKick=t+1.05
-            door:Fire('Open','',0,x.e,x.e)
-            x.progress=t+1.7
+            openPanel(x,door)
+            P.ClearPath(x); x.retry=t+.24
+            return true
         end
         return
     end
@@ -263,13 +453,13 @@ function P.Obstacle(x,tr,t,dest,failed)
     if x.inv and not locked(door) and not protected(door) then
         if x.door~=door or t>=(x.openAgain or 0) then
             x.door=door; x.openAgain=t+2
-            door:Fire('Open','',0,x.e,x.e)
+            openPanel(x,door)
         end
         P.ClearPath(x)
         x.retry=t+.24
         return true
     end
-    if x.inv or curious or locked(door) or not canBreak(x,door,tr.HitPos) then
+    if x.inv or curious or locked(door) or not kickable(x,door,tr.HitPos) then
         if x.avoid~=door then
             -- Recompute once through the common path budget next step.
             P.ClearPath(x)
@@ -319,7 +509,7 @@ function P.Passage(x,t,dt)
         end
         a.goal=victim:GetPos()
     end
-    if tr.Entity~=door or tr.StartSolid or not canBreak(x,door,tr.HitPos) then
+    if tr.Entity~=door or tr.StartSolid or not kickable(x,door,tr.HitPos) then
         x.entry=nil; x.kick=nil; x.inspect=0
         return false
     end

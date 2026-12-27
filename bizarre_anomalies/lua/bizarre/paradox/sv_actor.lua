@@ -209,19 +209,9 @@ function P.Destroy(x,why)
     end
     if not s.clearing and why~='replace' then P.Sync(s) end
 end
-local function reveal(x,d)
-    local q=d:GetAttacker()
-    if IsValid(q) and not q:IsPlayer() then q=BZ.PlayerOfBody(q) or q:GetOwner() end
-    local s=x.s
-    if not S.Live(q) or q==s.p or s.p:IsBot() or BZ.Suppressed(s.p) then return end
-    s.marks[q]=CurTime()+C.mark
-    net.Start('bz_pp_reveal')
-    net.WriteUInt(q:EntIndex(),16); net.WriteUInt(q:UserID(),32); net.WriteFloat(s.marks[q])
-    net.Send(s.p)
-end
 function P.Broken(x,d)
     if x.dead or x.inv then return end
-    if d then reveal(x,d) end
+    if d then P.OnDoubleKill(x,d) end
     P.Destroy(x,'broken')
 end
 -- Source routes VPhysics impact damage through the same callback as

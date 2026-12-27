@@ -13,6 +13,7 @@ function P.Retarget(x,target,order,point,mode)
     P.Quiet(x); x.talkAt=nil
     x.scout=nil
     x.yielding=nil; x.retreat=nil; x.panel=nil; x.front=nil; x.waitKey=nil
+    x.doorOrder=nil; x.triedLane=nil; x.attempted=nil; x.openLeaf=nil; x.openCenter=nil
     x.entry=nil; x.door=nil; x.avoid=nil; x.avoidPoint=nil; x.inspect=0
     x.formation=nil; x.roam=nil; x.kick=nil; x.laugh=nil; x.runup=nil; x.releaseRetry=nil
     releasePose(x)
@@ -37,25 +38,29 @@ function P.Retarget(x,target,order,point,mode)
     end
     x.s.dirty=true
 end
-function P.Command(x,action)
+function P.Command(x,action,hint)
     if not P.weaponEcho and action==O.ENGAGE then return false end
     local mode=P.variants[action]
     if mode then action=O.MIMIC end
-    local target,point
-    if action==O.HUNT or action==O.ENGAGE or action==O.MOVE then
-        local other,tr=P.Aim(x.s.p,true,action==O.MOVE)
-        if action==O.MOVE then
-            if not tr.Hit or tr.HitSky or tr.StartSolid or other or not tr.HitNormal
-                or tr.HitNormal.z<.65 or not util.IsInWorld(tr.HitPos) then return false,'space' end
+    local target,point,panel
+    if action==O.MOVE then
+        local tr,door=P.MoveRay(x.s.p,x.s.slots,S.Eyes(x.s.p),hint)
+        if not tr or not util.IsInWorld(tr.HitPos) then return false,'space' end
+        if door then
+            panel=P.DoorOrder(x,door,tr)
+            if not panel then return false,'space' end
+            point=panel.points[1]
+        else
             point=tr.HitPos+Vector(0,0,1)
             local test=util.TraceHull({start=point,endpos=point,filter=x.e,mins=P.mins,maxs=P.maxs,mask=MASK_PLAYERSOLID})
             if test.StartSolid or test.Hit then return false,'space' end
-        else
-            target=other
-            if not target and action~=O.HUNT or target and P.Protected(target) then return false,'target' end
         end
+    elseif action==O.HUNT or action==O.ENGAGE then
+        target=P.Aim(x.s.p,true,false)
+        if not target and action~=O.HUNT or target and P.Protected(target) then return false,'target' end
     end
     P.Retarget(x,target,action,point,mode)
+    x.doorOrder=panel
     return true
 end
 
@@ -557,6 +562,7 @@ function P.Behave(x,t,dt)
     elseif x.order==O.FOLLOW then follow(x,t,dt)
     elseif x.order==O.HOLD then P.Rest(x,dt,x.base)
     elseif x.order==O.MOVE then
+        if x.doorOrder then P.MoveDoor(x,t,dt); return end
         if P.Travel(x,x.point,t,dt,x.speed,13) then P.Retarget(x,nil,O.HOLD) end
     elseif x.order==O.ENGAGE then engage(x,t,dt)
     else mimic(x,t,dt) end

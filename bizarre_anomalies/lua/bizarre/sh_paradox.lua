@@ -7,7 +7,8 @@ BZ.Config.ParallelParadox={
         warningRange=1400,warningSound='bizarre_anomalies/paradox/pursuit.wav'},
     double={hp=60,warning=.48,kickCD=5,diveMin=12,diveMax=15,diveDistance=225},
     swap={cd=8,identity=2.5},
-    fall=2.25,mark=2,step=.08,pathBudget=3,traceBudget=96,refresh=.55,retry=1.6
+    shock={threshold=3,visual=7,rise=.65,hold=7,release=3,strength=68,limit=76},
+    fall=2.25,mark=5,step=.08,pathBudget=3,traceBudget=96,refresh=.55,retry=1.6
 }
 P.C=BZ.Config.ParallelParadox
 P.names={'PARALLEL INVASION','DEAD DOUBLE','DIMENSIONAL SWAP'}
@@ -75,6 +76,40 @@ function P.Select(slots,src,dir,all)
     end
     return winner
 end
+-- Both sides trace the same surface. Reject stale, occluded or replaced
+-- panels at confirmation.
+P.panels={prop_door=true,prop_door_rotating=true,func_door=true,func_door_rotating=true}
+function P.MoveRay(p,slots,src,hint)
+    local dir=p:EyeAngles():Forward()
+    if hint then
+        local delta=hint.pos-src
+        local dist=delta:Length()
+        if not (dist>0 and dist<=P.C.targetRange+1) then return end
+        local ray=delta/dist
+        if ray:Dot(dir)<.96 then return end
+        dir=ray
+    end
+    local body=BZ.Body(p)
+    local filter={p,body}
+    local w=p:GetActiveWeapon()
+    if IsValid(w) then filter[#filter+1]=w end
+    if IsValid(body.fakeGun) then filter[#filter+1]=body.fakeGun end
+    for _,x in pairs(slots) do
+        if IsValid(x.e) then
+            filter[#filter+1]=x.e
+            local rag=x.e:GetNWEntity('BZ.PP.Dive')
+            if IsValid(rag) then filter[#filter+1]=rag end
+        end
+    end
+    local tr=util.TraceLine({start=src,endpos=src+dir*P.C.targetRange,filter=filter,mask=MASK_SHOT})
+    if not tr.Hit or tr.HitSky or tr.StartSolid or not tr.HitNormal or not tr.HitPos then return end
+    local e=tr.Entity
+    local door=IsValid(e) and P.panels[e:GetClass()] and not e:GetNoDraw() and e or nil
+    if not door and (tr.HitNormal.z<.65 or BZ.PlayerOfBody(e) or IsValid(e) and e.BZParallel) then return end
+    if hint and (hint.index~=(door and door:EntIndex() or 0) or hint.pos:DistToSqr(tr.HitPos)>2^2) then return end
+    return tr,door
+end
+
 -- Only the soft acquisition expands the ray. Movement still needs the
 -- exact ground trace. No client-supplied target is ever authoritative.
 local pad=Vector(76,76,76)
