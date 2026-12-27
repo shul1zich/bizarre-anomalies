@@ -7,49 +7,79 @@ function A.Look(forward,n)
     a:Normalize()
     return a
 end
-local function pose(p,n,velocity)
+local function heading(s,f,n)
+    -- Looking along gravity has no well-defined yaw. Retain the last
+    -- tangent instead of snapping to an arbitrary axis at the pole.
+    if math.abs(f:Dot(n))>.99999 and s.facing then f=s.facing end
+    s.facing=A.Flat(f,n)
+    return s.facing
+end
+local function pose(s,vel,n)
+    local p=s.p
+    s.poseAt=CurTime()
+    n=n or A.Up(s,s.poseAt)
     local f=p:EyeAngles():Forward()
-    local flat=A.Flat(f,n)
-    local v=A.Plane(velocity,n)
+    local flat=heading(s,f,n)
+    -- Some animation passes supply world-XY velocity. Recover vertical
+    -- movement when running up a wall.
+    if math.abs(n.z)<.999 and math.abs(vel.z)<.01 then
+        local actual=p:GetVelocity()
+        if math.abs(actual.z)>.01 then vel=actual end
+    end
+    local v=A.Plane(vel,n)
     local speed=v:Length()
-    local front=flat:Dot(v)
-    -- Native hold types and upper-body layers still own aim, fire and reload.
-    -- Use a common frame on both realms, including during server bone setup.
-    local ang=flat:AngleEx(n)
-    p:SetRenderAngles(ang)
-    p:SetPoseParameter('move_x',front/math.max(speed,1))
-    p:SetPoseParameter('move_y',-flat:Cross(n):Dot(v)/math.max(speed,1))
+    s.moving=speed>(s.moving and 3 or 6)
+    s.running=s.moving and speed>p:GetWalkSpeed()*(s.running and 1.01 or 1.08)
+    local blend=s.moving and 1/math.max(speed,1) or 0
+    p:SetRenderAngles(flat:AngleEx(n))
+    p:SetPoseParameter('move_x',flat:Dot(v)*blend)
+    p:SetPoseParameter('move_y',-flat:Cross(n):Dot(v)*blend)
     p:SetPoseParameter('aim_pitch',math.deg(math.asin(math.Clamp(f:Dot(n),-1,1))))
     p:SetPoseParameter('aim_yaw',0)
     return speed
 end
+local function orient(p,s,n)
+    -- HG's RunningAnim and NormAnimki can both return before our hooks
+    -- during a sprint. Preserve that sequence and rate, but still orient
+    -- the movement poses if neither hook ran for this simulation time.
+    if s.poseAt~=CurTime() then pose(s,p:GetVelocity(),n)
+    else p:SetRenderAngles(heading(s,p:EyeAngles():Forward(),n):AngleEx(n)) end
+end
+local function grounded(p,s)
+    local r=s.turn
+    return p:OnGround() or (r~=nil and not r.catch and not r.free)
+end
 hook.Add('CalcMainActivity',id,function(p,vel)
     local s=A.Oriented(p)
     if not s then return end
-    local speed=pose(p,A.Up(s,CurTime()),vel)
+    pose(s,vel)
+    local on=grounded(p,s)
     if CLIENT then
-        if s.wasGround==false and p:OnGround() then hook.Run('HandlePlayerLanding',p,vel,false) end
-        s.wasGround=p:OnGround()
+        if s.wasGround==false and on then hook.Run('HandlePlayerLanding',p,vel,false) end
+        s.wasGround=on
     end
-    if not p:OnGround() then return ACT_MP_JUMP,-1 end
-    if p:Crouching() then return speed>4 and ACT_MP_CROUCHWALK or ACT_MP_CROUCH_IDLE,-1 end
-    if speed<4 then return ACT_MP_STAND_IDLE,-1 end
-    return speed>p:GetWalkSpeed()*1.08 and ACT_MP_RUN or ACT_MP_WALK,-1
+    if not on then return ACT_MP_JUMP,-1 end
+    if p:Crouching() then return s.moving and ACT_MP_CROUCHWALK or ACT_MP_CROUCH_IDLE,-1 end
+    if not s.moving then return ACT_MP_STAND_IDLE,-1 end
+    return s.running and ACT_MP_RUN or ACT_MP_WALK,-1
 end)
 hook.Add('UpdateAnimation',id,function(p,vel,seqSpeed)
     local s=A.Oriented(p)
     if not s then return end
-    local speed=pose(p,A.Up(s,CurTime()),vel)
-    local rate=seqSpeed>1 and speed>3 and p:OnGround() and math.Clamp(speed/seqSpeed,.25,1.8) or 1
+    local speed=pose(s,vel)
+    local rate=1
+    if s.moving and grounded(p,s) then
+        if seqSpeed and seqSpeed>1 then s.seqSpeed=seqSpeed end
+        rate=math.Clamp(speed/math.max(1,s.seqSpeed or p:GetWalkSpeed()),.25,1.8)
+    else s.seqSpeed=nil end
     p:SetPlaybackRate(rate)
     return true
 end)
--- UpdateAnimation may reset Player render angles. Reassert on the actual
--- movement/render path. No replacement model, detached arms or dummy gun.
+-- Source resets render angles after animation. Reassert orientation only,
+-- leaving HG's TPIK and native weapon layers intact.
 hook.Add('PlayerPostThink',id,function(p)
     local s=A.Oriented(p)
-    if not s then return end
-    pose(p,A.Up(s,CurTime()),p:GetVelocity())
+    if s then orient(p,s,A.Up(s,CurTime())) end
 end)
 hook.Add('StartCommand',id,function(p,cmd)
     local s=A.Active(p)
@@ -66,8 +96,7 @@ if CLIENT then
         local p=LocalPlayer()
         local s=A.Oriented(p)
         if not s then return end
-        pose(p,A.Up(s,CurTime()),p:GetVelocity())
-        p:InvalidateBoneCache()
+        orient(p,s,A.Up(s,CurTime()))
     end)
     hook.Add('PrePlayerDraw',id,function(p)
         local s=A.Oriented(p)
@@ -79,6 +108,6 @@ if CLIENT then
             end
             A.Hull(s,n,p:Crouching())
         end
-        p:SetRenderAngles(A.Flat(p:EyeAngles():Forward(),n):AngleEx(n))
+        orient(p,s,n)
     end)
 end

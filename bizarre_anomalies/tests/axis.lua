@@ -63,7 +63,7 @@ local function cv() return {GetFloat=function() return 600 end,GetInt=function()
 GetConVar=cv; CreateClientConVar=cv
 engine={TickInterval=function() return dt end}
 local world={valid=true}
-IN_SPEED=512;KEY_O=25;KEY_LAST=159
+IN_SPEED=512;KEY_H=18;KEY_O=25;KEY_LAST=159
 game={GetWorld=function() return world end}
 physenv={GetGravity=function() return -Z*600 end}
 hg={GetUpPos=function() return 123 end}
@@ -106,12 +106,13 @@ net={Receive=function(n,f) rx[n]=f end,Start=start,WriteBool=write,WriteFloat=wr
     ReadVector=read,ReadNormal=read,ReadEntity=read,Broadcast=send,Send=send,SendToServer=send,SendOmit=function() packets.other=buf end}
 function RecipientFilter() return {AddPVS=noop,AddPAS=noop,AddPlayer=noop} end
 IN_FORWARD=16;IN_BACK=32;IN_MOVELEFT=64;IN_MOVERIGHT=128
-FL_DUCKING=1; FL_ONGROUND=2; IN_DUCK=4; IN_JUMP=8; MOVETYPE_WALK=2; MOVETYPE_VPHYSICS=6
+FL_DUCKING=1; FL_ONGROUND=2; IN_DUCK=4; IN_JUMP=8; MOVETYPE_NOCLIP=8;MOVETYPE_LADDER=9;MOVETYPE_WALK=2; MOVETYPE_VPHYSICS=6
 local P={IsPlayer=yes,InVehicle=no,IsFrozen=no,GetGravity=function() return 1 end,
     WaterLevel=function() return 0 end,GetMoveType=function() return MOVETYPE_WALK end,SetRenderAngles=noop,
     GetWalkSpeed=function() return 130 end,GetMaxSpeed=function() return 175 end,GetRunSpeed=function() return 230 end,
     SetGroundEntity=noop,GetJumpPower=function() return 200 end,GetStepSize=function() return 18 end,EmitSound=noop,
     SetCollisionBounds=noop,SetPoseParameter=noop,SetPlaybackRate=noop,IsBot=no}
+function P:KeyDown() return false end
 function P:Alive() return self.live end
 function P:GetHull() return self.lo,self.hi end
 function P:GetHullDuck() return self.dl,self.dh end
@@ -278,6 +279,21 @@ if os.getenv('BZ_AXIS_STRESS')=='1' then
         end
     end
     print('OFF AXIS: '..samples..' tube combinations')
+    -- Ten minutes without resetting orientation, counters or the clock.
+    dt=1/66
+    tunnel(156,24)
+    local runner=spawn(); runner.pos=Z
+    A.Apply(runner); intent(runner); moving(IN_FORWARD,180)
+    local st=A.owners[runner]
+    local base=traces
+    for i=1,39600 do
+        drive(runner,st,Y)
+        assert(st.active and not st.lastStop,'continuous session stopped at '..i)
+    end
+    local count=traces-base
+    check(st.transitions>2000 and st.steps>800 and count<396000,'long session stalled or exceeded trace budget')
+    print(('OFF AXIS: 600 s, %d transitions, %d steps, %.2f traces/tick'):format(st.transitions,st.steps,count/39600))
+    A.Remove(runner)
 end
 dt=1/66
 room();moving()
@@ -317,6 +333,13 @@ check(run('CalcMainActivity',p,Z*95)==ACT_MP_WALK and close(pose.move_x,1),'wall
 check(run('CalcMainActivity',p,Z*190)==ACT_MP_RUN and p.render:Up():Dot(-X)>.99)
 run('UpdateAnimation',p,Z*190,160)
 check(close(p.playback,190/160),'wall run cycle')
+p.vel=Z*190
+run('UpdateAnimation',p,zero,0)
+check(close(p.playback,190/160) and close(pose.move_x,1),'lost vertical speed')
+p.vel=zero
+check(run('CalcMainActivity',p,Z*136)==ACT_MP_RUN,'run hysteresis')
+check(run('CalcMainActivity',p,Z*125)==ACT_MP_WALK,'stop running')
+check(run('CalcMainActivity',p,Z*136)==ACT_MP_WALK,'walk hysteresis')
 check(close(p.hi.x,0) and close(p.lo.x,-72) and close(p.eye.x,-64))
 mv.face=Z;mv.forward=120
 local z0=p.pos.z
@@ -456,6 +479,11 @@ check(get and close(get.x,139.75),'local getup')
 run('Fake Up',p);p.FakeRagdoll=nil
 OverrideSpawn=true;run('PlayerSpawn',p);OverrideSpawn=nil
 check(hg.GetUpPos==getUp and A.owners[p]==s)
+p.GetMoveType=function() return MOVETYPE_NOCLIP end
+p.FakeRagdollOld=rag
+tick(p)
+check(s.active and s.up.x<-.999,'get-up noclip suppressed gravity')
+p.GetMoveType=nil;p.FakeRagdollOld=nil
 -- Unconscious ceiling ragdoll and a simulated get-up, without resurrection.
 place(p,-Z,170)
 for i=0,2 do parts[i].pos=p.pos+Z*(36+i) end
@@ -538,16 +566,22 @@ for _=1,49 do tick(p) end
 check(#paths==2 and paths[1]:find('WoodLeft') and paths[2]:find('WoodRight'),'step sequence')
 moving();for _=1,45 do tick(p) end
 check(#paths==2,'resting step')
+s.stride=100;mv.v=-X*200;A.Step(s,mv,dt)
+check(#paths==2,'normal velocity caused step')
+p.lastStepTime=now+1
+s.stride=100;mv.v=Y*75;A.Step(s,mv,dt)
+check(#paths==2,'ignored native step cooldown')
+p.lastStepTime=nil
 hook.Remove('PlayerFootstep','test');util.TraceLine=trace
 local fallback
 hook.Add('PlayerFootstep','test',function(_,_,_,path) fallback=path end)
 s.stride=100;mv.v=Y*75;mv.x=p.pos;A.Step(s,mv,dt)
 check(fallback and fallback:find('player/footsteps/'),'missing step script')
 hook.Remove('PlayerFootstep','test');A.Remove(p)
-local grant
+local grant,standby
 local function firstTurn()
     room()
-    local pl=spawn();A.Apply(pl);intent(pl)
+    local pl=spawn();A.Apply(pl);standby=packets.bz_axis_state;intent(pl)
     grant=packets.bz_axis_state
     local state=A.owners[pl]
     moving(IN_FORWARD,150)
@@ -567,22 +601,73 @@ mv[IN_JUMP]=true;tick(p);mv[IN_JUMP]=false
 check(not s.turn and not p:OnGround() and close(mv.jump:Dot(edgeNormal),200),'jump at a seam')
 A.Remove(p)
 p,s=firstTurn()
+s.turn.anchor={Hit=true,Entity={valid=false}}
+tick(p)
+check(s.active and not s.turn and s.event=='lost support' and not s.lastStop,'vanishing anchor')
+A.Remove(p)
+p,s=firstTurn()
 planes[3]={-X,-108}
 for _=1,8 do tick(p) end
-check(not s.active and s.reason=='interrupted','dynamic obstruction')
+check(s.active and not s.turn and s.event=='sweep obstructed','blocked turn lost ability')
+check(A.Fits(s,p.pos,s.up,s.duck),'blocked turn entered solid')
+planes[3]={-X,-10}
+p.vel=zero
+tick(p)
+check(not s.active and A.owners[p]==s and s.lastStop=='emergency: occupied hull','trapped hull recovery')
+room()
+p.pos=zero
+now=now+1;intent(p)
+check(s.active and not s.debug,'re-enable after emergency')
+p.GetMoveType=function() return MOVETYPE_NOCLIP end
+tick(p)
+check(not s.active and s.lastStop=='noclip','real noclip bypassed')
+p.GetMoveType=nil
+now=now+1;intent(p)
+p.WaterLevel=function() return 2 end
+tick(p)
+check(not s.active and s.lastStop=='submerged','water stop')
+p.WaterLevel=nil
+do
+    local oldPrint=print
+    local line
+    p.IsAdmin=no;p.PrintMessage=noop
+    cmd.bz_axis_debug(p,nil,{'1'})
+    check(not s.debug,'non-admin debug')
+    p.IsAdmin=yes
+    cmd.bz_axis_debug(p,nil,{'1'})
+    print=function(msg) line=msg end
+    now=now+1;intent(p)
+    check(s.debug and s.lastStop=='submerged','stop lost on activation')
+    BZ.Suppressed=yes
+    tick(p);BZ.Suppressed=no
+    print=oldPrint
+    check(not s.active and line:find('FINAL REQUIEM',1,true),'missing stop log')
+    cmd.bz_axis_debug(p,nil,{'0'})
+    check(not s.debug,'log still running')
+    p.IsAdmin=nil;p.PrintMessage=nil
+end
+A.Remove(p)
+check(A.Apply(p) and not A.owners[p].active and not A.owners[p].lastStop,'grant leaked old state')
 A.Remove(p)
 p,s=firstTurn()
 check(#packets.other<#packets.bz_axis_state,'private path leaked')
+local turnPacket=packets.bz_axis_state
+rx.bz_axis_verify(0,p)
+local forced=packets.bz_axis_state
+packets.bz_axis_state=turnPacket
 local server=A.owners
 A.owners={}
 SERVER=false;CLIENT=true
 local key,binding=false,nil
-local custom=KEY_O
+local custom=KEY_H
+local saved={}
+cookie={GetString=function(k) return saved[k] end,Set=function(k,v) saved[k]=v end}
 CreateClientConVar=function(name,default,save)
     assert(name=='bz_axis_key' and default==tostring(KEY_O) and save)
-    return {GetInt=function() return custom end}
+    return {GetString=function() return tostring(custom) end,SetInt=function(_,x) custom=x end}
 end
-input={GetKeyName=function() return custom==KEY_O and 'o' or 'h' end,IsKeyDown=function() return key end,
+input={GetKeyName=function(k) return k==KEY_O and 'o' or 'h' end,
+    GetKeyCode=function(x) return ({h=KEY_H,o=KEY_O})[x] or 0 end,IsKeyDown=function() return key end,
     LookupKeyBinding=function() return binding end}
 chat={AddText=noop}
 gui={IsGameUIVisible=no,IsConsoleVisible=no};vgui={CursorVisible=no,GetKeyboardFocus=no}
@@ -591,12 +676,13 @@ function Color(r,g,b,a) return {r=r,g=g,b=b,a=a or 255} end
 BZ.L=function(k) return k end
 LocalPlayer=function() return p end;GetViewEntity=LocalPlayer
 function EyeAngles() return p:EyeAngles() end
+include('bizarre/axis/sh_body.lua')
 include('bizarre/cl_axis.lua')
 packets.grab=packets.bz_axis_state;packets.bz_axis_state=grant;play('bz_axis_state',p);packets.bz_axis_state=packets.grab
 play('bz_axis_state',p)
 local client=A.owners[p]
 check(client.turn and client.turn.to:Distance(s.turn.to)<.001)
-check(A.Key()=='O' and A.ClaimsKey(KEY_O))
+check(custom==KEY_O and A.Key()=='O' and A.ClaimsKey(KEY_O),'old H migration')
 local r=s.turn
 for i=0,20 do
     local t=r.start+i*r.duration/20
@@ -613,6 +699,8 @@ check(client.up.x<-.999 and not client.turn,'finish prediction')
 check(replay():Distance(one)<.001,'repeat prediction')
 play('bz_axis_state',p)
 check(not client.turn and client.up.x<-.999,'late acknowledgment rewound camera')
+packets.bz_axis_state=forced;play('bz_axis_state',p)
+check(client.turn and not client.history and client.turn.origin,'ignored explicit server resync')
 -- Full feedback from the actual client camera into Move. No test
 -- helper rotates the heading at the four seams.
 A.Forget(client);client.camera=Z;client.up=Z;client.turn=nil
@@ -662,12 +750,41 @@ local bones={[5]=1,[7]=1,[12]=1}
 function P:GetBoneMatrix(i) return {scale=bones[i]} end
 function P:SetBoneMatrix(i,m) bones[i]=m.scale end
 run('CoolPostDrawAppearance',p,p)
-check(bones[5]<.01 and bones[7]<.01 and bones[12]==1,'first person mask')
+check(bones[5]==1 and bones[7]==1 and bones[12]==1,'rescaled native TPIK pose')
 run('PostDrawAppearance',p,p)
 check(bones[5]==1 and bones[7]==1,'mask leaked')
 origin=origin+X*50
 run('CoolPostDrawAppearance',p,p)
 check(bones[5]==1,'third person mask')
+do
+    local oldpos,oldeye,normal=p.pos,p.eye,client.up
+    client.up=-X;p.pos=X*139.75+Z*70;p.eye=-X*64;p.aim=Z
+    local down={origin=p:EyePos(),angles=ang((X+Z*.02):GetNormalized(),-X),fov=90}
+    run('PostHGCalcView',p,down)
+    local first=down.origin
+    run('PostPostHGCalcView',p,down)
+    check(close(first.z,76) and first:Distance(down.origin)<.001,'downward view offset compounded')
+    p.KeyDown=yes;down.origin=p:EyePos()
+    run('PostHGCalcView',p,down)
+    check(close(down.origin.z,70),'ADS offset')
+    p.KeyDown=nil;p.pos=oldpos;p.eye=oldeye;client.up=normal
+end
+do
+    local observer=spawn()
+    local remote=A.New(observer)
+    remote.active=true
+    A.owners[observer]=remote
+    for _,normal in ipairs({Z,-X,-Z,n}) do
+        remote.up=normal
+        observer.aim=Y
+        run('PrePlayerDraw',observer)
+        check(observer.render:Up():Dot(normal)>.999,'remote pose')
+        run('CoolPostDrawAppearance',observer,observer)
+        check(bones[5]==1 and bones[7]==1 and bones[12]==1,'remote skeleton changed')
+    end
+    run('EntityRemoved',observer)
+    check(not A.owners[observer] and A.owners[p]==client,'observer cleanup')
+end
 local drawCalls=0
 local function drawn() drawCalls=drawCalls+1 end
 render={SetColorMaterial=noop,DrawQuad=drawn,DrawLine=drawn,SetMaterial=noop,DrawSprite=drawn}
@@ -691,7 +808,22 @@ frame(true,0);check(packets.bz_axis_intent,'toggle on press')
 packets.bz_axis_intent=nil
 frame(true,.42);frame(false,.06);check(not packets.bz_axis_intent,'toggle repeated while held')
 binding='other_action';frame(true,.1);frame(false,.1)
-check(not packets.bz_axis_intent,'existing bind')
+check(packets.bz_axis_intent and binding=='other_action','vetoed external bind')
+packets.bz_axis_intent=nil
+binding=' BZ_AXIS_TOGGLE; echo OK'
+key=true;cmd.bz_axis_toggle()
+check(packets.bz_axis_intent,'command missed')
+packets.bz_axis_intent=nil
+frame(true,.3);frame(false,.1)
+check(not packets.bz_axis_intent,'duplicate keyboard intent')
+frame(true,.2);packets.bz_axis_intent=nil;cmd.bz_axis_toggle()
+check(not packets.bz_axis_intent,'duplicate command')
+frame(false,.1);vgui.GetKeyboardFocus=function() return {valid=true,GetCaretPos=yes,GetText=yes} end
+frame(true,.2);vgui.GetKeyboardFocus=no;frame(true,.2);frame(false,.2)
+check(not packets.bz_axis_intent,'typing toggled')
+custom='KEY_H';check(A.Key()=='H','symbolic code')
+custom='o';check(A.Key()=='O','key name')
+custom=0;check(A.Key()=='O','invalid fallback')
 binding=nil;custom=18;check(A.Key()=='H' and not A.ClaimsKey(KEY_O),'custom key')
 frame(true,.2);check(packets.bz_axis_intent,'toggle custom key')
 -- Execute both localized HUD layouts. These assertions check geometry
@@ -700,7 +832,13 @@ local width,height,captions=0,0,{}
 ScrH=function() return height end;ScrW=function() return width end
 local function point(x,y) assert(x>=0 and x<=width and y>=0 and y<=height,'HUD outside screen') end
 surface={GetAlphaMultiplier=function() return 1 end,SetAlphaMultiplier=noop,CreateFont=noop,SetDrawColor=noop,DrawPoly=function(verts)
-    for _,v in ipairs(verts) do point(v.x,v.y) end
+    for _,v in ipairs(verts) do
+        point(v.x,v.y)
+        if v.u then
+            assert(v.u>=0 and v.u<=1 and v.v>=0 and v.v<=1,'FX UV outside screen')
+            assert(math.max(math.abs(v.x/width-.5),math.abs(v.y/height-.5))>.31,'distorted reticle')
+        end
+    end
 end,DrawLine=function(x,y,u,v) point(x,y);point(u,v) end}
 draw={NoTexture=noop}
 TEXT_ALIGN_RIGHT=2;TEXT_ALIGN_LEFT=0;TEXT_ALIGN_CENTER=1
@@ -712,6 +850,16 @@ for _,lang in ipairs({'en','ru'}) do
     BZ.L=function(key) return assert(words[key]) end
     for _,res in ipairs({{800,600},{1280,720},{1920,1080},{3440,1440}}) do
         width,height=res[1],res[2];run('OnScreenSizeChanged')
+        client.active=false;client.up=Z
+        run('HUDPaint')
+        check(captions[words['axis.standby']] and captions['H  '..words['axis.activate']],'missing standby hint')
+        client.active=true;p:RemoveFlags(FL_ONGROUND);run('HUDPaint')
+        check(captions[words['axis.air']],'no airborne HUD')
+        client.turn=A.Turn(Z,-X,X,now)
+        now=now+client.turn.duration/2
+        run('HUDPaint')
+        check(captions[words['axis.shift']] and close(client.degrees,45),'transition failed')
+        client.turn=nil
         for _,normal in ipairs({Z,-X,-Z,n}) do
             client.up=normal;p:AddFlags(FL_ONGROUND);run('HUDPaint')
         end
@@ -721,6 +869,44 @@ for _,lang in ipairs({'en','ru'}) do
         end
         captions={}
     end
+end
+do
+    local samples,tones=0,0
+    p.EmitSound=function() tones=tones+1 end
+    render.UpdateScreenEffectTexture=function() samples=samples+1 end
+    render.GetScreenEffectTexture=function() return {GetName=function() return 'screen' end} end
+    CreateMaterial=Material
+    surface.SetMaterial=noop
+    p.aim=X;client.up=Z
+    packets.bz_axis_effect={p,4};play('bz_axis_effect',p)
+    now=now+.2;run('HUDPaint')
+    check(samples==1 and tones==1 and client.pulse.gain==1,'activation pulse')
+    now=now+.23;run('HUDPaint')
+    check(not client.pulse and samples==1,'persistent screen filter')
+    now=now+.3
+    packets.bz_axis_effect={p,1,origin,Z,12,now}
+    play('bz_axis_effect',p)
+    check(not client.pulse,'curve re-triggered pulse')
+    packets.bz_axis_effect[5]=90;play('bz_axis_effect',p)
+    local first=client.pulse
+    now=now+.1;play('bz_axis_effect',p)
+    check(client.pulse==first and first.gain<.3,'repeated/big corner pulse')
+    packets.bz_axis_state=standby;play('bz_axis_state',p)
+    check(not client.active and not client.pulse and not hooks.Think['BZ.Axis.FX'],'standby cleanup')
+    for _=1,40 do run('HUDPaint') end
+    check(math.abs(client.bank)<.01 and client.light<.01 and client.degrees<.01,'compass never settled')
+    packets.bz_axis_state={p,false};play('bz_axis_state',p)
+    check(not A.owners[p] and not hooks.Think['BZ.Axis'],'client grant leaked')
+    packets.bz_axis_state=standby;play('bz_axis_state',p)
+    check(A.Key()=='H','remigrated chosen H')
+    saved={};binding=' BZ_AXIS_TOGGLE; echo OK'
+    A.Reset();play('bz_axis_state',p)
+    check(A.Key()=='H','explicit H command lost')
+    saved={};binding='other_action';custom=KEY_H+1
+    A.Reset();play('bz_axis_state',p)
+    check(custom==KEY_H+1 and A.ClaimsKey(custom),'overwrote custom key')
+    packets.bz_axis_intent=nil;key=false;cmd.bz_axis_toggle()
+    check(packets.bz_axis_intent,'direct console command blocked')
 end
 A.Reset()
 check(not next(A.owners))
@@ -740,6 +926,8 @@ contract(z,'/lua/homigrad/fake/sv_tier_0.lua',{'function hg.GetUpPos(', 'hg.GetU
     'hook_Run("Fake Up", ply, ragdoll)','hook_Run("Fake", ply, ragdoll','hook_Run("Ragdoll_Create", ply, ragdoll)',
     'OverrideSpawn = true','vector_up * 36'})
 contract(z,'/lua/homigrad/movement/sh_footsteps.lua',{'hook.Add("PlayerFootstep", "CustomFootstep2sad"', 'ply.lastStepTime', 'HG_PlayerFootstep_Notify','"zcitysnd/"..sound','EmitSound(snd, pos'})
+contract(z,'/lua/homigrad/fake/sh_render.lua',{'ent:SetupBones()', 'hg.MainTPIKFunction(ent, ply, wep)', 'mat:SetScale(wawanted)'})
+contract(z,'/lua/homigrad/movement/sh_anims.lua',{'"NormAnimki"','"RunningAnim"'})
 contract(z,'/lua/homigrad/sh_utility.lua',{'hook_Run("CoolPostDrawAppearance", ent, self)','ent:DrawModel()', 'hook_Run("PostDrawAppearance", ent, self)'})
 contract(z,'/lua/homigrad/movement/sh_inertia.lua',{'mv:SetMaxSpeed(inertia_len)','mv:SetForwardSpeed(', 'ply:SetJumpPower('})
 contract(z,'/lua/homigrad/organism/tier_1/modules/sv_stamina.lua',{'move:GetFinalJumpVelocity()', 'owner:OnGround()'})

@@ -61,7 +61,7 @@ local function effect(s,kind,x,n,value)
     else net.Send(s.p) end
 end
 function A.Contact(s,r)
-    if r.catch or r.angle<8 or CurTime()<(s.dustAt or 0) then return end
+    if r.catch or r.curve or r.angle<8 or CurTime()<(s.dustAt or 0) then return end
     s.dustAt=CurTime()+.15
     local _,offset=A.Box(s,r.from,r.duck)
     effect(s,1,r.origin-offset,r.from,r.angle)
@@ -80,6 +80,16 @@ function A.Land(s,pos,n,speed)
             d:SetAttacker(game.GetWorld()); d:SetInflictor(game.GetWorld()); d:SetDamagePosition(pos)
             p:TakeDamageInfo(d)
         end
+    end
+end
+-- Event-only diagnostics. Preserve the last stop across activations,
+-- independently of motion prediction's transient rejection reason.
+function A.Record(s,reason,stopped)
+    s.event=reason
+    if stopped then s.lastStop=reason end
+    if s.debug then
+        print(('[OFF AXIS %.3f] %s #%d %s | normal=%s'):format(
+            CurTime(),tostring(s.p),s.grant,reason,tostring(A.Up(s,CurTime()))))
     end
 end
 local function clear(s,mv,n)
@@ -108,15 +118,17 @@ local function clear(s,mv,n)
     A.Forget(s)
     s.up=vector_up; s.active=false; s.turn=nil; s.paused=nil
 end
-function A.Abort(s,mv,n)
+function A.Abort(s,mv,n,reason)
+    A.Record(s,'emergency: '..reason,true)
     -- A door, prop or other player entered a previously clear path.
     clear(s,mv,n)
     mv:SetVelocity(A.Limit(mv:GetVelocity(),s.p:GetRunSpeed()))
-    s.reason='interrupted'
+    s.reason=reason
     A.Sync(s); effect(s,0)
 end
-function A.World(s)
+function A.World(s,reason)
     if not s.active then return end
+    A.Record(s,reason or 'toggle off',true)
     local p=s.p
     if IsValid(p.FakeRagdoll) or s.paused or p:InVehicle() or A.Up(s,CurTime()).z>.99999 then
         clear(s)
@@ -138,6 +150,7 @@ net.Receive('bz_axis_verify',function(_,p)
     local s=A.owners[p]
     if not s or CurTime()<(s.checkAt or 0) then return end
     s.checkAt=CurTime()+.5
+    A.Record(s,'prediction resync')
     A.Sync(s,p)
 end)
 net.Receive('bz_axis_intent',function(_,p)
@@ -153,27 +166,41 @@ net.Receive('bz_axis_intent',function(_,p)
     if p:GetMoveType()~=MOVETYPE_WALK or IsValid(p.FakeRagdoll) or IsValid(p.FakeRagdollOld)
         or p:WaterLevel()>=2 or p:IsFrozen() or BZ.Suppressed(p) or busy(p)
         or not BZ.Schultz.Control(p,t) then
-        s.reason='control'; effect(s,0)
+        s.reason='control'; A.Record(s,'activation blocked'); effect(s,0)
         return
     end
     A.Forget(s)
     for k,v in pairs(A.New(p)) do s[k]=v end
     s.active=true; s.duck=p:Crouching(); s.floor=p:OnGround() and game.GetWorld() or nil
     s.birth=true; A.Sync(s); s.birth=nil
+    A.Record(s,'toggle on')
     effect(s,4)
 end)
+local function stopReason(p,frozen)
+    if BZ.Suppressed(p) then return 'FINAL REQUIEM' end
+    if p:InVehicle() then return 'vehicle' end
+    if frozen or IsValid(p.FakeRagdoll) then return end
+    local mode=p:GetMoveType()
+    if mode==MOVETYPE_NOCLIP then
+        -- hg.SetFreemove uses a temporary noclip hull while getting up.
+        if OverrideSpawn or IsValid(p.FakeRagdollOld) or IsValid(p.OldRagdoll) then return end
+        return 'noclip'
+    end
+    if mode==MOVETYPE_LADDER then return 'ladder' end
+    if p:WaterLevel()>=2 then return 'submerged' end
+end
 local serial=0
 local function tick()
     for p,s in pairs(A.owners) do
         if not IsValid(p) or not p:Alive() then
-            A.Remove(p)
+            A.Remove(p,IsValid(p) and 'death (tick)' or 'invalid owner')
         elseif s.active then
             local frozen=busy(p) or (not IsValid(p.FakeRagdoll) and p:IsFrozen())
-            if BZ.Suppressed(p) or p:InVehicle() or (not IsValid(p.FakeRagdoll) and not frozen
-                and (p:WaterLevel()>=2 or p:GetMoveType()==MOVETYPE_NOCLIP or p:GetMoveType()==MOVETYPE_LADDER)) then
-                A.Suppress(p)
+            local reason=stopReason(p,frozen)
+            if reason then
+                A.Suppress(p,reason)
             elseif frozen then
-                if not s.paused then s.paused=CurTime(); A.Sync(s) end
+                if not s.paused then s.paused=CurTime(); A.Record(s,'paused'); A.Sync(s) end
             else
                 if s.paused then
                     if s.turn then
@@ -181,7 +208,7 @@ local function tick()
                         s.turn.start=s.turn.start+elapsed
                         if s.turn.hold then s.turn.hold=s.turn.hold+elapsed end
                     end
-                    s.paused=nil; A.Sync(s)
+                    s.paused=nil; A.Record(s,'resumed'); A.Sync(s)
                 end
                 A.RagTick(s)
             end
@@ -194,28 +221,34 @@ function A.Apply(p)
     local s=A.New(p)
     serial=serial+1; s.grant=serial
     A.owners[p]=s
+    A.Record(s,'granted')
     BZ.SetAnomalyActive(p,'off_axis',true)
     s.birth=true; A.Sync(s); s.birth=nil
     return true
 end
-function A.Suppress(p)
+function A.Suppress(p,reason)
     local s=A.owners[p]
-    if s and s.active then clear(s); A.Sync(s) end
+    if s and s.active then
+        A.Record(s,reason or (BZ.Suppressed(p) and 'FINAL REQUIEM' or 'suppressed'),true)
+        clear(s); A.Sync(s)
+    end
 end
-function A.Remove(p)
+function A.Remove(p,reason)
     local s=A.owners[p]
     if not s then return false end
+    A.Record(s,type(reason)=='string' and reason or 'removed',true)
     clear(s); s.removed=true; A.owners[p]=nil
     BZ.SetAnomalyActive(p,'off_axis',false)
     A.Sync(s)
     if not next(A.owners) then hook.Remove('Tick',id) end
     return true
 end
-function A.Reset()
-    for p in pairs(A.owners) do A.Remove(p) end
+local function reset(reason)
+    for p in pairs(A.owners) do A.Remove(p,reason or 'reload') end
     pending={}
     hook.Remove('SetupMove',id..'.join')
 end
+A.Reset=reset
 -- MANDOM stores hulls. Only resume a frame belonging to this exact grant.
 function A.Snapshot(p,q)
     local s=A.owners[p]
@@ -227,6 +260,7 @@ function A.Rewind(p,q)
     local s=A.owners[p]
     if not q.axis then
         if s and s.active then
+            A.Record(s,'MANDOM inactive frame',true)
             A.Untrack(s); A.Restore(s,q.ducking); A.Forget(s)
             s.active=false; s.turn=nil; s.up=vector_up
             A.Sync(s)
@@ -242,12 +276,13 @@ function A.Rewind(p,q)
     end
     A.Forget(s)
     s.active=true; s.turn=nil; s.up=q.axis.normal
+    A.Record(s,'MANDOM active frame')
     s.hull=nil
     if not q.rag then A.Hull(s,s.up,q.ducking) end
     A.Sync(s)
 end
 hook.Add('PlayerSpawn',id,function(p)
-    if not OverrideSpawn then A.Remove(p) end
+    if not OverrideSpawn then A.Remove(p,'PlayerSpawn') end
 end)
 hook.Add('PlayerInitialSpawn',id,function(p)
     if not next(A.owners) then return end
@@ -264,9 +299,9 @@ hook.Add('PlayerDisconnected',id..'.join',function(p)
     if not next(pending) then hook.Remove('SetupMove',id..'.join') end
 end)
 for _,v in ipairs({'PlayerDeath','PlayerSilentDeath','PlayerDisconnected'}) do
-    hook.Add(v,id,function(p) A.Remove(p) end)
+    hook.Add(v,id,function(p) A.Remove(p,v) end)
 end
 for _,v in ipairs({'PreCleanupMap','PostCleanupMap','ShutDown','OnReloaded','ZB_EndRound','ZB_PreRoundStart'}) do
-    hook.Add(v,id,A.Reset)
+    hook.Add(v,id,function() reset(v) end)
 end
 include('bizarre/axis/sv_admin.lua')

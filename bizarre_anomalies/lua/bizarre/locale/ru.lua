@@ -1,7 +1,7 @@
 -- Client-facing BZR copy. Keep IDs and format arguments aligned across languages.
 local text={
-    ['help.off_axis']="GRAVITY WALK · Нажмите O, чтобы включить или выключить личную гравитацию. Двигайтесь вдоль стен и потолков, повороты автоматические. Прыжком можно сменить стену.",
-    ['settings.bz_axis_key']="Клавиша GRAVITY WALK (код KEY_).",
+    ['help.off_axis']="GRAVITY WALK · Нажмите клавишу на компасе (по умолчанию O), чтобы включить или выключить личную гравитацию. Двигайтесь вдоль стен и потолков, повороты автоматические. Прыжком можно сменить стену.",
+    ['settings.bz_axis_key']="Клавиша GRAVITY WALK (буква или код KEY_).",
     ['axis.ground']="Пол",
     ['axis.wall']="Стена",
     ['axis.slope']="Наклон",
@@ -12,7 +12,8 @@ local text={
     ['axis.rag']="Рэгдолл",
     ['axis.toggle']="Выключить",
     ['axis.auto']="Автопереход",
-    ['axis.bind']="Клавиша занята. Укажите свободный код в bz_axis_key или используйте bz_axis_toggle.",
+    ['axis.standby']="Ожидание",
+    ['axis.activate']="Включить",
     ['axis.rage']="У OFF AXIS и BLOOD RAGE одна клавиша. Выберите другую клавишу в bz_rage_key для BLOOD RAGE.",
     ['admin.all']="Все двери · 100%",
     ['admin.applied']="Эффект применён.",

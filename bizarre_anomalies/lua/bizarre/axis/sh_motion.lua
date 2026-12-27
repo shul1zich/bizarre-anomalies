@@ -55,6 +55,7 @@ function A.Restore(s,duck)
         p:SetCurrentViewOffset(p:Crouching() and s.lowEye or s.eye)
         if s.floor then ground(s,nil) end
     end
+    s.facing=nil; s.poseAt=nil; s.moving=nil; s.running=nil; s.seqSpeed=nil
     s.hull=nil; s.duck=nil; s.floor=nil; s.bounds=nil; s.minimum=nil; s.maximum=nil; s.wasGround=nil
 end
 -- Emergency exit and forced removals must not stand a world-Z hull through
@@ -170,9 +171,22 @@ local function start(s,r)
         s.verify=s.verify or CurTime()+.65
     end
 end
-local function interrupt(s,mv,n)
+local function interrupt(s,mv,n,reason)
+    local r=s.turn
+    -- A blocked next swept box doesn't imply the current hull is trapped.
+    -- Keep the last simulated pose and let the next Move find support.
+    if r and not r.free and A.Fits(s,mv:GetOrigin(),n,r.duck) then
+        s.up=n; s.turn=nil; s.retry=CurTime()+.1; s.reason=reason
+        A.Hull(s,n,r.duck)
+        ground(s,nil)
+        if SERVER then
+            A.Record(s,reason)
+            A.Sync(s)
+        elseif IsFirstTimePredicted() then s.verify=s.verify or CurTime()+.65 end
+        return
+    end
     if SERVER then
-        A.Abort(s,mv,n)
+        A.Abort(s,mv,n,reason)
     elseif s.turn and CurTime()>=s.turn.start+s.turn.duration then
         -- A late snapshot may arrive after Source corrected the position.
         -- Never pin the client in a finished transfer or pull it backwards.
@@ -212,6 +226,7 @@ local function transfer(s,mv,t,dt)
     if SERVER and r.anchor and not A.Stable(r.anchor) then
         s.up=A.Up(s,t-dt); s.turn=nil; s.reason='lost support'
         ground(s,nil)
+        A.Record(s,s.reason)
         A.Sync(s)
         return
     end
@@ -234,7 +249,7 @@ local function transfer(s,mv,t,dt)
     else
         nextPos=A.Path(s,r,t)
         if x:DistToSqr(nextPos)>(math.max(24,dt*1200))^2 then
-            return interrupt(s,mv,before)
+            return interrupt(s,mv,before,'path displacement')
         end
         if r.catch then
             v=r.drift
@@ -244,7 +259,7 @@ local function transfer(s,mv,t,dt)
     end
     if not A.Sweep(s,x,nextPos,e,f) then
         if SERVER and impact and impact>65 then A.Land(s,x,vector_up,impact) end
-        if s.turn==r and not s.removed then interrupt(s,mv,before) end
+        if s.turn==r and not s.removed then interrupt(s,mv,before,'sweep obstructed') end
         return
     end
     local done=t>=r.start+r.duration
@@ -266,7 +281,7 @@ local function transfer(s,mv,t,dt)
         if r.free then
             A.Restore(s,r.duck)
             A.Forget(s); s.active=false
-            if SERVER then A.Sync(s) else s.fade=t; A.ClearView(s) end
+            if SERVER then A.Sync(s) else A.ClearView(s) end
         else
             s.previous=r.reverse and r.to or r.from
             s.depart=r.reverse and -r.forward or r.exit; s.untilTurn=t+.12
@@ -290,7 +305,7 @@ local function walk(s,mv,t,dt,fromEdge)
     if blocked then
         -- A closing door or moving solid may invalidate the current hull.
         -- Try ducking in place before the normal safe release path.
-        if duck or not A.Fits(s,pos,n,true) then return interrupt(s,mv,n) end
+        if duck or not A.Fits(s,pos,n,true) then return interrupt(s,mv,n,'occupied hull') end
         duck=true
         A.Hull(s,n,duck)
         e,c=A.Box(s,n,duck)
@@ -327,7 +342,7 @@ local function walk(s,mv,t,dt,fromEdge)
         x=feet
         v=A.Plane(v,n)
     end
-    if SERVER and util.IsInWorld and not util.IsInWorld(x) then return interrupt(s,mv,n) end
+    if SERVER and util.IsInWorld and not util.IsInWorld(x) then return interrupt(s,mv,n,'left world') end
     ground(s,ent)
     mv:SetOrigin(x-c)
     mv:SetVelocity(v)

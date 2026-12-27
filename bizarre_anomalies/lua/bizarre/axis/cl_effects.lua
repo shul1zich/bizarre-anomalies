@@ -71,41 +71,84 @@ local function update()
 end
 function A.ClearFX(p)
     fx[p]=nil
-    if p==LocalPlayer() then hook.Remove('RenderScreenspaceEffects',id) end
+    local s=A.owners[p]
+    if s then s.pulse=nil; s.nextPulse=nil end
     if not next(fx) then hook.Remove('Think',id) end
 end
 
--- Short, tapered directional marks at the edges only. The tiny radial
--- optical pulse never changes the centre point or the player's aim.
-local function awaken()
-    local born=CurTime()
-    hook.Add('RenderScreenspaceEffects',id,function()
-        local p=LocalPlayer()
-        local k=(CurTime()-born)/.34
-        if k>=1 or not A.Active(p) or not p:Alive() then
-            hook.Remove('RenderScreenspaceEffects',id)
-            return
+-- HG can render its own view without RenderScreenspaceEffects. Sample
+-- the scene once, at the beginning of the owner's existing HUD pass.
+-- Adjacent strips share UVs. The centre is left entirely untouched.
+local corners={{-1,-1},{1,-1},{1,1},{-1,1}}
+local rings,quads={},{}
+local function refract(w,h,amount,dx,dy)
+    render.UpdateScreenEffectTexture()
+    screen=screen or CreateMaterial('bz_axis_periphery','UnlitGeneric',{
+        ['$basetexture']=render.GetScreenEffectTexture():GetName(),['$ignorez']='1'})
+    surface.SetMaterial(screen)
+    surface.SetDrawColor(255,255,255,255)
+    local prior
+    for i=0,6 do
+        local ring=rings[i] or {}
+        rings[i]=ring
+        local u=i/6
+        local radius=.64+.36*u
+        local displacement=amount*A.Smooth(u)
+        for j,c in ipairs(corners) do
+            local v=ring[j] or {}
+            ring[j]=v
+            v.x=w*(.5+.5*c[1]*radius)
+            v.y=h*(.5+.5*c[2]*radius)
+            v.u=v.x/w+displacement*(dx*.38-c[1])/w
+            v.v=v.y/h+displacement*(dy*.38-c[2])/h
         end
-        local w,h=ScrW(),ScrH()
-        local pulse=math.sin(math.pi*k)^2
-        render.UpdateScreenEffectTexture()
-        screen=screen or CreateMaterial('bz_axis_lens','UnlitGeneric',{
-            ['$basetexture']=render.GetScreenEffectTexture():GetName(),['$ignorez']='1'})
-        render.SetMaterial(screen)
-        local zoom=1+.009*pulse
-        render.DrawScreenQuadEx(w*(1-zoom)*.5,h*(1-zoom)*.5,w*zoom,h*zoom)
-        cam.Start2D()
-        draw.NoTexture()
-        for dir=-1,1,2 do
-            for i=-3,3 do
-                local x=w*(.5+dir*(.41+.09*k-.008*(i%3)))
-                local y=h*(.5+i*(.113+.014*k))
-                surface.SetDrawColor(216,206,255,110*pulse*(.45+.16*math.abs(i)))
-                surface.DrawLine(x,y,x+dir*w*.033*pulse,y+i*h*.011*pulse)
+        if prior then
+            for j=1,4 do
+                local b=j%4+1
+                local idx=(i-1)*4+j
+                quads[idx]=quads[idx] or {ring[j],ring[b],prior[b],prior[j]}
+                surface.DrawPoly(quads[idx])
             end
         end
-        cam.End2D()
-    end)
+        prior=ring
+    end
+end
+local function pulse(s,strong)
+    local t=CurTime()
+    if not strong and t<(s.nextPulse or 0) then return end
+    s.pulse={start=t,duration=strong and .42 or .21,gain=strong and 1 or .24}
+    s.nextPulse=t+.62
+end
+function A.ScreenPulse(s,t,n)
+    local a=s.pulse
+    if not a then return 0,0 end
+    local k=math.Clamp((t-a.start)/a.duration,0,1)
+    if k>=1 or not A.Active(s.p) then s.pulse=nil; return 0,0 end
+    local power=math.sin(math.pi*k)^2*a.gain
+    local w,h=ScrW(),ScrH()
+    local eye=EyeAngles()
+    local dx,dy=-eye:Right():Dot(n),eye:Up():Dot(n)
+    local len=math.sqrt(dx*dx+dy*dy)
+    if len<.15 then dx,dy=0,1 else dx,dy=dx/len,dy/len end
+    refract(w,h,power*h*.012,dx,dy)
+    draw.NoTexture()
+    -- Both the stroke and its travel follow the projected gravity vector.
+    for sign=-1,1,2 do
+        for i=0,8 do
+            local pos=(i/8-.5)*.76
+            local depth=sign*(.39+.018*(i%3))
+            local shift=(k-.5)*.068
+            local vertical=math.abs(dy)>=math.abs(dx)
+            local x=w*(.5+(vertical and depth or pos))+h*dx*shift
+            local y=h*(.5+(vertical and pos or depth)+dy*shift)
+            local span=h*(.028+.013*(i%4))
+            surface.SetDrawColor(177,149,255,power*180)
+            surface.DrawLine(x,y,x+dx*span,y+dy*span)
+            surface.SetDrawColor(245,241,255,power*224)
+            surface.DrawLine(x,y,x+dx*span*.4,y+dy*span*.4)
+        end
+    end
+    return power,k
 end
 net.Receive('bz_axis_effect',function()
     local p=net.ReadEntity()
@@ -119,11 +162,15 @@ net.Receive('bz_axis_effect',function()
     end
     s.block=nil
     if kind==3 then A.ClearFX(p); A.Sound('reset'); return end
-    if kind==4 then A.Sound('shift'); awaken(); return end
+    if kind==4 then
+        if p==LocalPlayer() and s.active then A.Sound('shift'); pulse(s,true) end
+        return
+    end
     local pt,n,value,t=net.ReadVector(),net.ReadNormal(),net.ReadFloat(),net.ReadFloat()
     local shift=kind==1
     local gain=math.Clamp(shift and value/105 or value/540,.16,1)
     if not s.active or EyePos():DistToSqr(pt)>1800^2 then return end
+    if shift and value>=50 and p==LocalPlayer() then pulse(s,false) end
     local mat=util.TraceLine({start=pt+n*3,endpos=pt-n*4,filter=p}).MatType
     local shadeValue=mat==MAT_DIRT or mat==MAT_SAND
     local a={x=pt,n=n,at=t,span=shift and .27 or .36,shift=shift,

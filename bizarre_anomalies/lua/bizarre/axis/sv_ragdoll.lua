@@ -86,15 +86,17 @@ end)
 hook.Add('Fake',id,function(p,rag)
     local s=A.owners[p]
     if not s or s.exiting or not s.active or not IsValid(rag) then return end
-    if s.turn and s.turn.free then A.Suppress(p); return end
+    if s.turn and s.turn.free then A.Suppress(p,'ragdoll during release'); return end
     s.up=A.Up(s,CurTime()); s.turn=nil; A.Forget(s)
     track(s,rag)
+    A.Record(s,'Fake')
     A.Sync(s)
 end)
 hook.Add('Fake Up',id,function(p)
     local s=tracked[p]
     if not s then return end
     A.Untrack(s)
+    A.Record(s,'Fake Up')
     s.hull=nil; A.Hull(s,s.up,true)
     A.Sync(s)
 end)
@@ -108,6 +110,7 @@ function A.RagTick(s)
     if rag~=s.rag then
         s.up=A.Up(s,CurTime()); s.turn=nil; A.Forget(s)
         track(s,rag)
+        A.Record(s,'ragdoll recovered')
         A.Sync(s)
     end
     if not p:Alive() or BZ.Mandom.IsProtected(rag) then return end

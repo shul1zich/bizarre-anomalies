@@ -31,14 +31,17 @@ end
 -- Z-City, which owns material overrides, stealth, armour and leg pain.
 function A.Step(s,mv,dt)
     local p=s.p
-    if not s.floor or IsValid(p.FakeRagdoll) then s.stride=nil; return end
-    local speed=mv:GetVelocity():Length()
+    if not s.floor or s.paused or IsValid(p.FakeRagdoll) or s.turn and (s.turn.free or s.turn.catch or s.turn.hold) then
+        s.stride=nil
+        return
+    end
+    local n=A.Up(s,CurTime())
+    local speed=A.Plane(mv:GetVelocity(),n):Length()
     if speed<8 then s.stride=nil; return end
     local sprint=mv:KeyDown(IN_SPEED)
     local length=s.duck and 43 or sprint and 105 or 70
     s.stride=(s.stride or length*.55)+speed*dt
     if s.stride<length or (p.lastStepTime or 0)>CurTime() then return end
-    local n=A.Up(s,CurTime())
     local pos=mv:GetOrigin()
     local tr=util.TraceLine({start=pos+n*5,endpos=pos-n*7,filter=p,mask=MASK_PLAYERSOLID})
     if not tr.Hit or tr.StartSolid or tr.HitNormal:Dot(n)<.65 then return end

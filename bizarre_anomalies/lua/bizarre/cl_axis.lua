@@ -1,6 +1,29 @@
 local A=BZ.Axis
 local id='BZ.Axis'
-local con=CreateClientConVar('bz_axis_key',tostring(KEY_O),true,false,BZ.L('settings.bz_axis_key'),1,KEY_LAST)
+local con=CreateClientConVar('bz_axis_key',tostring(KEY_O),true,false,BZ.L('settings.bz_axis_key'))
+local lastKey,cachedCode
+local function keyCode()
+    local str=con:GetString()
+    if str==lastKey then return cachedCode end
+    lastKey=str
+    local raw=str:lower():match('^%s*(.-)%s*$')
+    local code=tonumber(raw) or input.GetKeyCode((raw:gsub('^key_','')))
+    cachedCode=code and code>=1 and code<=KEY_LAST and code%1==0 and code or KEY_O
+    return cachedCode
+end
+-- v0.20.0 archived numeric H. Respect an explicit Source command on H
+-- and any new remap, including choosing H again after this migration.
+local function migrate()
+    local name='bz_axis_key_v2'
+    if cookie.GetString(name)=='1' then return end
+    if tonumber(con:GetString())==KEY_H then
+        local bind=input.LookupKeyBinding(KEY_H)
+        if not (type(bind)=='string' and bind:lower():find('bz_axis_toggle',1,true)) then
+            con:SetInt(KEY_O)
+        end
+    end
+    cookie.Set(name,'1')
+end
 local function vec() return Vector(net.ReadFloat(),net.ReadFloat(),net.ReadFloat()) end
 local function drop(p)
     local s=A.owners[p]
@@ -15,17 +38,35 @@ local function drop(p)
     end
 end
 function A.Key()
-    return string.upper(input.GetKeyName(con:GetInt()) or 'O')
+    return string.upper(input.GetKeyName(keyCode()) or 'O')
 end
 function A.ClaimsKey(k)
-    return A.owners[LocalPlayer()]~=nil and k==con:GetInt()
+    return A.owners[LocalPlayer()]~=nil and k==keyCode()
 end
-local function toggle()
-    local p=LocalPlayer()
-    if not A.owners[p] or not p:Alive() or p:InVehicle() then return end
+local function blocked()
+    if gui.IsGameUIVisible() or gui.IsConsoleVisible() or vgui.CursorVisible() or not system.HasFocus() then return true end
+    if chat and chat.IsChatOpen and chat.IsChatOpen() then return true end
+    local z=hg and hg.chat
+    if IsValid(z) and z.GetActive and z:GetActive() then return true end
+    local f=vgui.GetKeyboardFocus()
+    return IsValid(f) and f.GetCaretPos and f.GetText and (not f.IsEditable or f:IsEditable())
+        and (not f.IsVisible or f:IsVisible())
+end
+local function request(s)
+    if not s.p:Alive() or s.p:InVehicle() then return end
     net.Start('bz_axis_intent'); net.SendToServer()
 end
-concommand.Add('bz_axis_toggle',toggle)
+-- The physical edge and a Source bind can arrive in either order. Latch
+-- the press in both paths. Never replace or execute other bindings.
+concommand.Add('bz_axis_toggle',function()
+    local s=A.owners[LocalPlayer()]
+    if not s then return end
+    if input.IsKeyDown(keyCode()) then
+        if s.key or blocked() then return end
+        s.key=true
+    end
+    request(s)
+end)
 local function inputFrame()
     local p=LocalPlayer()
     local s=A.owners[p]
@@ -35,19 +76,8 @@ local function inputFrame()
         s.verify=nil
     end
     if IsValid(p.FakeRagdoll) then s.camera=nil end
-    local k=con:GetInt()
-    local down=input.IsKeyDown(k)
-    if down and not s.key and p:Alive() and not p:InVehicle() and not gui.IsGameUIVisible()
-        and not gui.IsConsoleVisible() and not vgui.CursorVisible() and not IsValid(vgui.GetKeyboardFocus())
-        and not (chat and chat.IsChatOpen and chat.IsChatOpen()) and system.HasFocus()~=false then
-        local bind=input.LookupKeyBinding(k)
-        -- A console bind, if present, sends the command itself. Never bind,
-        -- unbind, or execute another player's command string here.
-        if not bind or bind=='' then toggle()
-        elseif bind~='bz_axis_toggle' and s.warnKey~=k then
-            chat.AddText(BZ.L('axis.bind')); s.warnKey=k
-        end
-    end
+    local down=input.IsKeyDown(keyCode())
+    if down and not s.key and not blocked() then request(s) end
     s.key=down
 end
 local function readTurn()
@@ -94,16 +124,16 @@ net.Receive('bz_axis_state',function()
     local active,paused,duck=net.ReadBool(),net.ReadBool(),net.ReadBool()
     local up=vec()
     if paused then paused=net.ReadFloat() end
-    if net.ReadBool() then
+    local full=net.ReadBool()
+    if full then
         s.lo=vec(); s.hi=vec(); s.dl=vec(); s.dh=vec(); s.eye=vec(); s.lowEye=vec()
         s.radius=math.max(1,math.abs(s.lo.x),math.abs(s.lo.y),s.hi.x,s.hi.y)
     end
     local r=readTurn()
     s.verify=nil
-    if p==LocalPlayer() and active and s.active and not paused and not s.paused and predicted(s,r) then return end
+    if p==LocalPlayer() and active and s.active and not paused and not s.paused and not full and predicted(s,r) then return end
     -- Do not replay a rejected path over a fresh server correction.
     A.Forget(s)
-    if p==LocalPlayer() and active~=(s.active==true) then s.fade=CurTime() end
     s.active=active; s.paused=paused or nil; s.duck=duck
     s.up=up; s.turn=r
     if not active then
@@ -115,8 +145,11 @@ net.Receive('bz_axis_state',function()
         if previous and not r then s.lastAxis=previous.axis end
     end
     if p==LocalPlayer() then
-        if s.key==nil then s.key=input.IsKeyDown(con:GetInt()) end
-        hook.Add('Think',id,inputFrame)
+        if s.key==nil then
+            migrate()
+            s.key=input.IsKeyDown(keyCode())
+            hook.Add('Think',id,inputFrame)
+        end
     end
 end)
 net.Receive('bz_axis_debug',function() A.debug=net.ReadBool() end)

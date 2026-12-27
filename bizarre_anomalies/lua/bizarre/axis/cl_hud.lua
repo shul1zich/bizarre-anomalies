@@ -53,14 +53,20 @@ local function needle(a,c,outline)
         poly(points,c)
     end
 end
--- Project world down onto the body plane, not the camera's pitch. At the
--- forward pole keep the previous bank direction and show depth with a pip.
+-- Project world down into the body frame. When facing straight along
+-- the slope, use the tilt magnitude on the last known side.
 local function bank(s,n,right)
     local horiz=-right.z
-    if math.abs(horiz)<.015 and math.abs(n.z)<.015 then return s.bank or math.pi*.5 end
-    return math.atan2(horiz,n.z)
+    local side=math.abs(horiz)<.025 and (s.bank and math.sin(s.bank)<0 and -1 or 1)
+        or (horiz<0 and -1 or 1)
+    local projected=math.atan2(math.abs(horiz),n.z)
+    if math.abs(horiz)<.2 then
+        local tilt=math.acos(math.Clamp(n.z,-1,1))
+        projected=tilt+(projected-tilt)*A.Smooth(math.abs(horiz)*5)
+    end
+    return side*projected
 end
-local function gauge(s,n,t,accent)
+local function gauge(s,n,t,accent,phase,power)
     poly(disc,inlay)
     for i,a in ipairs(disc) do
         local b,c=disc[i%72+1],marks[i]
@@ -68,6 +74,15 @@ local function gauge(s,n,t,accent)
         surface.DrawLine(a.x,a.y,b.x,b.y)
         surface.SetDrawColor((i-1)%6==0 and milk or tick)
         surface.DrawLine(a.x,a.y,c.x,c.y)
+    end
+    if power>0 then
+        -- A single travelling highlight on the existing rim.
+        local head=math.floor(phase*72)
+        for i=0,11 do
+            local a,b=disc[(head-i)%72+1],disc[(head-i+1)%72+1]
+            surface.SetDrawColor(229,219,255,power*(250-20*i))
+            surface.DrawLine(a.x,a.y,b.x,b.y)
+        end
     end
     local f=A.Flat(EyeAngles():Forward(),n)
     local right=f:Cross(n)
@@ -87,14 +102,15 @@ local function gauge(s,n,t,accent)
     if math.abs(f.z)>.1 then dot(57,55+f.z*19,1.8,light) end
     local r=s.turn
     if r then
-        local left=1-A.Phase(r,t)
+        local left=(r.reverse and 0 or 1)-A.Phase(r,s.paused or t)
         local nextRight=A.Rotate(right,r.axis,math.rad(r.angle)*left)
-        needle(bank(s,r.to,nextRight),ghost,true)
+        needle(bank(s,r.reverse and r.from or r.to,nextRight),ghost,true)
     end
     needle(s.bank,accent)
 end
 local function state(s,n,t)
     if (s.block or 0)>t then return 'axis.blocked',red end
+    if not s.active then return 'axis.standby',light end
     if IsValid(s.p.FakeRagdoll) then return 'axis.rag',light end
     if s.turn then return 'axis.shift',milk end
     if not s.p:OnGround() then return 'axis.air',light end
@@ -108,26 +124,40 @@ hook.Add('HUDPaint','BZ.Axis',function()
     local s=A.owners[p]
     if not s or not p:Alive() or GetViewEntity()~=p or p.organism and p.organism.otrub then return end
     local t=CurTime()
-    local fade=s.fade and A.Smooth((t-s.fade)/.22) or 1
-    if not s.active then fade=1-fade end
-    if fade<=0 and not A.debug then return end
     if not card then layout() end
-    local old=surface.GetAlphaMultiplier()
-    surface.SetAlphaMultiplier(old*(A.debug and 1 or fade))
     local n=A.Up(s,t)
+    local power,phase=A.ScreenPulse(s,t,n)
+    local old=surface.GetAlphaMultiplier()
     local status,accent=state(s,n,t)
+    local lit=s.active and not (s.turn and s.turn.free)
+    local target=lit and (status=='axis.air' and .54 or 1) or 0
+    local blend=1-math.exp(-FrameTime()*14)
+    s.light=(s.light or 0)+(target-(s.light or 0))*blend
+    if s.active then s.degrees=A.Angle(n,vector_up) else s.degrees=(s.degrees or 0)*(1-blend) end
+    local alpha=.78+.22*s.light
+    surface.SetAlphaMultiplier(old*alpha)
     draw.NoTexture()
     poly(card,graphite)
     poly({pt(117,16),pt(122,16),pt(118,28),pt(113,28)},accent)
     poly({pt(125,16),pt(130,16),pt(126,28),pt(121,28)},milk)
-    gauge(s,n,t,accent)
+    surface.SetAlphaMultiplier(old*(.48+.52*s.light))
+    gauge(s,n,t,lit and lavender or light,phase,power)
+    surface.SetAlphaMultiplier(old*alpha)
     text(138,22,'OFF AXIS',2,milk,124)
     text(114,45,'GRAVITY WALK',1,light,159)
     line(114,57,272,57,low)
-    text(114,79,math.Round(A.Angle(n,vector_up))..'°',3,milk,64)
+    text(114,79,math.Round(s.degrees)..'°',3,milk,64)
     text(274,80,BZ.L(status),4,accent,92,TEXT_ALIGN_RIGHT)
     line(15,105,275,105,low)
-    text(17,118,A.Key()..'  '..BZ.L('axis.toggle'),1,milk,115)
+    if power>0 then
+        local cursor=15+260*phase
+        for i=0,8 do
+            local a=math.max(15,cursor-i*7)
+            line(math.max(15,a-7),105,a,105,Color(232,222,255,power*(248-i*28)))
+        end
+    end
+    local action=s.active and BZ.L('axis.toggle') or BZ.L('axis.activate')
+    text(17,118,A.Key()..'  '..action,1,milk,115)
     text(274,118,BZ.L('axis.auto'),1,lavender,138,TEXT_ALIGN_RIGHT)
     surface.SetAlphaMultiplier(old)
     if A.debug then
