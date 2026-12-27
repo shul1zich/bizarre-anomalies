@@ -43,6 +43,9 @@ function P.Spawn(s,slot,target,t,invasion,replace)
         base=yaw,yaw=yaw,turn=0,tilt=0,glance=t,duck=t+math.Rand(3,6),up=0,seqs={},last=t}
     local ok,err=pcall(function()
         e:SetModel(original:GetModel()); e:SetPos(pos); e:SetAngles(Angle(0,yaw,0))
+        -- Replicate the assembly clock with the actor, independently of
+        -- the one-shot PAS message (late PVS, packet order, index reuse).
+        e:SetNWFloat('BZ.PP.Assembled',t+P.lockTime)
         e:Spawn()
         if not IsValid(e) then return end
         P.CopyAppearance(e,original)
@@ -239,6 +242,10 @@ function P.Hurt(x,d)
     if x.inv then P.Spark(x,d); return end
     x.hp=math.max(0,x.hp-d:GetDamage())
     if x.hp<=0 then P.Broken(x,d); return end
+    if x.search and d:IsBulletDamage() then
+        local attacker=BZ.PlayerOfBody(d:GetAttacker())
+        if S.Live(attacker) then P.Hear(x,attacker,BZ.Body(attacker):GetPos(),CurTime()) end
+    end
     x.e:SetHealth(math.ceil(x.hp))
     x.s.dirty=true
 end
@@ -376,7 +383,7 @@ function P.Update(x,t)
     end
     if target and not S.Live(target) then
         if x.inv then P.Destroy(x,'expired'); return end
-        P.Retarget(x,nil); target=nil
+        P.Retarget(x,nil,x.search and P.O.HUNT); target=nil
     end
     if x.dive then P.Quiet(x); P.StepDive(x,t); return end
     local dt=math.min(.1,elapsed)
@@ -384,7 +391,11 @@ function P.Update(x,t)
         if t<x.rising then P.Rest(x,dt,nil,nil,true); return end
         x.rising=nil; x.low=nil; e:SetNetVar('BZ.PP.Down',false)
     end
-    if target and (P.Protected(target) or P.Protected(s.p)) then P.Quiet(x); x.kick=nil; x.laugh=nil; x.entry=nil; cancel(x); P.Rest(x,dt); return end
+    if x.search and not P.Protected(s.p) and not x.laugh then
+        P.SearchSight(x,t)
+        target=x.target
+    end
+    if (target or x.search) and (P.Protected(s.p) or target and P.Protected(target)) then P.Quiet(x); x.kick=nil; x.laugh=nil; x.entry=nil; cancel(x); P.Rest(x,dt); return end
     -- No path, door actions or pull before the full five seconds have
     -- elapsed. Watch can update gaze and speed without moving the feet.
     if x.wake then
@@ -413,6 +424,7 @@ function P.Update(x,t)
     if t>=(x.visual or 0) then P.Dress(x); x.visual=t+.25 end
     local b=BZ.Body(target)
     if x.entry and P.Passage(x,t,dt) then return end
+    if x.search and not target then P.Investigate(x,t,dt); return end
     if x.inv then
         P.Watch(x,t)
         fuse(x,t,dt,b)

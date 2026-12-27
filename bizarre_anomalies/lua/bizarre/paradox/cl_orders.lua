@@ -320,7 +320,8 @@ function P.StopOrders()
 end
 function P.StartOrders(s)
     hook.Add('Think',id,function() P.OrderInput(s) end)
-    hook.Add('PlayerBindPress',id,function(_,_,_,code)
+    hook.Add('PlayerBindPress',id,function(p,bind,pressed,code)
+        if bind=='+use' then P.RescueBind(p,pressed) end
         if code==MOUSE_MIDDLE and (point or IsValid(ring) or (s.aim or 0)>0) then return true end
     end)
 end

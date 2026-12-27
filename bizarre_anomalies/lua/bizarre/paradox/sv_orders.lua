@@ -22,6 +22,7 @@ function P.Retarget(x,target,order,point,mode)
         x.dive.released=true
         if IsValid(x.dive.rag) then x.dive.rag:SetNWBool('BZ.PP.Grin',x.order==O.HUNT) end
     end
+    x.search=x.order==O.HUNT and not target and {scan=0,wait=0} or nil
     x.target=target; x.point=point; x.warn=nil
     x.identity=nil; x.carry=nil; x.escape=nil; x.escapeFrom=nil; x.leg=nil; x.low=nil; x.aimPitch=nil
     x.firing=nil; x.burst=nil; x.reload=nil; x.nextShot=nil; x.rounds=0; x.sight=nil
@@ -51,7 +52,7 @@ function P.Command(x,action)
             if test.StartSolid or test.Hit then return false,'space' end
         else
             target=other
-            if not target or P.Protected(target) then return false,'target' end
+            if not target and action~=O.HUNT or target and P.Protected(target) then return false,'target' end
         end
     end
     P.Retarget(x,target,action,point,mode)
@@ -162,7 +163,7 @@ function P.Capture(p,plan,t)
 end
 function P.Continue(x,c,t)
     P.Retarget(x,nil)
-    if x.forming then x.forming=t end
+    if x.forming then x.forming=t; x.e:SetNWFloat('BZ.PP.Assembled',t) end
     x.carry=c; x.identity=t+P.C.swap.identity
     local e=x.e
     x.velocity=c.velocity; x.low=c.low; x.face=c.view.y; x.crouch=c.low and 1 or 0
@@ -291,7 +292,7 @@ local function contact(x,q,src)
     return not tr.Hit and not tr.StartSolid
 end
 local function forget(x,m,t)
-    m.weave=nil; m.pressure=nil; m.dodgeAt=nil; m.point=nil
+    m.bypass=nil; m.cutoff=nil; m.weave=nil; m.pressure=nil; m.dodgeAt=nil; m.point=nil
     m.pace=nil; m.start=nil; m.visible=nil; m.reconsider=nil; m.failed=nil
     m.react=nil; m.dest=nil; m.person=nil; m.look=nil; m.lastPos=nil; m.rest=nil; m.hide=nil; m.untilTime=nil
     m.calm=t+math.Rand(3,6); m.wait=t+math.Rand(.65,1.5)
@@ -385,7 +386,7 @@ local function observe(x,m,t)
         end
         local new=q~=current
         if new then
-            m.start=nil; m.dest=nil; m.weave=nil; m.look=nil; m.point=nil
+            m.bypass=nil; m.cutoff=nil; m.start=nil; m.dest=nil; m.weave=nil; m.look=nil; m.point=nil
             m.failed=nil; m.reconsider=nil; m.dodgeAt=nil
         end
         m.person=q; m.react='flee'; m.seen=t; m.visible=true; m.lastPos=BZ.Body(q):GetPos()
@@ -559,4 +560,93 @@ function P.Behave(x,t,dt)
         if P.Travel(x,x.point,t,dt,x.speed,13) then P.Retarget(x,nil,O.HOLD) end
     elseif x.order==O.ENGAGE then engage(x,t,dt)
     else mimic(x,t,dt) end
+end
+
+-- Free HUNT is opt-in. An explicit order has no search state and cannot
+-- be stolen by a noise or a passer-by. Store points, not unseen shooters.
+function P.Hear(x,shooter,pos,t)
+    local m=x.search
+    if not m or x.dead or x.frozen or x.dive or x.target or x.s.p==shooter or t<(m.listen or 0) then return end
+    m.listen=t+.24
+    m.place=Vector(pos.x,pos.y,pos.z); m.untilTime=t+8
+    m.dest=nil; m.scan=0
+end
+local shots=setmetatable({},{__mode='k'})
+function P.Shot(e,data)
+    if not data or (data.penetrated or 0)>0 or (data.DistanceTraveled or 0)>0 then return end
+    local q=BZ.PlayerOfBody(data.Shooter) or BZ.PlayerOfBody(data.Attacker) or BZ.PlayerOfBody(e)
+    local t=CurTime()
+    if not S.Live(q) or t<(shots[q] or 0) or BZ.TimeStop.world or BZ.Mandom.TemporalBusy() then return end
+    shots[q]=t+.12
+    local src=data.Src or data.Pos or S.Eyes(q)
+    local pos=BZ.Body(q):GetPos()
+    local dir=data.DirOriginal or data.Dir
+    for _,s in pairs(P.owners) do
+        if s.p~=q and not s.suppressed then
+            for _,x in pairs(s.slots) do
+                if x.search and IsValid(x.e) and x.e:GetPos():DistToSqr(src)<1050^2 then
+                    P.Hear(x,q,pos,t)
+                elseif x.mode==P.shy and isvector(dir) and x.roam and x.roam.person==q and x.roam.visible and IsValid(x.e) then
+                    local delta=x.e:WorldSpaceCenter()-src
+                    if dir:Dot(delta:GetNormalized())>.965 then
+                        if t>=(x.roam.pressure or 0) then x.roam.dodgeAt=t end
+                        x.roam.pressure=t+1.12
+                    end
+                end
+            end
+        end
+    end
+end
+function P.PhysicalShot(b)
+    if b then P.Shot(b.Shooter,b) end
+end
+function P.SearchSight(x,t)
+    local m=x.search
+    if t<m.scan then return end
+    local current=x.target
+    if P.traces<1 and (not current or t-m.seen<.32) then return end
+    m.scan=t+.16
+    local src=x.e:GetPos()+Vector(0,0,58)
+    local found
+    if current and eligible(x,current) and P.traces>0 and contact(x,current,src) then
+        found=current
+    elseif P.traces>0 then
+        local near={}
+        for _,q in ipairs(ents.FindInSphere(src,640)) do
+            if q~=current and IsValid(q) and q:IsPlayer() and eligible(x,q) then
+                local d=src:DistToSqr(S.Eyes(q))
+                local i=#near+1
+                while i>1 and near[i-1].d>d do i=i-1 end
+                if i<=4 then table.insert(near,i,{p=q,d=d}); near[5]=nil end
+            end
+        end
+        for _,v in ipairs(near) do
+            if P.traces<=0 then break end
+            if contact(x,v.p,src) then found=v.p; break end
+        end
+    end
+    if found~=current then
+        x.target=found; x.runup=nil
+        if x.kick and x.kick.target==current then x.kick=nil; x.e:SetNWFloat('BZ.PP.Kick',0) end
+        if found then m.dest=nil; x.entry=nil; P.ClearPath(x) end
+    end
+    if found then
+        m.seen=t; m.place=BZ.Body(found):GetPos(); m.untilTime=t+8
+    end
+end
+function P.Investigate(x,t,dt)
+    local m=x.search
+    if m.place then
+        if t>=m.untilTime or P.Travel(x,m.place,t,dt,x.speed,32) then
+            m.place=nil; m.wait=t+.55; x.glance=0
+            P.ClearPath(x)
+        end
+        return
+    end
+    if not m.dest and t>=m.wait then roam(x,m,t) end
+    if not m.dest then return idle(x,t,dt) end
+    if t>=m.arrive or x.nav=='blocked' or P.Travel(x,m.dest,t,dt,m.fast and x.speed or x.s.p:GetWalkSpeed(),20) then
+        if x.nav=='blocked' or t>=m.arrive then m.miss=m.dest; m.avoidUntil=t+10 end
+        m.dest=nil; m.wait=t+.7; P.ClearPath(x)
+    end
 end

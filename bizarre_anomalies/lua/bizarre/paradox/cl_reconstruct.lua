@@ -50,7 +50,7 @@ function P.Reconstruct(a,age,ink)
     elseif not a.birth then
         t=P.lockTime*(1-ease(age/a.span))
     end
-    if t<.05 or a.birth and t>=P.lockTime then return end
+    if t<0 or a.birth and t>=P.lockTime then return end
     if frame~=FrameNumber() then budget=38; frame=FrameNumber() end
     local near=EyePos():DistToSqr(a.pos)<560^2
     local n=math.min(budget,near and 10 or 5)
@@ -67,7 +67,7 @@ function P.Reconstruct(a,age,ink)
     end
     local beat=0
     for _,s in ipairs(strikes) do beat=math.max(beat,ease(1-math.abs(t-s)/.047)) end
-    local show=ease((t-.05)/.21)
+    local show=a.birth and .62+.38*ease(t/.26) or ease((t-.05)/.21)
     local lock=ease((t-.748)/.072)
     local slip=(1-.73*ease((t-.25)/.51))*(1-lock)
     local scale=a.scale*(.86+.14*ease((t-.18)/.58))
@@ -85,10 +85,10 @@ function P.Reconstruct(a,age,ink)
         if flat then render.MaterialOverride() end
     end
     if n<3 then
-        draw(base,show,.8,.76,1,false)
+        if t>.68 then draw(base,show,.8,.76,1,false) end
     else
         budget=budget-n
-        local echo=show*slip*(.42+.26*beat)
+        local echo=ease((t-.22)/.23)*show*slip*(.42+.26*beat)
         if near and echo>.05 and budget>=2 then
             budget=budget-2
             draw(base-side*(6*slip+2*beat),echo,.24,.16,.41,true)
@@ -108,7 +108,8 @@ function P.Reconstruct(a,age,ink)
             render.PushCustomClipPlane(z,bottom)
             render.PushCustomClipPlane(-z,-top+math.min(2.1*scale*shift,(top-bottom)*.45))
             local alpha=show*(.44+.56*finish)
-            draw(pos,alpha,.44+.56*finish,.32+.68*finish,.74+.26*finish,finish<.21)
+            if a.birth then alpha=alpha*ease((t+.1-delay*.32)/.10) end
+            if alpha>.005 then draw(pos,alpha,.44+.56*finish,.32+.68*finish,.74+.26*finish,finish<.21) end
             render.PopCustomClipPlane(); render.PopCustomClipPlane()
             bottom=top
         end

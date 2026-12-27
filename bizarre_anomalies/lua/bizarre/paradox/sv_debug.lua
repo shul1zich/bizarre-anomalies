@@ -24,9 +24,14 @@ local function command(op)
             say(('UserID=%d mesh=%s suppression=%s LAST CHANCE=%s cd=%.1f blood=%.0f HP=%d invasion=%.1f swap=%.1f'):format(
                 p:UserID(),tostring(P.HasMesh()),tostring(BZ.Suppressed(p)),tostring(P.CanSave(s)),
                 math.max(0,(P.cooldown[p] or 0)-t),p.organism.blood,p:Health(),math.max(0,s.invasion-t),math.max(0,s.swap-t)))
-            say('lastHit='..tostring(P.LastHit(s)))
+            say('lastHit='..tostring(P.LastHit(s))..' placement='..(s.spaceReason or 'ok'))
             for i,x in pairs(s.slots) do
                 local m=x.roam
+                if m and m.routes then
+                    say(('#%d SHY routes=%d age=%.2f walked=%.0f last=%.0f reason=%s detours=%d goal=%s'):format(
+                        i,m.routes,t-m.routeAt,m.travelled,m.previousDistance or 0,m.reason or 'sighting',m.detours or 0,tostring(m.dest)))
+                end
+                if x.search then say(('#%d free HUNT last=%s'):format(i,tostring(x.search.place))) end
                 local panel=x.entry and 'contact' or x.yielding and 'yield' or x.front and 'approach'
                     or x.avoid and (x.retry and 'wait' or 'bypass') or x.door and 'open' or '-'
                 say(('#%d door=%s knocks=%d memory=%.1f'):format(i,panel,x.entry and x.entry.beats or 0,

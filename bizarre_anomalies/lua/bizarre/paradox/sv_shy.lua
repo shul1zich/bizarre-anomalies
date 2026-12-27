@@ -20,6 +20,16 @@ function P.Remember(x,m,body,t)
     m.hide=nil
     if not old or not m.start then
         m.start=pos; m.planAt=t
+    elseif x.mode==P.shy and m.dest then
+        local leg=x.path and x.path:IsValid() and x.path:GetCurrentGoal()
+        local delta=(leg and leg.pos or m.dest)-pos
+        local offset=m.lastPos-pos
+        local forward=delta:GetNormalized()
+        local along=offset:Dot(forward)
+        -- A chase from behind does not invalidate a working escape.
+        if along>0 and along<math.min(340,delta:Length()+40) and (offset-forward*along):Length2D()<105 then
+            m.cutoff=true
+        end
     elseif m.dest and t>=(m.planAt or 0) then
         local toward=lead:Dot((pos-m.lastPos):GetNormalized())
         if toward>32 or m.origin and m.origin:DistToSqr(m.lastPos)>112^2 then
@@ -50,7 +60,9 @@ local function plan(x,m,t)
         if len<95 or math.abs(delta.z)>145 or m.failed and p:DistToSqr(m.failed)<100^2 then return end
         local margin=math.min(p:Distance(d.at),p:Distance(future))
         if margin<math.min(380,dist*.85) then return end
+        if x.mode==P.shy and away:Dot(delta:GetNormalized())<-.25 then return end
         local score=math.min(margin,2250)+math.min(len,1450)*.36+away:Dot(delta:GetNormalized())*235
+        if x.mode==P.shy and margin<dist+math.min(95,len*.18) then score=score-1050 end
         if deadEnd then score=score-850 end
         score=score-480*P.Risk(m,p,t)
         candidates[#candidates+1]={point=p,score=score}
@@ -98,6 +110,10 @@ local function plan(x,m,t)
     end
     m.planAt=t+.92; m.origin=d.at; m.reconsider=nil; m.failed=nil
     if best then
+        if x.mode==P.shy then
+            m.routeAt=t; m.routePos=pos; m.travelled=0; m.cutoff=nil; m.detourAt=nil
+            m.routes=(m.routes or 0)+1
+        end
         m.dest=best; m.shelter=shelter; m.arrive=t+math.Clamp(pos:Distance(best)/math.max(1,x.speed)*2+2,5,14)
     end
 end
@@ -109,17 +125,22 @@ local function weave(x,m,pos,t)
     if m.weave and (pos:DistToSqr(m.weave)<35^2 or t>=m.straighten or x.nav=='blocked') then
         m.weave=nil
     end
-    if m.weave or t<(m.dodgeAt or 0) or not m.visible or t-m.seen>.36
-        or P.paths<1 or P.traces<2 or x.entry or x.stairs or x.e.loco:IsUsingLadder() then return end
-    local aimed=t<(m.pressure or 0)
-    local leg=aimed and math.Rand(146,197) or math.Rand(210,270)
-    m.dodgeAt=t+(aimed and math.Rand(.82,1.12) or math.Rand(1.35,2.15))
+    if m.weave or t>=(m.pressure or 0) or t<(m.dodgeAt or 0) or not m.visible or t-m.seen>.36
+        or P.traces<2 or x.entry or x.stairs or x.e.loco:IsUsingLadder() then return end
+    local leg=math.Rand(146,197)
+    m.dodgeAt=t+math.Rand(.82,1.12)
     local direction=m.dest-pos
     if direction:Length2D()<leg+123 then return end
+    local nextGoal=x.path and x.path:IsValid() and x.path:GetCurrentGoal()
+    if nextGoal and nextGoal.pos then
+        local segment=nextGoal.pos-pos
+        if segment:Length2D()<leg or segment:Dot(direction)<0 then return end
+        direction=segment
+    end
     direction.z=0
     direction=direction:GetNormalized()
     local lateral=Vector(-direction.y,direction.x,0)
-    local width=aimed and math.Rand(78,112) or math.Rand(48,76)
+    local width=math.Rand(78,112)
     local side=m.side or x.side
     local best,score
     for sign=1,-1,-2 do
@@ -142,6 +163,39 @@ local function weave(x,m,pos,t)
         m.weave=best; m.straighten=t+math.min(1.42,leg/math.max(x.speed,1)+.42)
     end
 end
+-- A short local detour is independent of the path goal. Test both
+-- shoulders, including the forward exit, without invalidating the path.
+local feet=Vector(-14,-14,0)
+function P.StepAround(x,t)
+    local m=x.roam
+    if x.mode~=P.shy or not m or m.react~='flee' or not m.dest or x.entry or x.stairs
+        or t<(m.detourAt or 0) or not x.e.loco:IsOnGround() or P.traces<2 then return false end
+    m.detourAt=t+1.25
+    local pos=x.e:GetPos()
+    local leg=x.path:GetCurrentGoal()
+    local dir=(leg and leg.pos or m.dest)-pos
+    dir.z=0; dir=dir:GetNormalized()
+    local side=Vector(-dir.y,dir.x,0)*x.side
+    local function clear(a,b)
+        P.traces=P.traces-1
+        local tr=util.TraceHull({start=a+step,endpos=b+step,filter=x.e,mins=feet,maxs=bounds,mask=MASK_PLAYERSOLID})
+        return not tr.StartSolid and not tr.Hit
+    end
+    for _,offset in ipairs({30,-30,52,-52}) do
+        if P.traces<2 then break end
+        local p=P.AreaAt(pos+side*offset+dir*6)
+        local beyond=p and P.AreaAt(p+dir*56)
+        if beyond and math.abs(p.z-pos.z)<12 and math.abs(beyond.z-p.z)<15 and
+            (p-pos):Dot(side)*offset>offset*offset*.6 and clear(pos,p) and clear(p,beyond) then
+            m.bypass=p; m.exit=beyond; m.byUntil=t+.95
+            m.weave=nil; m.detours=(m.detours or 0)+1
+            x.sample=pos; x.progress=t+1.25
+            return true
+        end
+    end
+    return false
+end
+
 function P.Flee(x,m,t,dt)
     local pos=x.e:GetPos()
     m.fast=true
@@ -158,23 +212,26 @@ function P.Flee(x,m,t,dt)
         return
     end
     x.low=nil; x.aimPitch=nil
-    if m.weave and x.nav=='blocked' then
-        m.weave=nil; m.dodgeAt=t+1.25
-        P.ClearPath(x)
-    end
-    if x.nav=='blocked' or m.dest and t>=m.arrive then
+    if x.mode==P.shy then
+        if m.routePos then
+            m.travelled=m.travelled+m.routePos:Distance(pos); m.routePos=pos
+        end
+        local blocked=x.nav=='blocked'
+        local extend=m.dest and pos:DistToSqr(m.dest)<240^2 and (m.visible or unseen<1.6)
+        if blocked or m.cutoff or extend and t>=m.planAt and P.paths>0 then
+            m.reason=blocked and 'blocked' or m.cutoff and 'intercept' or 'extend'
+            m.previousDistance=m.travelled
+            m.failed=m.dest; m.dest=nil; m.weave=nil; m.bypass=nil; m.cutoff=nil
+            m.planAt=blocked and t+.55 or t
+            if blocked or not extend then P.ClearPath(x) end
+        end
+    elseif x.nav=='blocked' or m.dest and t>=m.arrive then
         m.failed=m.dest; m.dest=nil; m.planAt=t+.65
         P.ClearPath(x)
     end
     if (not m.dest or m.reconsider) and t>=m.planAt then plan(x,m,t) end
     if not m.dest then P.Rest(x,dt); return end
-    if x.mode==P.shy then
-        weave(x,m,pos,t)
-        if m.weave then
-            if P.Travel(x,m.weave,t,dt,x.speed,22) then m.weave=nil end
-            return
-        end
-    end
+    if x.mode==P.shy and not m.bypass then weave(x,m,pos,t) end
     if P.Travel(x,m.dest,t,dt,x.speed,18) then
         m.dest=nil; m.planAt=t+.1
     end

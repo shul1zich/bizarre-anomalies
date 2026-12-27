@@ -97,7 +97,9 @@ end
 function P.DrawHUD(s,lang,t)
     layout()
     if P.OrdersOpen() then return end
-    local spent=s.save>t or s.suppressed
+    local down=BZ.Body(LocalPlayer())~=LocalPlayer()
+    local rescue=down and s.choice==3
+    local spent=rescue and s.save>t or s.suppressed
     picture('dial',0,-76,164,spent and 56 or 205)
     side(s,1,t,lang)
     side(s,2,t,lang)
@@ -109,8 +111,7 @@ function P.DrawHUD(s,lang,t)
     end
     local cd=math.max(0,math.ceil(s.save-t))
     local chance=s.suppressed and lang.lock or cd>0 and string.format('%d:%02d',math.floor(cd/60),cd%60)
-        or alive and lang.ready or lang.empty
-    text('LAST CHANCE  ·  '..chance,0,-169,spent and rose or alive and cream or violet)
+        or alive and lang.rescue or lang.empty
     if hunter then
         local fuse=hunter.warn-t
         local delay=remaining(s,t)
@@ -128,7 +129,8 @@ function P.DrawHUD(s,lang,t)
     local value=i==2 and (lang.free..'  '..count..' / 2') or i==1 and hunter and lang.recall
         or rest>0 and time(rest) or i==3 and not alive and lang.empty or i==1 and count==0 and lang.busy or lang.ready
     local flash=math.Clamp(1-(t-s.changed)/.18,0,1)
-    text(P.names[i],0,6+flash*4,flash>.5 and rose or cream,3)
+    if rescue then value=chance end
+    text(rescue and 'LAST CHANCE' or P.names[i],0,6+flash*4,flash>.5 and rose or cream,3)
     text(s.suppressed and lang.lock or (s.untilMsg or 0)>t and lang[s.msg] or value,0,36,rose,2)
     if (s.untilMsg or 0)<=t then for j=1,3 do
         local hue=j==i and cream or faint
@@ -136,8 +138,8 @@ function P.DrawHUD(s,lang,t)
         line(119-(j-1)*21,35,16,hue,j==i and 3 or 1)
     end end
     P.OrderHint(s,lang,k)
-    local key=BZ.Body(LocalPlayer())==LocalPlayer() and 'E' or 'E ×2'
+    local key=down and not rescue and 'E ×2' or 'E'
     text(lang.wheel,-131,75,cream)
     text(key..'  '..(i==1 and hunter and lang.recall or lang.use),-14,75,cream)
-    text('ALT + '..key..'  '..lang.redirect,117,75,cream)
+    text('ALT + '..(down and 'E ×2' or 'E')..'  '..lang.redirect,117,75,cream)
 end

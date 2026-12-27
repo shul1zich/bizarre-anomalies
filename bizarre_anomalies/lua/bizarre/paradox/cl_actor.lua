@@ -232,6 +232,11 @@ net.Receive('bz_pp_fire',function()
         sound.Play(report,e:WorldSpaceCenter(),84,math.random(96,102),.78)
     end
 end)
+function BZ.Paradox.Assembling(e,t)
+    local ready=e:GetNWFloat('BZ.PP.Assembled',0)
+    if ready<=0 then return true end
+    return t<ready
+end
 return function(actor)
     function actor:GetPlayerColor() return self:GetNWVector('PlayerColor',white) end
     function actor:Draw()
@@ -241,8 +246,7 @@ return function(actor)
             held(self,rag)
             return
         end
-        local image=self.ppBirth
-        if image and IsValid(image.ghost) and CurTime()-image.start<BZ.Paradox.lockTime then return end
+        if BZ.Paradox.Assembling(self,CurTime()) then return end
         BZ.Paradox.Face(self)
         if not self.ppHook and math.max(self:GetNWFloat('BZ.PP.DownEnd',0),self:GetNWFloat('BZ.PP.Kick',0))>CurTime() then
             self.ppHook=self:AddCallback('BuildBonePositions',arms)

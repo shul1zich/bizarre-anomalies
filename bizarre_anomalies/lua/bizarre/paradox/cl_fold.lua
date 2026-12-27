@@ -17,7 +17,7 @@ local function solid(x,y,z,r)
     return cell(i,j,k) and cell(x-i*3,y-j*3,z-k*3)
 end
 -- Cache two resolutions. Only the four closest large fragments need
--- the nested tunnels. Inner walls catch violet light, outer faces stay dark.
+-- the nested tunnels. Adjacent faces have opposite polarity even in unlit rooms.
 local function build(r)
     stone=stone or CreateMaterial('bz_pp_obsidian','UnlitGeneric',{
         ['$basetexture']='vgui/white',['$vertexcolor']='1',['$nocull']='1',['$ignorez']='0'
@@ -29,8 +29,9 @@ local function build(r)
         local c=o+n*.5
         local inside=abs(c:Dot(n))<r
         local u,v=axes[i%3+1]*.5,axes[(i+1)%3+1]*.5
-        local tint=inside and Color(54,18,94) or Color(4+i*2,3+i,9+i*5)
-        local rim=inside and Color(143,75,200) or Color(35,18,62)
+        local white=(i==3 or i==1 and sign>0)~=inside
+        local tint=white and Color(255,255,255) or Color(2,2,2)
+        local rim=white and Color(230,230,230) or Color(15,15,15)
         local a,b,d,e=-u-v,u-v,u+v,v-u
         for _,corner in ipairs({a,b,d,a,d,e}) do
             vertices[#vertices+1]={pos=(c+corner)/(2*r+1),normal=n,color=corner:Dot(v)>0 and tint or rim,u=0,v=0}
@@ -67,16 +68,16 @@ local function orbit(a,o,side,phase,f,t,contract)
     local k=math.max(t,0)
     local collide=ease((k-.08)/.66)
     local spin=phase+side*(.53*t+1.32*k*k+3.85*k*k*k)
-    local radius=(30+14*f)*(1-.24*collide)
+    local radius=(30+14*f)*(1-.43*collide)
     local lateral=cos(spin)*radius
     local height=sin(spin)*radius
     local tilt=side*(.28+1.83*collide)
-    local span=side*(a.width*(1-collide)+7*sin(collide*math.pi))
+    local span=side*(a.width*(1-collide))
     local p=a.axis*(span+lateral*sin(tilt))+
         a.across*(lateral*cos(tilt)+side*height*.31)+a.rise*height
     return o+p*contract,spin
 end
-local trace=Color(180,119,242)
+local trace=Color(233,233,233)
 function P.Fold(origin,t,seed,light,a,gain)
     if not a.axis or t>=1 then return end
     if frame~=FrameNumber() then frame=FrameNumber(); remaining=44; facets=4; trails=6 end
@@ -96,7 +97,7 @@ function P.Fold(origin,t,seed,light,a,gain)
         local k=(gain or 1)*contract*ease((t+1-f*.26)*3.3)
         if k>.004 then
             local p,spin=orbit(a,origin,side,phase,f,t,contract)
-            local size=(i<=4 and 15+6*f or 5+7*f)*k
+            local size=(i<=4 and 13+5*f or 5+6*f)*k
             local detail=near and facets>0 and i<=4 and size>5
             local r=detail and 4 or 1
             if not sponges[r] then build(r) end
@@ -257,7 +258,7 @@ function P.ScreenFold(fx)
 end
 
 -- Owner only. Treat the current world image as the lining of a short
--- tunnel. The three displaced cross-sections move away from the eye:
+-- tunnel. The three displaced cross-sections accelerate towards the eye:
 -- their apparent radii are inversely proportional to their depth.
 local transit='BZ.Parallel.Transit'
 local circle,steps={},52
@@ -320,7 +321,7 @@ local function section(w,h,r,u,layer,gain)
             mesh.Position(Vector(px,py,0))
             mesh.TexCoord(0,.5,.5); mesh.AdvanceVertex()
         else
-            local shift=span*gain*ray[j]
+            local shift=-span*gain*ray[j]
             sample(px,py,px+shift*(v.x-.21*v.y),py+shift*(v.y+.21*v.x),w,h)
         end
     end
@@ -329,10 +330,25 @@ end
 function P.StopSwap()
     hook.Remove('RenderScreenspaceEffects',transit)
 end
-function P.StartSwap(t)
+function P.StartSwap(t,dest,cue)
+    -- Reliable state may precede the origin snapshot. Latch sound and
+    -- refraction on the first frame in the new space, never move the view.
+    local started
+    local function begin(at)
+        started=at
+        if cue then cue() end
+    end
+    if not dest or LocalPlayer():GetPos():DistToSqr(dest)<28^2 then begin(t) end
     hook.Add('RenderScreenspaceEffects',transit,function()
-        local age=CurTime()-t
-        if age<0 or age>=.224 or not IsValid(LocalPlayer()) or not LocalPlayer():Alive() then P.StopSwap(); return end
+        local now,p=CurTime(),LocalPlayer()
+        if not IsValid(p) or not p:Alive() then P.StopSwap(); return end
+        if not started then
+            if now-t>.3 then P.StopSwap(); return end
+            if p:GetPos():DistToSqr(dest)>(28+(now-t)*p:GetVelocity():Length())^2 then return end
+            begin(now)
+        end
+        local age=now-started
+        if age<0 or age>=.224 then P.StopSwap(); return end
         prepare()
         local w,h=ScrW(),ScrH()
         local r0=math.sqrt(w*w+h*h)*.62
@@ -344,8 +360,8 @@ function P.StartSwap(t)
             for i=0,2 do
                 local u=(age-i*.034)/.156
                 if u>=0 and u<1 then
-                    local r=r0*(1-u)/(1+u*1.25)
-                    local gain=ease((r/h-.048)/.185)*(1-ease((u-.74)/.26))
+                    local r=r0*(.053+.947*u/(2.4-1.4*u))
+                    local gain=(.4+.6*ease(u/.28))*(1-ease((r/r0-.91)/.09))
                     if gain>.001 then section(w,h,r,u,layer,gain) end
                 end
             end

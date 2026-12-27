@@ -74,7 +74,7 @@ local function finish()
             elseif IsValid(a.e) then
                 local pos=a.e:GetPos()
                 if a.pos:DistToSqr(pos)>64^2 or IsValid(a.e:GetNWEntity('BZ.PP.Dive'))
-                    or EF_NOINTERP and a.e:IsEffectActive(EF_NOINTERP) then
+                    or EF_NOINTERP and a.e:IsEffectActive(EF_NOINTERP) and not P.Assembling(a.e,t) then
                     done=true
                 else a.pos=pos end
             end
@@ -103,9 +103,11 @@ local function finish()
             elseif age>.18 or a.center then done=true end
         end
         if done then free(table.remove(fx,i))
-        elseif not a.tried and (IsValid(a.e) or IsValid(a.body) and age>.09 or a.model) then
-            a.tried=true
+        elseif not a.tried and t>=(a.retryImage or 0) and (IsValid(a.e) or IsValid(a.body) and age>.09 or a.model) then
             if not a.birth or age<P.lockTime then P.Image(a,IsValid(a.e) and a.e or a.body) end
+            -- A new entity can be networked one snapshot before its model.
+            a.tried=not a.birth or age>=P.lockTime or IsValid(a.ghost)
+            if not a.tried then a.retryImage=t+.05 end
         end
         if not done and a.birth and IsValid(a.ghost) and IsValid(a.e) then
             a.e.ppBirth=a
@@ -228,7 +230,8 @@ local function renderFX(depth,sky,sky3d)
         end
     end
 end
-function P.Effect(kind,owner,index,body,pos,model,serial,subject,deadline)
+function P.Effect(kind,owner,index,body,pos,model,serial,subject,deadline,born)
+    if born and CurTime()-born>=P.lockTime then return end
     local arrival=kind==events.arrival
     if arrival then kind=events.birth end
     local fracture=kind==events.fracture
@@ -260,7 +263,7 @@ function P.Effect(kind,owner,index,body,pos,model,serial,subject,deadline)
     end
     local a={owner=owner,index=index,serial=serial,bodyIndex=body,pos=pos,span=span,model=model,
         first=subject and IsValid(LocalPlayer()) and subject==LocalPlayer():EntIndex(),rigs={},fracture=fracture,primed=primed,deadline=deadline,
-        start=CurTime(),bones={},birth=kind==events.birth,warning=kind==events.warning,
+        start=born and math.min(born,CurTime()) or CurTime(),bones={},birth=kind==events.birth,warning=kind==events.warning,
         fusion=kind==events.fusion,merge=kind==events.merge,fall=kind==events.fall}
     if a.fusion and deadline then
         a.start=a.start-math.Clamp(a.start+a.span-deadline,0,.09)
@@ -274,8 +277,8 @@ function P.Effect(kind,owner,index,body,pos,model,serial,subject,deadline)
         a.e=e
         if a.birth then
             P.Image(a,e)
-            a.tried=true
-            if a.ghost then e.ppBirth=a end
+            a.tried=IsValid(a.ghost)
+            if a.tried then e.ppBirth=a end
         end
     end
     if cue then

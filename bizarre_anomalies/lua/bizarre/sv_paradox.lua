@@ -1,7 +1,7 @@
 local P,S=BZ.Paradox,BZ.Schultz
 local C=P.C
 local id='BZ.Parallel'
-for _,v in ipairs({'state','cycle','fx','order','reveal','fire','proximity'}) do util.AddNetworkString('bz_pp_'..v) end
+for _,v in ipairs({'state','cycle','fx','order','reveal','fire','proximity','rescue'}) do util.AddNetworkString('bz_pp_'..v) end
 include('bizarre/paradox/sv_space.lua')
 include('bizarre/paradox/sv_nav.lua')
 include('bizarre/paradox/sv_voice.lua')
@@ -30,6 +30,8 @@ function P.Sync(s,msg)
         net.WriteUInt(s.choice,2); net.WriteUInt(s.focus or 0,2)
         net.WriteFloat(P.cooldown[p] or 0); net.WriteBool(BZ.Suppressed(p))
         net.WriteFloat(s.invasion); net.WriteFloat(s.swap)
+        net.WriteBool(s.transit~=nil)
+        if s.transit then net.WriteVector(s.transit); s.transit=nil end
         net.WriteString(msg or '')
         for i=1,2 do
             local x=s.slots[i]
@@ -71,6 +73,7 @@ function P.FX(name,x,body,origin)
     net.WriteEntity(x.s.p); net.WriteUInt(x.e:EntIndex(),16); net.WriteUInt(x.serial,16)
     local source=body or BZ.Body(x.original)
     net.WriteUInt(IsValid(source) and source:EntIndex() or 0,16); net.WriteVector(pos)
+    if name=='arrival' or name=='birth' then net.WriteFloat(x.forming-P.lockTime) end
     if scene then
         -- Body indices can disappear on Kill. Preserve the first-person
         -- recipient and the shared contact deadline across that snapshot.
@@ -85,6 +88,7 @@ function P.FX(name,x,body,origin)
     net.Send(recipients)
 end
 function P.Use(s,t,redirect)
+    if not redirect and s.choice==3 and BZ.Body(s.p)~=s.p then return P.Rescue(s) end
     if not control(s,t) then return false,'busy' end
     if not redirect and s.choice==1 and s.hunter then
         P.Destroy(s.hunter,'dismiss')
@@ -113,12 +117,12 @@ function P.Use(s,t,redirect)
         if not P.Spawn(s,slot,target,t) then return false,'space' end
     else
         if t<s.swap then return false,'busy' end
-        if i==0 then return false,'aim' end
-        local x=s.slots[i]
+        local x=i>0 and s.slots[i] or P.Candidates(s,false)[1]
+        if not x then return false,'empty' end
         local plan=P.SwapPlan(s,x)
         if not plan then return false,'space' end
         if not P.Exchange(s,x,plan,t,false) then return false,'space' end
-        s.focus=i; s.swap=t+C.swap.cd
+        s.focus=x.slot; s.swap=t+C.swap.cd
     end
     return true
 end
@@ -126,11 +130,28 @@ local function clearInput(s)
     s.tap=nil; s.action=nil
 end
 local pending=false
+local function queueRescue(s,body,n)
+    if s.action and s.action.rescue or not P.CanSave(s) then return end
+    s.tap=nil; s.action={tick=n,body=body,rescue=true}; pending=true
+end
+-- Bind edge survives Z-City clearing user commands while unconscious.
+-- The body index ties a delayed packet to this fall, never a later one.
+net.Receive('bz_pp_rescue',function(bits,p)
+    local s=P.owners[p]
+    if bits~=16 or not s or s.choice~=3 then return end
+    local body=BZ.Body(p)
+    if IsValid(body) and body~=p and body:EntIndex()==net.ReadUInt(16) then queueRescue(s,body,engine.TickCount()) end
+end)
 local function press(p,key)
     local s=P.owners[p]
     if not s or key~=IN_USE then return end
     local n,t=engine.TickCount(),CurTime()
-    if s.keyTick==n or s.used==n then return end
+    if s.keyTick==n or s.rescuedAt and t-s.rescuedAt<.25 then return end
+    if s.choice==3 and BZ.Body(p)~=p and not p:KeyDown(IN_WALK) then
+        queueRescue(s,BZ.Body(p),n)
+        return
+    end
+    if s.used==n then return end
     s.keyTick=n
     if not control(s,t) then clearInput(s); return end
     local body=BZ.Body(p)
@@ -144,6 +165,7 @@ end
 local function nativeUse(p,e)
     local s=P.owners[p]
     if not s or not IsValid(e) or e:IsWorld() or e.BZParallel or e:IsPlayer() or e:IsRagdoll() then return end
+    if s.action and s.action.rescue then return end
     s.used=engine.TickCount()
     clearInput(s)
 end
@@ -152,7 +174,10 @@ net.Receive('bz_pp_cycle',function(bits,p)
     local t=CurTime()
     if bits~=1 or not s or t<(s.nextCycle or 0) or not control(s,t) then return end
     s.nextCycle=t+.04; clearInput(s)
-    s.choice=(s.choice-1+(net.ReadBool() and -1 or 1))%3+1
+    local step=net.ReadBool() and -1 or 1
+    s.choice=(s.choice-1+step)%3+1
+    -- LAST CHANCE must already have been selected before the fall.
+    if s.choice==3 and BZ.Body(p)~=p then s.choice=(2+step)%3+1 end
     P.Sync(s)
 end)
 -- Only a slot, instance id and instruction cross the wire. Trace with the
@@ -190,7 +215,7 @@ local function dispatch(s,t)
     local a=s.action
     if not a or engine.TickCount()<=a.tick then return end
     s.action=nil
-    if a.body~=BZ.Body(s.p) or s.used==a.tick then return end
+    if a.body~=BZ.Body(s.p) or not a.rescue and s.used==a.tick then return end
     local _,msg=P.Use(s,t,a.redirect)
     P.Sync(s,msg)
 end
@@ -251,7 +276,8 @@ local function visibility(p)
         if IsValid(x.e) and not p:TestPVS(x.e) then AddOriginToPVS(x.e:WorldSpaceCenter()) end
     end
 end
-local events={ShouldCollide=P.DoorCollision,Tick=tick,KeyPress=press,PlayerUse=nativeUse,SetupPlayerVisibility=visibility,HomigradDamage=P.Confirm}
+local events={EntityFireBullets=P.Shot,['HG.Plugin.List[PhysBullet].Hooks[BulletPostSetup]']=P.PhysicalShot,
+    ShouldCollide=P.DoorCollision,Tick=tick,KeyPress=press,PlayerUse=nativeUse,SetupPlayerVisibility=visibility,HomigradDamage=P.Confirm}
 local function bind(enable)
     if enable and not BZ.Damage.Acquire('paradox',P.Intercept) then return false end
     for name,fn in pairs(events) do
@@ -299,7 +325,7 @@ local function gone(p)
             if x and x.mode==P.curious and x.roam and x.roam.person==p then
                 P.Retarget(x,nil,P.O.MIMIC,nil,P.curious)
             elseif x and x.target==p then
-                if x.inv then P.Destroy(x,'dismiss') else P.Retarget(x,nil) end
+                if x.inv then P.Destroy(x,'dismiss') else P.Retarget(x,nil,x.search and P.O.HUNT) end
             end
         end
     end

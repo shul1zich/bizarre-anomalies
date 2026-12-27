@@ -2,7 +2,7 @@ if BZ.Paradox and BZ.Paradox.Reset then BZ.Paradox.Reset() end
 local P={owners={}}
 BZ.Paradox=P
 BZ.Config.ParallelParadox={
-    lastChance={cooldown=300,blood=2000},targetRange=2400,aimRadius=44,aimSlack=2.4,
+    lastChance={cooldown=400,blood=2000},targetRange=2400,aimRadius=44,aimSlack=2.4,
     invasion={cd=45,delay=5,approach=.86,fusion=.7,pull=42,sight=2400,observe=.12,hysteresis=.30,
         warningRange=1400,warningSound='bizarre_anomalies/paradox/pursuit.wav'},
     double={hp=60,warning=.48,kickCD=5,diveMin=12,diveMax=15,diveDistance=225},
@@ -37,23 +37,41 @@ P.mins=Vector(-15,-15,0)
 P.maxs=Vector(15,15,71)
 -- The same angular ranking is used for the HUD and for the authoritative swap.
 -- Aim at the closest point on the clone's vertical centreline, not just its feet.
+function P.Ordinary(x)
+    return x and not x.dead and not x.inv and x.hp>0 and IsValid(x.e)
+        and not (x.e.IsMarkedForDeletion and x.e:IsMarkedForDeletion())
+        and (not x.dive or IsValid(x.dive.rag))
+end
 function P.Select(slots,src,dir,all)
-    local winner,best=0,-2
+    local winner,best,nearest=0,-2,math.huge
+    local second
     for i=1,2 do
         local x=slots[i]
-        if x and (all or not x.inv) and IsValid(x.e) then
+        if P.Ordinary(x) or all and x and x.inv and IsValid(x.e) then
             local rag=x.e:GetNWEntity('BZ.PP.Dive')
             local foot=IsValid(rag) and rag:GetPos() or x.e:GetPos()
             local dist=math.sqrt((src.x-foot.x)^2+(src.y-foot.y)^2)
-            local z=math.Clamp(src.z+dir.z*dist/math.max(.001,dir:Length2D()),foot.z+7,foot.z+66)
+            local z=IsValid(rag) and rag:WorldSpaceCenter().z or math.Clamp(src.z+dir.z*dist/math.max(.001,dir:Length2D()),foot.z+7,foot.z+66)
             local delta=Vector(foot.x,foot.y,z)-src
             local len=math.max(delta:Length(),.01)
             local dot=dir:Dot(delta)/len
             local tolerance=P.C.aimRadius+math.tan(math.rad(P.C.aimSlack))*len
-            if dot>0 and dot>best and (1-dot*dot)*len*len<=tolerance*tolerance then
-                winner,best=i,dot
+            if dot>0 and (1-dot*dot)*len*len<=tolerance*tolerance then
+                second=winner>0
+                if dot>best or dot==best and len<nearest then winner,best,nearest=i,dot,len end
             end
         end
+    end
+    if second then
+        -- Only ambiguous outlines need an exact ray. Ignore the world and
+        -- unrelated actors, which must not break selection through walls.
+        local a,b=slots[1].e,slots[2].e
+        local ar,br=a:GetNWEntity('BZ.PP.Dive'),b:GetNWEntity('BZ.PP.Dive')
+        if IsValid(ar) then a=ar end
+        if IsValid(br) then b=br end
+        local tr=util.TraceLine({start=src,endpos=src+dir*32768,ignoreworld=true,mask=MASK_SHOT,
+            filter=function(ent) return ent==a or ent==b end})
+        if tr.Entity==a then return 1 elseif tr.Entity==b then return 2 end
     end
     return winner
 end

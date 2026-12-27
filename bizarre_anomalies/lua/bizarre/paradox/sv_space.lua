@@ -62,34 +62,93 @@ function P.Landing(x,wide)
         end
     end
 end
+local function location(x)
+    return (x.dive and x.dive.rag or x.e):GetPos()
+end
+function P.Candidates(s,far,aimed)
+    local out={}
+    for i=1,2 do
+        local x=s.slots[i]
+        if P.Ordinary(x) and x.s==s then out[#out+1]=x end
+    end
+    if #out==2 then
+        local src=BZ.Body(s.p):GetPos()
+        local a,b=src:DistToSqr(location(out[1])),src:DistToSqr(location(out[2]))
+        if aimed==2 or aimed~=1 and ((far and b>a) or (not far and b<a)) then out[1],out[2]=out[2],out[1] end
+    end
+    return out
+end
+
+local pads={vector_origin}
+for _,r in ipairs({18,34}) do
+    for j=0,7 do pads[#pads+1]=Angle(0,j*45,0):Forward()*r end
+end
+local function exit(base,delta,lo,hi,filter)
+    local floor=ground(base+delta,filter,19,21)
+    if not floor or math.abs(floor.z-base.z)>19 then return nil,'support/step' end
+    if delta~=vector_origin then
+        -- A clear endpoint on the other side of a partition isn't an exit.
+        local tr=util.TraceHull({start=base+up*30,endpos=floor+up*30,filter=filter,
+            mins=Vector(-4,-4,-10),maxs=Vector(4,4,10),mask=MASK_PLAYERSOLID})
+        if tr.StartSolid or tr.Hit or not ground(base+delta*.5,filter,19,21) then return nil,'partition/gap' end
+    end
+    -- A sloping floor can cut the downhill hull even with support under
+    -- the centre. Settle from above, never snap through a low ceiling.
+    for lift=0,16,4 do
+        local pos=floor+up*lift
+        if not solid(pos,lo,hi+up,filter) then
+            if lift==0 then return pos end
+            local down=util.TraceHull({start=pos,endpos=floor,mins=lo,maxs=hi,mask=MASK_PLAYERSOLID,filter=filter})
+            if down.Hit and down.HitNormal and down.HitNormal.z>=.68 then return down.HitPos+up*.1 end
+            return nil,'steep edge'
+        end
+    end
+    return nil,'occupied/headroom'
+end
 function P.SwapPlan(s,x,save)
     local p=s.p
-    if not x or x.inv or x.dead or not IsValid(x.e) or x.hp<=0 or BZ.TimeStop.world or BZ.Mandom.TemporalBusy() or p:InVehicle() then return end
+    s.spaceReason=nil
+    if not P.Ordinary(x) or x.s~=s or BZ.TimeStop.world or BZ.Mandom.TemporalBusy() or p:InVehicle() then return end
     local body=BZ.Body(p)
     local filter={p,body,x.e}
     local rag=body~=p
     local gun=rag and handProp(body)
     if gun then filter[#filter+1]=gun end
+    local held=S.Held(p)
+    if IsValid(held) then filter[#filter+1]=held end
+    if x.dive then filter[#filter+1]=x.dive.rag end
     local from=body:GetPos()
-    local dest=x.e:GetPos()
-    if x.dive then
-        dest=P.Landing(x)
-        if not dest then return end
-        filter[#filter+1]=x.dive.rag
+    local source=from
+    if not save then
+        if rag then source=ground(from,filter,8,66)
+        else source=exit(from,vector_origin,P.mins,P.maxs,filter) end
+        if not source or rag and solid(source,P.mins,P.maxs,filter) then s.spaceReason='return hull/support'; return end
     end
-    local source=rag and ground(from,filter,8,66) or from
-    if not ground(dest,filter,3,14) or solid(dest,P.mins,P.maxs,filter) then return end
+    local base=location(x)
+    if x.dive then
+        base=ground(x.dive.rag:WorldSpaceCenter(),filter,16,72)
+        if not base then s.spaceReason='dive support'; return end
+    end
+    local lo,hi=p:GetHull()
+    if not save and not rag and p:Crouching() then lo,hi=p:GetHullDuck() end
+    local dest,reason,first
+    for _,pad in ipairs(pads) do
+        dest,reason=exit(base,pad,lo,hi,filter)
+        if dest and not save and source:DistToSqr(dest)<34^2 then dest=nil; reason='overlap' end
+        if dest then break end
+        first=first or reason
+    end
+    if not dest then s.spaceReason='slot '..x.slot..' centre '..first..', last '..reason; return end
     if save then
-        -- Nothing travels back on LAST CHANCE. Only the exit must fit.
-        source=source or from
-    elseif not source or not ground(source,filter,3,14) or solid(source,P.mins,P.maxs,filter)
-        or source:DistToSqr(dest)<34^2 then return end
+        if rag and (not hg or not hg.FakeUp or p.FakeRagdoll~=body) then s.spaceReason='not a native fake'; return end
+        return {to=dest,view=p:EyeAngles(),rise=rag and body or nil}
+    end
     local plan={old=source,to=dest,view=p:EyeAngles(),seq=p:GetSequence(),cycle=p:GetCycle(),rag=rag}
     if rag then
         if constraint.HasConstraints(body) then return end
-        -- Never Spawn inside the damage router. A manual exchange can
+        -- A debug exchange can
         -- stand up using Z-City, including its organism and restraint vetoes.
-        if not save and hg and hg.FakeUp and p.FakeRagdoll==body and p.organism and not p.organism.otrub
+        if hg and hg.FakeUp and p.FakeRagdoll==body and p.organism and not p.organism.otrub
             and hook.Run('Should Fake Up',p)==nil then
             local lo,hi=p:GetHull()
             if solid(dest,lo,hi,filter) then return end
@@ -138,7 +197,8 @@ function P.Exchange(s,x,plan,t,save)
     end
     if IsValid(plan.gun) then plan.gun:SetPos(plan.hand) end
     p:SetPos(plan.to)
+    if save then p:SetVelocity(-p:GetVelocity()) end
     if plan.rise then p:SetEyeAngles(plan.view) end
-    if carry then P.Continue(x,carry,t) end
+    if carry then s.transit=plan.to; P.Continue(x,carry,t) end
     return true
 end

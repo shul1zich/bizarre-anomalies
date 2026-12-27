@@ -9,11 +9,20 @@ local types={
     weapon_hg_rgd_tpik='ent_hg_grenade_rgd5',
     weapon_hg_type59_tpik='ent_hg_grenade_type59',
     weapon_hg_hl2nade_tpik='ent_hg_grenade_hl2grenade',
-    weapon_hg_flashbang_tpik='ent_hg_grenade_flashbang'
+    weapon_hg_pipebomb_tpik='ent_hg_grenade_pipebomb',
+    weapon_hg_flashbang_tpik='ent_hg_grenade_flashbang',
+    -- Optional WFA packs. Exact pairs keep smoke/charges out.
+    weapon_hg_flaszarya_tpik='ent_hg_grenade_zarya',
+    weapon_hg_rgogr_tpik='ent_hg_grenade_impactrgo',
+    weapon_hg_mk2_tpik='ent_hg_grenade_mk2gren',
+    weapon_hg_stilya_tpik='ent_hg_grenade_steilhandgren',
+    weapon_hg_eihandgranat_tpik='ent_hg_grenade_eihandgren',
+    weapon_hg_gebalteladung_tpik='ent_hg_grenade_gebalteladun',
+    weapon_hg_rpg40='ent_hg_grenade_rpg40'
 }
 local kinds={}
 for _,projectile in pairs(types) do
-    kinds[projectile]=projectile=='ent_hg_grenade_flashbang' and 2 or 1
+    kinds[projectile]=(projectile==types.weapon_hg_flashbang_tpik or projectile==types.weapon_hg_flaszarya_tpik) and 2 or 1
 end
 local function ready(w,t)
     -- ResetThrow leaves Thrower behind. The pin, spoon, throw animation
@@ -21,7 +30,7 @@ local function ready(w,t)
     return not w.ReadyToThrow and not w.InThrowing and not w.SpoonTime
         and not w.TrappingRN and not w.ReadyToTrap and not w:GetNWBool('PlacedTrap',false)
         and (w.CoolDown or 0)<=t and (w.ReloadCD or 0)<=t
-        and w:GetShowPin() and w:GetShowGrenade() and (not w.GetShowSpoon or w:GetShowSpoon())
+        and w.GetShowPin and w:GetShowPin() and w.GetShowGrenade and w:GetShowGrenade() and (not w.GetShowSpoon or w:GetShowSpoon())
         and scripted_ents.GetStored(w.ENT) and isstring(w.WorldModel) and w.WorldModel~=''
 end
 function P.GiveGrenade(x,kind)
@@ -33,13 +42,12 @@ function P.GiveGrenade(x,kind)
     local choice,found
     for _,w in ipairs(p:GetWeapons()) do
         if IsValid(w) and kinds[w.ENT]==kind and w:GetOwner()==p and (w.count or 0)>=1 then
-            local base=types[w:GetClass()] or types[w.Base]
-            if base==w.ENT or not types[w:GetClass()] and w.Base=='weapon_hg_grenade_tpik' then
+            if (types[w:GetClass()] or types[w.Base])==w.ENT then
                 found=true
                 if ready(w,t) then
                     choice=w
                     if w==active then break end
-                end
+                elseif w==active then return false,'pin' end
             end
         end
     end
@@ -68,7 +76,7 @@ function P.GiveGrenade(x,kind)
     end
     -- A pending kick against a person must not steal this attack. Door
     -- kicks still work, and a knockdown already applied stays applied.
-    if x.kick and not x.kick.done and x.kick.target==x.target then
+    if x.kick and not x.kick.done and IsValid(x.kick.target) and x.kick.target:IsPlayer() then
         x.kick=nil; x.sequence=nil; x.e:SetNWFloat('BZ.PP.Kick',0)
     end
     x.s.dirty=true
@@ -132,9 +140,10 @@ local function release(x,d,t,dying)
         velocity=d.impactVelocity or IsValid(root) and root:GetVelocity() or body:GetVelocity()
     else
         velocity=body.loco:GetVelocity()
+        if dying and velocity:LengthSqr()<1 then velocity=body:GetVelocity() end
         -- Source may already have zeroed locomotion by OnKilled. Only
         -- trust a recent animation sample in that particular case.
-        if dying and body:Health()<=0 and velocity:LengthSqr()<1 and x.velocity
+        if dying and velocity:LengthSqr()<1 and x.velocity and (x.drive or body:Health()<=0)
             and t-(x.animationTime or -1) < .15 then velocity=x.velocity end
     end
     -- One committed native entity per paid item, even if Spawn/Arm
@@ -154,6 +163,16 @@ local function release(x,d,t,dying)
         local ph=ent:GetPhysicsObject()
         if not IsValid(ph) then return end
         ph:SetVelocity(velocity)
+        -- These paid projectiles must fire once. Keep the native cleanup
+        -- inside PoopBomb (Combine trail and Pipe-Bomb loop), discard only
+        -- its random dud result. Never modify the registered entity class.
+        local nativeCheck=ent.PoopBomb
+        if nativeCheck then
+            ent.PoopBomb=function(self)
+                nativeCheck(self)
+                return false
+            end
+        end
         local fuse=t-ent.timeToBoom+C.warning
         if g.kind==2 then
             if not ent.Arm then return end
@@ -232,7 +251,7 @@ function P.StepKick(x,t)
     local tr=util.TraceHull({start=src,endpos=src+dir*82,mins=-foot,maxs=foot,filter=P.PanelFilter(x),mask=MASK_SHOT})
     if tr.StartSolid or not tr.Hit or not IsValid(tr.Entity) then return end
     if k.target:IsPlayer() then
-        if k.target~=x.target or tr.Entity~=BZ.Body(k.target) then return end
+        if x.grenade or k.target~=x.target or tr.Entity~=BZ.Body(k.target) then return end
         k.fell=knock(k.target,dir,false) and k.target.FakeRagdoll or nil
     elseif tr.Entity==k.target then P.StrikeDoor(x,tr,t)
     else return end
@@ -397,10 +416,10 @@ function P.Hunt(x,t,dt,b)
             filter={e,b,x.target},mask=MASK_SHOT})
         if tr.Hit or tr.StartSolid then return P.Chase(x,x.target,t,dt) end
         x.runup=nil
+        local loaded=x.grenade~=nil
+        if loaded and facing and e.loco:IsOnGround() then release(x,nil,t) end
         P.Rest(x,dt,delta:Angle().y)
-        if x.grenade then
-            if facing and e.loco:IsOnGround() then release(x,nil,t) end
-        elseif facing and b==x.target then P.Kick(x,x.target,t) end
+        if not loaded and facing and b==x.target then P.Kick(x,x.target,t) end
         return
     end
     if toward>115 and facing then x.runup=x.runup or t else x.runup=nil end

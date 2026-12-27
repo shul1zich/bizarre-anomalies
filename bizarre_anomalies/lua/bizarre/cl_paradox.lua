@@ -73,7 +73,7 @@ local function halos()
     s.aimFrom=src
     s.aim=P.Select(s.slots,src,p:EyeAngles():Forward(),true)
     for i,x in pairs(s.slots) do
-        if x.e then
+        if x.e and not P.Assembling(x.e,CurTime()) then
             local selected=i==s.aim
             local body=x.e:GetNWEntity('BZ.PP.Dive')
             halo.Add({IsValid(body) and body or x.e},selected and bright or x.inv and rose or violet,1.3,1.3,selected and 3 or 1,true,true)
@@ -94,11 +94,27 @@ local function localCue(file,volume)
     audio[file]=patch
     if patch then patch:PlayEx(volume,100) end
 end
+function P.RescueBind(p,pressed)
+    if not pressed or not state or state.suppressed or state.choice~=3
+        or p~=LocalPlayer() or not p:Alive() or p:KeyDown(IN_WALK) then return end
+    local body=BZ.Body(p)
+    if body==p or not IsValid(body) then return end
+    net.Start('bz_pp_rescue')
+    net.WriteUInt(body:EntIndex(),16)
+    net.SendToServer()
+end
+local function rescueOverlay(p)
+    return state.choice==3 and BZ.Body(p)~=p
+end
 local function drawOwner()
     local p=LocalPlayer()
-    if state and IsValid(p) and p:Alive() then
+    if state and IsValid(p) and p:Alive() and not rescueOverlay(p) then
         P.DrawHUD(state,lang(),CurTime())
     end
+end
+local function drawRescue()
+    local p=LocalPlayer()
+    if state and IsValid(p) and p:Alive() and rescueOverlay(p) then P.DrawHUD(state,lang(),CurTime()) end
 end
 local function remove()
     stopLocal()
@@ -107,6 +123,7 @@ local function remove()
     wheel(false)
     hook.Remove('PreDrawHalos',id)
     hook.Remove('HUDPaint',id)
+    hook.Remove('DrawOverlay',id)
 end
 function P.Reset()
     remove()
@@ -123,12 +140,14 @@ net.Receive('bz_pp_state',function()
     s.choice=choice; s.focus=net.ReadUInt(2)
     s.save=net.ReadFloat(); s.suppressed=net.ReadBool()
     s.invasion=net.ReadFloat(); s.swap=net.ReadFloat()
+    local destination=net.ReadBool() and net.ReadVector()
     if s.suppressed then stopLocal()
     elseif previous then
         if choice~=previous then localCue('schultz/mori/select.wav',.45) end
         if s.swap>swap+.01 and s.swap>t then
-            localCue('bizarre_anomalies/paradox/swap.wav',.64)
-            P.StartSwap(t)
+            P.StartSwap(t,destination,function()
+                localCue('bizarre_anomalies/paradox/swap.wav',.64)
+            end)
         end
     end
     local msg=net.ReadString()
@@ -160,6 +179,7 @@ net.Receive('bz_pp_state',function()
     if not state then
         hook.Add('PreDrawHalos',id,halos)
         hook.Add('HUDPaint',id,drawOwner)
+        hook.Add('DrawOverlay',id,drawRescue)
     end
     if s.suppressed then
         P.StopOrders(); s.orders=nil; s.marks={}; s.contacts={}
@@ -188,7 +208,8 @@ net.Receive('bz_pp_fx',function()
     if state and owner==LocalPlayer() then
         if event==P.events.explode then state.broken[slot]=CurTime() end
     end
-    local model,subject,deadline
+    local model,subject,deadline,born
+    if event==P.events.birth or event==P.events.arrival then born=net.ReadFloat() end
     if event==P.events.fracture or event==P.events.fusion or event==P.events.merge then
         subject=net.ReadUInt(16)
         if event==P.events.fusion then deadline=net.ReadFloat() end
@@ -196,6 +217,6 @@ net.Receive('bz_pp_fx',function()
     if event==P.events.dismiss or event==P.events.breakup or event==P.events.explode then
         model={path=net.ReadString(),skin=net.ReadUInt(10),yaw=net.ReadFloat(),seq=net.ReadUInt(16),cycle=net.ReadFloat()}
     end
-    P.Effect(event,owner,e,body,pos,model,serial,subject,deadline)
+    P.Effect(event,owner,e,body,pos,model,serial,subject,deadline,born)
 end)
 for _,h in ipairs({'ShutDown','PreCleanupMap','OnReloaded'}) do hook.Add(h,id,P.Reset) end

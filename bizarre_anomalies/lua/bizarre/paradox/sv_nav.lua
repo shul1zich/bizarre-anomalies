@@ -48,8 +48,20 @@ function P.Drive(x,t)
     end
     if e.loco:IsStuck() then
         e.loco:ClearStuck()
+        if P.StepAround(x,t) then return end
         failed(x,t)
         return
+    end
+    local m=x.mode==P.shy and x.roam
+    if m and m.react=='flee' and not x.entry and not x.stairs then
+        if m.bypass then
+            if t>=m.byUntil then m.bypass=nil
+            elseif e:GetPos():DistToSqr(m.bypass)<14^2 then
+                m.bypass=m.exit; m.exit=nil
+            end
+        end
+        local point=m.bypass or m.weave
+        if point then e.loco:Approach(point,1); return end
     end
     x.path:Update(e)
     if x.inv then
@@ -138,7 +150,7 @@ function P.Travel(x,goal,t,dt,desired,stopAt,look)
     if x.drive and not e.loco:IsUsingLadder() and x.progress and t>=x.progress then
         if pos:DistToSqr(x.sample)<9^2 then
             x.inspect=0
-            if ahead(x,t,goal) then return false end
+            if ahead(x,t,goal) or P.StepAround(x,t) then return false end
             failed(x,t)
             return false
         end

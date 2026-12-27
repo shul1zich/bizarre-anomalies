@@ -212,6 +212,11 @@ function P.Route(x,path,dest)
             dist=dist*6
         elseif z< -loco:GetDeathDropHeight() then return -1 end
         if memory then
+            if x.roam.react=='flee' then
+                local delta=b-a
+                local f=math.Clamp((memory.at-a):Dot(delta)/math.max(1,delta:LengthSqr()),0,1)
+                if f>.05 and (a+delta*f):DistToSqr(memory.at)<105^2 then return -1 end
+            end
             local increase=P.Risk(x.roam,b,now)-P.Risk(x.roam,a,now)
             if increase>0 then dist=dist+increase*2500 end
         end
@@ -305,7 +310,7 @@ function P.Passage(x,t,dt)
     local src=e:WorldSpaceCenter()
     local tr=util.TraceLine({start=src,endpos=src+dir*56,filter=P.PanelFilter(x),mask=MASK_SHOT})
     local victim=BZ.Body(x.target)
-    if victim:GetPos():DistToSqr(a.goal)>110^2 and P.traces>0 then
+    if not x.search and IsValid(victim) and victim:GetPos():DistToSqr(a.goal)>110^2 and P.traces>0 then
         P.traces=P.traces-1
         local direct=util.TraceLine({start=src,endpos=victim:WorldSpaceCenter(),
             filter={e,victim,x.target},mask=MASK_SHOT})
