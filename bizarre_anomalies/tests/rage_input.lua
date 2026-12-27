@@ -47,6 +47,12 @@ local function poll() t[ID..'.Input']() end
 local function tap() held=true; poll(); poll(); held=false; poll() end
 tap(); assert(sent==1); held=true; h.PlayerButtonDown[ID](p,KEY_O); poll(); assert(sent==2); held=false; h.PlayerButtonUp[ID](p,KEY_O); poll()
 blocked=true; tap(); assert(sent==2); blocked=false; predicted=false; h.PlayerButtonDown[ID](p,KEY_O); assert(sent==2); predicted=true; h.PlayerButtonDown[ID](p,KEY_O); h.PlayerButtonUp[ID](p,KEY_O); assert(sent==3)
+-- Same physical key must never trigger OFF AXIS and self-harm together.
+local conflict=0
+BZ.Axis={ClaimsKey=function(k) return k==KEY_O end}
+chat.AddText=function() conflict=conflict+1 end
+tap();assert(sent==3 and conflict==1)
+BZ.Axis=nil
 -- Ready, not wounded: normal native visuals. In rage: both callbacks suppressed.
 h['Post Post Processing'].ItHurts(); assert(native==1 and hg.CalculateConsciousnessMul()==.4)
 p.nw['BZ.Rage.Phase']=1; p.nw['BZ.Rage.Level']=.1

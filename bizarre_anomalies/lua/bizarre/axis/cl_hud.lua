@@ -85,16 +85,16 @@ local function gauge(s,n,t,accent)
     end
     dot(57,55,3.2,milk)
     if math.abs(f.z)>.1 then dot(57,55+f.z*19,1.8,light) end
-    local r=s.preview and s.plan or s.turn
+    local r=s.turn
     if r then
-        local left=1-(r==s.turn and A.Phase(r,t) or 0)
+        local left=1-A.Phase(r,t)
         local nextRight=A.Rotate(right,r.axis,math.rad(r.angle)*left)
         needle(bank(s,r.to,nextRight),ghost,true)
     end
     needle(s.bank,accent)
 end
 local function state(s,n,t)
-    if (s.block or 0)>t or s.preview and s.reason then return 'axis.blocked',red end
+    if (s.block or 0)>t then return 'axis.blocked',red end
     if IsValid(s.p.FakeRagdoll) then return 'axis.rag',light end
     if s.turn then return 'axis.shift',milk end
     if not s.p:OnGround() then return 'axis.air',light end
@@ -107,8 +107,13 @@ hook.Add('HUDPaint','BZ.Axis',function()
     local p=LocalPlayer()
     local s=A.owners[p]
     if not s or not p:Alive() or GetViewEntity()~=p or p.organism and p.organism.otrub then return end
-    if not card then layout() end
     local t=CurTime()
+    local fade=s.fade and A.Smooth((t-s.fade)/.22) or 1
+    if not s.active then fade=1-fade end
+    if fade<=0 and not A.debug then return end
+    if not card then layout() end
+    local old=surface.GetAlphaMultiplier()
+    surface.SetAlphaMultiplier(old*(A.debug and 1 or fade))
     local n=A.Up(s,t)
     local status,accent=state(s,n,t)
     draw.NoTexture()
@@ -122,12 +127,9 @@ hook.Add('HUDPaint','BZ.Axis',function()
     text(114,79,math.Round(A.Angle(n,vector_up))..'°',3,milk,64)
     text(274,80,BZ.L(status),4,accent,92,TEXT_ALIGN_RIGHT)
     line(15,105,275,105,low)
-    local ready=1-math.Clamp((s.next-t)/A.interval,0,1)
-    if ready<1 then line(15,105,15+260*ready,105,accent) end
-    local key=A.Key()
-    text(17,118,key..'  '..BZ.L('axis.tap'),1,milk,82)
-    text(108,118,key..'…  '..BZ.L('axis.hold'),1,s.preview and lavender or light,76)
-    text(274,118,key..' ×2  '..BZ.L('axis.double'),1,milk,87,TEXT_ALIGN_RIGHT)
+    text(17,118,A.Key()..'  '..BZ.L('axis.toggle'),1,milk,115)
+    text(274,118,BZ.L('axis.auto'),1,lavender,138,TEXT_ALIGN_RIGHT)
+    surface.SetAlphaMultiplier(old)
     if A.debug then
         local msg=string.format('n %.2f %.2f %.2f   v %.0f   %s',n.x,n.y,n.z,p:GetVelocity():Length(),s.reason or 'OK')
         draw.SimpleTextOutlined(msg,'DermaDefaultBold',x,y-18,milk,0,0,1,ink)

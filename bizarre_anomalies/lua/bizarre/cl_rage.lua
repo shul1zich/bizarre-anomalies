@@ -321,6 +321,10 @@ local function syncKey()
 end
 local function request()
     if not active() or blocked() then return end
+    if BZ.Axis and BZ.Axis.ClaimsKey and BZ.Axis.ClaimsKey(inputKey) then
+        chat.AddText(BZ.L('axis.rage'))
+        return
+    end
     net.Start('bz_rage_sacrifice'); net.SendToServer()
 end
 local function poll()

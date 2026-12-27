@@ -19,8 +19,8 @@ function A.Fits(s,pos,n,duck,filter)
     local tr=A.Trace(s,pos+c,pos+c,e,filter)
     return not tr.StartSolid and not tr.AllSolid
 end
-local allowed={prop_physics=true,prop_physics_multiplayer=true,prop_dynamic=true,
-    prop_dynamic_override=true,func_wall=true,func_brush=true}
+local allowed={prop_physics=true,prop_physics_multiplayer=true,
+    func_wall=true,func_brush=true}
 function A.Stable(hit)
     if not hit.Hit or hit.StartSolid or hit.HitSky or hit.HitNoDraw then return false end
     local tex=string.lower(hit.HitTexture or '')
@@ -37,12 +37,12 @@ end
 local function line(s,a,b)
     return util.TraceLine({start=a,endpos=b,filter=s.p,mask=MASK_PLAYERSOLID})
 end
-local function supported(s,pt,n)
-    local x=A.Flat(Vector(1,0,0),n)*s.radius*.86
+local function supported(s,pt,n,along,curve)
+    local x=(along or A.Flat(Vector(1,0,0),n))*math.min(12,s.radius*.86)
     local y=x:Cross(n)
     for _,v in ipairs({x,-x,y,-y}) do
-        local tr=line(s,pt+v+n*2,pt+v-n*3)
-        if not A.Stable(tr) or tr.HitNormal:Dot(n)<.97 then return false end
+        local tr=line(s,pt+v+n*(curve and 8 or 2),pt+v-n*(curve and 9 or 3))
+        if not A.Stable(tr) or tr.HitNormal:Dot(n)<(curve and .80 or .97) then return false end
     end
     return true
 end
@@ -55,85 +55,153 @@ function A.Sweep(s,a,b,e,f)
     if tr.StartSolid or tr.Hit then return false end
     return not A.Trace(s,b,b,f).StartSolid
 end
--- Accelerate along the selected normal. The short tangential correction is
--- bounded by movement speed. No positional lerp of the actual player entity.
-function A.Path(r,t)
-    local dt=math.Clamp(t-r.start,0,r.travel)
-    local u=dt/r.travel
-    local normal=r.speed*dt+(r.distance-r.speed*r.travel)*u*u
-    local side=r.side*u+r.inertia*(dt*(1-u))
-    local center=r.origin-r.to*normal+side
-    -- Close inside corner: keep the rotating shoulders off both planes.
-    local up=A.Up(r.frame,t)
-    local e=A.Box(r.frame,up,r.duck)
-    local lift=e:Dot(positive(r.to))-(center-r.target):Dot(r.to)+A.skin
-    if lift>0 then center=center+r.to*lift end
-    if r.grounded then
-        local clear=e:Dot(positive(r.from))-(center-r.feet):Dot(r.from)
-        if clear>0 then center=center+r.from*clear end
-    end
-    return center,e
+
+-- Signed distance from an AABB centre to a plane when the box touches it.
+local function height(e,n) return e:Dot(positive(n))+A.skin end
+local function clear(x,e,pt,n)
+    local d=height(e,n)-(x-pt):Dot(n)
+    return d>0 and x+n*d or x
 end
-function A.Frame(s,r)
-    r.frame={turn=r,hi=s.hi,dh=s.dh,radius=s.radius}
-    r.side=A.Plane(r.target-r.origin,r.to)
+-- All coordinates below are hull CENTRES. Feet rotate around the centre,
+-- so changing an asymmetric Source hull cannot supply a velocity impulse.
+function A.Path(s,r,t)
+    local u=A.Phase(r,t)
+    local a=math.rad(r.angle)*u
+    local n=A.Rotate(r.from,r.axis,a)
+    local e=A.Box(s,n,r.duck)
+    local delta=A.Elapsed(r,t)
+    local x
+    if r.outer then
+        -- Wrap a convex lip. The box need only clear one of its half-spaces.
+        local old=n:Dot(r.from)
+        local new=n:Dot(r.to)
+        local radius=math.min(height(e,r.from)/math.max(.01,old),height(e,r.to)/math.max(.01,new))
+        local radial=math.max(height(e,n),radius)
+        x=r.edge+n*radial+r.drift*delta
+    elseif r.catch then
+        x=clear(r.origin+r.drift*delta,e,r.contact,r.to)
+    else
+        -- Tangential arc between the two offset planes. Its centre line
+        -- can touch neither face with a shoulder, even on diagonal brushes.
+        x=r.origin+r.drift*delta+(r.forward*math.sin(a)+r.from*(1-math.cos(a)))*r.radius
+        if r.curve then
+            -- A cylinder can touch the leading corner of the AABB before
+            -- the centre crosses the seam. Refine clearance against the
+            -- actual hull, including adjacent narrow facets.
+            local tr=A.Trace(s,x+n*9,x-n*9,e)
+            if tr.Hit and not tr.StartSolid and tr.HitNormal:Dot(n)>.78 then
+                x=tr.HitPos+n*A.skin
+            end
+        else
+            x=clear(clear(x,e,r.origin-r.from*r.height,r.from),e,r.contact,r.to)
+        end
+    end
+    return x,e
 end
-local function route(s,hit,forward,t)
-    if not A.Stable(hit) then return nil,'surface' end
-    local n=hit.HitNormal:GetNormalized()
-    if n:Dot(s.up)>.997 then return nil,'same' end
-    local p=s.p
-    local r=A.Turn(s.up,n,forward,t)
-    r.duck=s.duck or p:Crouching()
-    local e,c=A.Box(s,s.up,r.duck)
-    local f,d=A.Box(s,n,r.duck)
-    r.feet=p:GetPos()
-    r.origin=r.feet+c
-    r.grounded=p:OnGround()
-    local vel=p:GetVelocity()
-    local gap=(r.origin-hit.HitPos-d):Dot(n)-A.skin
-    r.distance=gap
-    r.speed=math.Clamp(-vel:Dot(n),0,math.max(0,gap)/r.duration)
-    local g=A.Gravity(p)
-    r.travel=math.max(r.duration,(math.sqrt(r.speed*r.speed+2*g*math.max(gap,0))-r.speed)/g)
-    local pace=math.max(0,math.min(p:GetRunSpeed(),p:GetMaxSpeed()))
-    local lateral=A.Limit(A.Plane(hit.HitPos-r.origin,n),pace*r.travel)
-    local drift=lateral/r.travel
-    r.inertia=A.Limit(A.Plane(vel,n)-drift,math.max(0,pace-drift:Length()))
-    r.target=r.origin-n*gap+lateral-d-n*A.skin
-    -- Aiming at the base of a wall must not put half the body below the floor.
-    if r.grounded then
-        local a=A.Plane(s.up,n)
-        local extra=f:Dot(positive(s.up))+A.skin-(r.target+d-r.feet):Dot(s.up)
-        if extra>0 and a:LengthSqr()>.01 then r.target=r.target+a*(extra/a:LengthSqr()) end
-    end
-    if (r.target-p:EyePos()):LengthSqr()>(A.range+1)^2 then return nil,'range' end
-    local check=line(s,p:EyePos(),r.target-n*2)
-    if not A.Stable(check) or check.HitPos:DistToSqr(r.target)>9 or check.HitNormal:Dot(n)<.98
-        or not supported(s,r.target,n) then return nil,'support' end
-    if not A.Fits(s,r.target+n*A.skin,n,r.duck) then return nil,'space' end
-    local head=r.target+n*(r.duck and s.lowEye.z or s.eye.z)
-    if A.Trace(s,r.target+d,head,Vector(2,2,2)).Hit then return nil,'head' end
-    A.Frame(s,r)
-    local a=r.origin
-    for i=1,10 do
-        local b,nextBox=A.Path(r,t+r.travel*i/10)
-        if not A.Sweep(s,a,b,e,nextBox) then return nil,'path' end
-        a,e=b,nextBox
-    end
+local function ready(s,r)
+    local finish,e=A.Path(s,r,r.start+r.duration)
+    local _,offset=A.Box(s,r.to,r.duck)
+    local tr=A.Trace(s,finish,finish-r.to*2,e)
+    if tr.StartSolid or not A.Stable(tr) or tr.HitNormal:Dot(r.to)<(r.curve and .8 or .98) then return nil,'space' end
+    local target=finish-offset
+    -- At an outside seam the feet land exactly at the edge. Require real
+    -- support further around it, not just the end of a sill or a stair.
+    if r.outer then target=target+r.exit*(r.curve and s.radius or math.max(19,s.p:GetStepSize()+3)) end
+    if not supported(s,target,r.to,r.exit,r.curve) then return nil,'support' end
+    local mid,half=A.Path(s,r,r.start+r.duration*.5)
+    if not A.Sweep(s,r.origin,mid,A.Box(s,r.from,r.duck),half)
+        or not A.Sweep(s,mid,finish,half,e) then return nil,'path' end
     return r
 end
-function A.Select(s,forward,t)
-    local eye=s.p:EyePos()
-    local x=A.Flat(s.up,forward)*.038
-    local y=x:Cross(forward)
-    local first,reason
-    for i,v in ipairs({forward,forward+x,forward-x,forward+y,forward-y}) do
-        local hit=line(s,eye,eye+v:GetNormalized()*A.range)
-        local r,why=route(s,hit,forward,t)
-        if r then return r,nil,hit end
-        if i==1 then first,reason=hit,why end
-        if why=='path' then break end
+local function turn(s,x,n,v,tr,t,dt,outer)
+    if not A.Stable(tr) then return end
+    local h=tr.HitNormal:GetNormalized()
+    local dot=n:Dot(h)
+    if dot>.9994 or dot<-.25 then return end
+    local forward=A.Flat(outer and h or -h,n)
+    local cross=v:Dot(forward)
+    if cross<math.max(4,v:Length()*.10) then return end
+    if s.previous and t<s.untilTurn and h:Dot(s.previous)>.999 and v:Dot(s.depart)>0 then return end
+    local r=A.Turn(n,h,forward,t-dt,cross)
+    local angle=math.rad(r.angle)
+    local sine=math.sin(angle)
+    local d=(x-tr.HitPos):Dot(h)
+    local e=A.Box(s,n,s.duck)
+    r.height=height(e,n)
+    r.exit=A.Rotate(forward,r.axis,angle)
+    r.origin=x; r.contact=tr.HitPos; r.duck=s.duck
+    if not tr.HitWorld then r.anchor=tr end
+    r.forward=forward; r.drift=r.axis*r.axis:Dot(v)
+    r.outer=outer; r.curve=dot>.90
+    if outer then
+        local foot=x-n*r.height
+        local offset=(foot-tr.HitPos):Dot(h)/sine
+        if offset < -cross*dt or offset > s.radius then return end
+        r.edge=foot-forward*offset
+        -- A convex arc is longer than an inside turn. Never accelerate to
+        -- meet a purely visual time target at walking or crouching speed.
+        r.duration=math.max(r.duration,angle*r.height/cross)
+    else
+        local endHeight=height(A.Box(s,h,r.duck),h)
+        local distance=(d-endHeight)/sine
+        local radius=cross*r.duration/angle
+        local lead=radius*math.tan(angle*.5)
+        if r.curve then
+            local gap=(d-height(e,h))/sine
+            if gap>lead+cross*dt then return end
+            r.duration=math.Clamp(85*angle/cross,.065,.22)
+            r.radius=cross*r.duration/angle
+            return ready(s,r)
+        end
+        if distance>lead+.35 then return end
+        -- The trace may start a tick early or the player may be standing
+        -- against the face already. Compensate only for hull clearance.
+        r.radius=math.Clamp(distance/math.tan(angle*.5),0,radius)
     end
-    return nil,reason,first
+    return ready(s,r)
+end
+-- Cheap probes on the current tangent, independent of eye direction. A
+-- nearby change of normal gets a width, headroom and swept-volume test.
+function A.FindTurn(s,x,n,v,t,dt)
+    local speed=v:Length()
+    if speed<4 or t<(s.retry or 0) then return end
+    local dir=v/speed
+    local _,c=A.Box(s,n,s.duck)
+    local foot=x-c
+    local lead=math.min(118,c:Length()+speed*(.19+dt)+6)
+    local start=foot+n*.6
+    local front=line(s,start,start+dir*lead)
+    local r,reason=turn(s,x,n,v,front,t,dt,false)
+    if r then return r end
+    local probe=foot+dir*math.min(lead,math.max(8,speed*(.09+dt)))
+    local below=line(s,probe+n*8,probe-n*10)
+    if below.Hit and not below.StartSolid and below.HitNormal:Dot(n)>.8 and below.HitNormal:Dot(dir)<-.035 then
+        -- The leading corner of the AABB can be on the next facet while
+        -- a low tangent ray already starts inside its brush.
+        r,reason=turn(s,x,n,v,below,t,dt,false)
+        if r then return r end
+    elseif below.Hit and not below.StartSolid and below.HitNormal:Dot(n)>.8 and below.HitNormal:Dot(dir)>.035 then
+        -- A shallow convex facet may never intersect the reverse ray.
+        -- Its top must join our plane at the feet, not across a gap.
+        r,reason=turn(s,x,n,v,below,t,dt,true)
+        if r then return r end
+    elseif not below.Hit or not below.StartSolid and below.HitNormal:Dot(n)<.9994 then
+        -- Look back under the lip. A reverse hit is required, so crossing
+        -- a gap in a floor never attaches to a remote platform.
+        local back=line(s,probe-n*2,foot-dir*(s.radius+2)-n*2)
+        r,reason=turn(s,x,n,v,back,t,dt,true)
+        if r then return r end
+    end
+    if reason then s.reason=reason; s.retry=t+.075 end
+end
+function A.Catch(s,x,n,v,tr,t,dt)
+    if tr.HitNormal:Dot(n)>.68 then return end
+    local h=tr.HitNormal:GetNormalized()
+    local r=A.Turn(n,h,v,t-dt,v:Length())
+    r.duck=s.duck; r.catch=true; r.origin=x; r.drift=A.Plane(v,h)
+    if not tr.HitWorld then r.anchor=tr end
+    local e=A.Box(s,n,s.duck)
+    r.contact=x-h*e:Dot(positive(h))
+    r.exit=A.Flat(r.drift,h)
+    return ready(s,r)
 end

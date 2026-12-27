@@ -1,8 +1,8 @@
-# Bizarre Anomalies v0.20.0 — OFF AXIS · GRAVITY WALK
+# Bizarre Anomalies v0.20.1 — OFF AXIS · GRAVITY WALK
 
 Bizarre Anomalies is a multiplayer addon for **Garry’s Mod with Z-City**. Stop time, fight for control of another player's mind in a series of skill checks, or send a double ahead while you slip away. The powers interact with Z-City’s weapons, injuries and ragdolls. This build includes both forms of SCHULTZ, TIME STOP, PARALLEL PARADOX and the server-wide Door Paradox event.
 
-**OFF AXIS · Experimental** · Walk on walls, sprint across ceilings and jump away from your own local floor. Aim at a solid surface and tap H to shift. Hold H to preview the landing and release to commit. Double-tap H to drop back under world gravity. Your injuries, stamina and weapons still matter.
+**OFF AXIS · Experimental** · Press **O** to toggle GRAVITY WALK. Keep moving to run up walls, round corners and cross the ceiling. Look around freely or jump away from the surface. Switch it off at height and you’ll fall. Existing custom keys take priority.
 
 **Parallel Paradox** · Aim at your double and press the middle mouse button to open the order wheel. Hover over the mask to choose HOLD, SHY, STANDARD or CURIOUS. A curious double matches a stranger’s pace and shows you their outline, even through walls, while it has a clear view of them. The wheel shows your double’s current orders, health and grenade. STANDARD doubles explore new routes and glance at passers-by for 1–3 seconds. Aim a gun at one and it bolts. SHY doubles weave on the way to cover and remember danger spots for a minute. Everyone nearby can hear the immortal pursuer arrive. You have five seconds to get away before it moves or pulls you in. The immortal pursuer opens unlocked doors. If a lock blocks its only route, listen for three knocks. Only the owner sees and hears the brief tunnel effect during DIMENSIONAL SWAP. Weapon imitation and ENGAGE are temporarily disabled. Give a regular double a frag or flashbang and send it on a HUNT. It releases the grenade instead of kicking. A running double carries the grenade forward with its momentum, a stationary one drops it at its feet. A handoff costs one grenade. It stays with the slot through order changes, SWAP and RECREATE. Kill the carrier and the live grenade drops from its hand, still moving at its last speed. Confirm HUNT with the middle mouse button over empty ground for a free hunt. The double searches rooms, follows gunfire and checks the last place it saw its target.
 
@@ -26,9 +26,9 @@ Bizarre Anomalies is a multiplayer addon for **Garry’s Mod with Z-City**. Stop
 
 ## OFF AXIS · EXPERIMENTAL
 
-**16 — OFF AXIS** в `!bzr` даёт GRAVITY WALK. Наведитесь на стену, потолок или склон и нажмите **H**. Удержание от 0,35 с показывает точку опоры, отпускание подтверждает выбор. **H ×2** возвращает мировую гравитацию, в том числе во время отката. На высоте это опасно.
+**16 — OFF AXIS** в `!bzr` даёт GRAVITY WALK. Нажмите **O** и удерживайте направление движения. Персонаж сам подхватывает стены, скругления и потолок. Смотреть можно в любую сторону. Повторное нажатие возвращает обычную гравитацию. На высоте начнётся падение.
 
-Дистанция — 256 units, интервал — 0,8 с. Движение и прыжок ориентированы по поверхности. Травмы, выносливость и оружие остаются под управлением Z-City. В живом рэгдолле притяжение сохраняется до сброса или окончательной смерти. Переход на соседнюю плоскость требует отдельного выбора.
+Прыжок отталкивает от текущей поверхности. В живом рэгдолле личное притяжение сохраняется. Травмы, выносливость и оружие остаются под управлением Z-City. Свои назначения клавиш сохраняются. Если O занята, настройте `bz_axis_key` или используйте `bz_axis_toggle`. При совпадении с BLOOD RAGE приоритет получает OFF AXIS.
 
 [Команды, ограничения Source и проверка вдвоём](OFF_AXIS.md)
 

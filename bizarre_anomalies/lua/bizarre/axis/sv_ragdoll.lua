@@ -30,7 +30,7 @@ local function track(s,rag)
         local previous=original
         bridge=function(p,pos,...)
             local state=tracked[p]
-            if state and state.active and IsValid(state.rag) and p.FakeRagdoll==state.rag then
+            if state and state.active and state.up.z<.99999 and IsValid(state.rag) and p.FakeRagdoll==state.rag then
                 return stand(state,pos)
             end
             return previous(p,pos,...)
@@ -55,18 +55,39 @@ hook.Add('Ragdoll_Create',id,function(p,rag)
     local _,offset=A.Box(s,n,s.duck)
     local actual=rag:GetPhysicsObjectNum(0)
     if not IsValid(actual) then return end
-    local delta=p:GetPos()+offset-actual:GetPos()
+    local pelvis=actual:GetPos()
+    local delta=p:GetPos()+offset-pelvis
     if delta:LengthSqr()>96*96 then return end
+    -- Source can reset the player's render angles between animation and
+    -- ragdoll creation. Only transport an actually world-upright skeleton.
+    local head=rag:LookupBone('ValveBiped.Bip01_Head1')
+    local bone=head and rag:TranslateBoneToPhysBone(head)
+    local crown=bone and bone>=0 and rag:GetPhysicsObjectNum(bone)
+    local spine=IsValid(crown) and (crown:GetPos()-pelvis):GetNormalized()
+    local fix=spine and spine.z>.82 and spine:Dot(n)<.45 and n.z<.35
+        and A.Turn(vector_up,n,p:EyeAngles():Forward(),CurTime())
     for i=0,rag:GetPhysicsObjectCount()-1 do
         local b=rag:GetPhysicsObjectNum(i)
-        if IsValid(b) then b:SetPos(b:GetPos()+delta) end
+        if IsValid(b) then
+            local pt=b:GetPos()
+            if fix then
+                pt=pelvis+A.Rotate(pt-pelvis,fix.axis,math.rad(fix.angle))
+                -- Z-City has already aligned the head to the eye angles.
+                if i~=bone then
+                    local a=b:GetAngles()
+                    a:RotateAroundAxis(fix.axis,fix.angle)
+                    b:SetAngles(a)
+                end
+            end
+            b:SetPos(pt+delta)
+        end
     end
 end)
 hook.Add('Fake',id,function(p,rag)
     local s=A.owners[p]
     if not s or s.exiting or not s.active or not IsValid(rag) then return end
     if s.turn and s.turn.free then A.Suppress(p); return end
-    s.up=A.Up(s,CurTime()); s.turn=nil; s.floor=nil
+    s.up=A.Up(s,CurTime()); s.turn=nil; A.Forget(s)
     track(s,rag)
     A.Sync(s)
 end)
@@ -84,11 +105,16 @@ function A.RagTick(s)
         if s.rag then A.Untrack(s) end
         return
     end
-    if rag~=s.rag then track(s,rag) end
+    if rag~=s.rag then
+        s.up=A.Up(s,CurTime()); s.turn=nil; A.Forget(s)
+        track(s,rag)
+        A.Sync(s)
+    end
     if not p:Alive() or BZ.Mandom.IsProtected(rag) then return end
     -- ApplyForceCenter is an impulse. Cancel only this skeleton's gravity,
     -- not constraints, grab forces, bleeding, or gravity on dropped objects.
     local dv=(-s.up*A.Gravity(p)-physenv.GetGravity())*engine.TickInterval()
+    if dv:LengthSqr()<.000001 then return end
     for i=0,rag:GetPhysicsObjectCount()-1 do
         local part=rag:GetPhysicsObjectNum(i)
         if IsValid(part) and part:IsMotionEnabled() and part:IsGravityEnabled() then

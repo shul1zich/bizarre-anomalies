@@ -1,6 +1,6 @@
 -- Client-facing BZR copy. Keep IDs and format arguments aligned across languages.
 local text={
-    ['help.off_axis']="GRAVITY WALK · Aim at a surface. Tap H to shift, hold to preview and release to commit. Double-tap H to return to world gravity.",
+    ['help.off_axis']="GRAVITY WALK · Press O to switch personal gravity on or off. Keep moving to follow walls, ceilings and corners. Jump away from the surface to switch walls.",
     ['settings.bz_axis_key']="GRAVITY WALK key (KEY_ code).",
     ['axis.ground']="Ground",
     ['axis.wall']="Wall",
@@ -10,9 +10,10 @@ local text={
     ['axis.shift']="Shifting",
     ['axis.blocked']="Blocked",
     ['axis.rag']="Ragdoll",
-    ['axis.tap']="Shift",
-    ['axis.double']="Reset",
-    ['axis.hold']="Preview",
+    ['axis.toggle']="Switch off",
+    ['axis.auto']="Auto-align",
+    ['axis.bind']="This key is bound. Set bz_axis_key to a free key code or use bz_axis_toggle.",
+    ['axis.rage']="OFF AXIS and BLOOD RAGE share a key. Choose a different bz_rage_key to use both.",
     ['admin.all']="All doors · 100%",
     ['admin.applied']="Effect applied.",
     ['admin.badWeapon']="Weapon not registered with BZR.",

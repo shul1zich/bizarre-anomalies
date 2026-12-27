@@ -1,6 +1,6 @@
 -- Client-facing BZR copy. Keep IDs and format arguments aligned across languages.
 local text={
-    ['help.off_axis']="GRAVITY WALK · Посмотрите на поверхность. Нажмите H для перехода или удерживайте для предпросмотра и отпустите для перехода. Двойное H вернёт земную гравитацию.",
+    ['help.off_axis']="GRAVITY WALK · Нажмите O, чтобы включить или выключить личную гравитацию. Двигайтесь вдоль стен и потолков, повороты автоматические. Прыжком можно сменить стену.",
     ['settings.bz_axis_key']="Клавиша GRAVITY WALK (код KEY_).",
     ['axis.ground']="Пол",
     ['axis.wall']="Стена",
@@ -10,9 +10,10 @@ local text={
     ['axis.shift']="Переход",
     ['axis.blocked']="Недоступно",
     ['axis.rag']="Рэгдолл",
-    ['axis.tap']="Переход",
-    ['axis.double']="Сброс",
-    ['axis.hold']="Обзор",
+    ['axis.toggle']="Выключить",
+    ['axis.auto']="Автопереход",
+    ['axis.bind']="Клавиша занята. Укажите свободный код в bz_axis_key или используйте bz_axis_toggle.",
+    ['axis.rage']="У OFF AXIS и BLOOD RAGE одна клавиша. Выберите другую клавишу в bz_rage_key для BLOOD RAGE.",
     ['admin.all']="Все двери · 100%",
     ['admin.applied']="Эффект применён.",
     ['admin.badWeapon']="Оружие не зарегистрировано в BZR.",

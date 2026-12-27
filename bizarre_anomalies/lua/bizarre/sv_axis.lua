@@ -1,10 +1,11 @@
 local A=BZ.Axis
 local id='BZ.Axis'
 local pending={}
-for _,v in ipairs({'state','intent','effect','debug'}) do util.AddNetworkString('bz_axis_'..v) end
+for _,v in ipairs({'state','intent','effect','debug','verify'}) do util.AddNetworkString('bz_axis_'..v) end
 include('bizarre/axis/sv_ragdoll.lua')
+include('bizarre/axis/sv_steps.lua')
 
--- A complete snapshot on grant/turn/landing/interrupt. No stream of view
+-- A snapshot on grant, turn, pause or interruption. No stream of view
 -- angles. A late join gets the same time base and doesn't replay old effects.
 local function vec(v) net.WriteFloat(v.x); net.WriteFloat(v.y); net.WriteFloat(v.z) end
 local function snapshot(s,to,private,joining,omit)
@@ -12,7 +13,7 @@ local function snapshot(s,to,private,joining,omit)
     net.WriteEntity(s.p); net.WriteBool(not s.removed)
     if not s.removed then
         net.WriteBool(s.active==true); net.WriteBool(s.paused~=nil); net.WriteBool(s.duck==true)
-        vec(s.up); net.WriteFloat(s.next)
+        vec(s.up)
         if s.paused then net.WriteFloat(s.paused) end
         net.WriteBool(s.birth==true or joining)
         if s.birth or joining then
@@ -22,12 +23,16 @@ local function snapshot(s,to,private,joining,omit)
         net.WriteBool(r~=nil)
         if r then
             vec(r.from); vec(r.to); vec(r.axis)
-            net.WriteFloat(r.start); net.WriteFloat(r.travel)
+            net.WriteFloat(r.start); net.WriteFloat(r.duration)
             net.WriteBool(r.free==true); net.WriteBool(r.duck==true)
+            net.WriteBool(r.outer==true); net.WriteBool(r.catch==true)
+            net.WriteBool(r.reverse==true); net.WriteBool(r.hold~=nil)
+            if r.hold then net.WriteFloat(r.hold) end
             net.WriteBool(private and not r.free)
             if private and not r.free then
-                vec(r.origin); vec(r.target); vec(r.feet); vec(r.inertia); vec(r.carry)
-                net.WriteFloat(r.speed); net.WriteFloat(r.distance); net.WriteBool(r.grounded)
+                vec(r.origin); vec(r.contact); vec(r.carry); vec(r.drift); vec(r.exit)
+                if r.outer then vec(r.edge)
+                elseif not r.catch then vec(r.forward); net.WriteFloat(r.height); net.WriteFloat(r.radius) end
             end
         end
     end
@@ -54,6 +59,12 @@ local function effect(s,kind,x,n,value)
         nearby:AddPVS(x); nearby:AddPVS(s.p:GetPos()); nearby:AddPlayer(s.p)
         net.Send(nearby)
     else net.Send(s.p) end
+end
+function A.Contact(s,r)
+    if r.catch or r.angle<8 or CurTime()<(s.dustAt or 0) then return end
+    s.dustAt=CurTime()+.15
+    local _,offset=A.Box(s,r.from,r.duck)
+    effect(s,1,r.origin-offset,r.from,r.angle)
 end
 function A.Land(s,pos,n,speed)
     local p=s.p
@@ -93,8 +104,8 @@ local function clear(s,mv,n)
         end
     end
     A.Untrack(s)
-    if IsValid(p) and IsValid(p.FakeRagdoll) then s.hull=nil end
     A.Restore(s,low)
+    A.Forget(s)
     s.up=vector_up; s.active=false; s.turn=nil; s.paused=nil
 end
 function A.Abort(s,mv,n)
@@ -107,11 +118,11 @@ end
 function A.World(s)
     if not s.active then return end
     local p=s.p
-    if IsValid(p.FakeRagdoll) or s.paused or p:InVehicle() then
+    if IsValid(p.FakeRagdoll) or s.paused or p:InVehicle() or A.Up(s,CurTime()).z>.99999 then
         clear(s)
     else
         local r=A.Turn(A.Up(s,CurTime()),vector_up,p:EyeAngles():Forward(),CurTime())
-        r.free=true; r.duck=s.duck or p:Crouching(); r.travel=r.duration
+        s.up=r.from; r.free=true; r.duck=s.duck or p:Crouching()
         s.turn=r
     end
     A.Sync(s); effect(s,3)
@@ -121,35 +132,35 @@ local function busy(p)
         or BZ.Erasure.IsAffected(p) or BZ.Puppet.IsBusy(p) or BZ.Evade.IsCaptured(p)
         or BZ.Evade.IsLocked(p) or BZ.HipBusy(p) or BZ.Doors.Controls(p)
 end
-local function request(s,t)
-    local p=s.p
-    if s.paused or s.turn or t<s.next then return nil,'interval' end
-    if p:GetMoveType()~=MOVETYPE_WALK or IsValid(p.FakeRagdoll) or p:WaterLevel()>=2
-        or p:IsFrozen() or BZ.Suppressed(p) or busy(p) or not BZ.Schultz.Control(p,t) then return nil,'control' end
-    return A.Select(s,p:EyeAngles():Forward(),t)
-end
+-- Only an unacknowledged client prediction asks for a fresh snapshot.
+-- Never trust a client-supplied normal, position or speed.
+net.Receive('bz_axis_verify',function(_,p)
+    local s=A.owners[p]
+    if not s or CurTime()<(s.checkAt or 0) then return end
+    s.checkAt=CurTime()+.5
+    A.Sync(s,p)
+end)
 net.Receive('bz_axis_intent',function(_,p)
     local s=A.owners[p]
     if not s or not p:Alive() or p:InVehicle() then return end
     local t=CurTime()
-    if net.ReadBool() then
+    if t<(s.attempt or 0) then return end
+    s.attempt=t+A.debounce
+    if s.active then
         if not (s.turn and s.turn.free) then A.World(s) end
         return
     end
-    if t<(s.attempt or 0) then return end
-    s.attempt=t+.12
-    if not s.active and not IsValid(p.FakeRagdoll) and not IsValid(p.FakeRagdollOld) and t>=s.next then
-        local fresh=A.New(p)
-        for k,v in pairs(fresh) do if k~='next' and k~='up' then s[k]=v end end
-        s.birth=true
+    if p:GetMoveType()~=MOVETYPE_WALK or IsValid(p.FakeRagdoll) or IsValid(p.FakeRagdollOld)
+        or p:WaterLevel()>=2 or p:IsFrozen() or BZ.Suppressed(p) or busy(p)
+        or not BZ.Schultz.Control(p,t) then
+        s.reason='control'; effect(s,0)
+        return
     end
-    local r,reason=request(s,t)
-    s.reason=reason
-    if not r then s.birth=nil; effect(s,0); return end
-    r.carry=A.Limit(A.Plane(p:GetVelocity(),r.from),p:GetRunSpeed())
-    s.turn=r; s.active=true; s.next=t+A.interval
-    A.Sync(s); s.birth=nil
-    effect(s,1,r.target,r.to,r.travel)
+    A.Forget(s)
+    for k,v in pairs(A.New(p)) do s[k]=v end
+    s.active=true; s.duck=p:Crouching(); s.floor=p:OnGround() and game.GetWorld() or nil
+    s.birth=true; A.Sync(s); s.birth=nil
+    effect(s,4)
 end)
 local serial=0
 local function tick()
@@ -157,7 +168,7 @@ local function tick()
         if not IsValid(p) or not p:Alive() then
             A.Remove(p)
         elseif s.active then
-            local frozen=busy(p)
+            local frozen=busy(p) or (not IsValid(p.FakeRagdoll) and p:IsFrozen())
             if BZ.Suppressed(p) or p:InVehicle() or (not IsValid(p.FakeRagdoll) and not frozen
                 and (p:WaterLevel()>=2 or p:GetMoveType()==MOVETYPE_NOCLIP or p:GetMoveType()==MOVETYPE_LADDER)) then
                 A.Suppress(p)
@@ -165,7 +176,11 @@ local function tick()
                 if not s.paused then s.paused=CurTime(); A.Sync(s) end
             else
                 if s.paused then
-                    if s.turn then s.turn.start=s.turn.start+CurTime()-s.paused end
+                    if s.turn then
+                        local elapsed=CurTime()-s.paused
+                        s.turn.start=s.turn.start+elapsed
+                        if s.turn.hold then s.turn.hold=s.turn.hold+elapsed end
+                    end
                     s.paused=nil; A.Sync(s)
                 end
                 A.RagTick(s)
@@ -212,7 +227,7 @@ function A.Rewind(p,q)
     local s=A.owners[p]
     if not q.axis then
         if s and s.active then
-            A.Untrack(s); A.Restore(s,q.ducking)
+            A.Untrack(s); A.Restore(s,q.ducking); A.Forget(s)
             s.active=false; s.turn=nil; s.up=vector_up
             A.Sync(s)
         end
@@ -225,6 +240,7 @@ function A.Rewind(p,q)
         clear(temp)
         return
     end
+    A.Forget(s)
     s.active=true; s.turn=nil; s.up=q.axis.normal
     s.hull=nil
     if not q.rag then A.Hull(s,s.up,q.ducking) end

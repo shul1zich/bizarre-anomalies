@@ -29,13 +29,14 @@ end
 bind('status',function(p,s)
     if not s then return 'inactive' end
     local n=A.Up(s,CurTime())
-    local r,reason,hit=A.Select(s,p:EyeAngles():Forward(),CurTime())
-    return string.format('up=%s gravity=%s angle=%.1f state=%s speed=%.1f rag=%s paused=%s duck=%s hull=%s target=%s route=%s last=%s cooldown=%.2f %s',
-        tostring(n),tostring(-n*A.Gravity(p)),A.Angle(n,vector_up),
-        s.turn and 'shift' or p:OnGround() and 'ground' or 'air',p:GetVelocity():Length(),
+    local r=s.turn
+    local mode=not s.active and 'off' or r and (r.free and 'release' or r.catch and 'catch' or r.outer and 'convex' or 'concave')
+        or p:OnGround() and 'ground' or 'air'
+    return string.format('up=%s gravity=%s angle=%.1f state=%s speed=%.1f rag=%s paused=%s duck=%s hull=%s target=%s last=%s changes=%d steps=%d material=%s %s',
+        tostring(n),tostring(-n*A.Gravity(p)),A.Angle(n,vector_up),mode,p:GetVelocity():Length(),
         tostring(IsValid(p.FakeRagdoll)),tostring(s.paused~=nil),tostring(s.duck==true),
-        A.Fits(s,p:GetPos(),n,s.duck) and 'clear' or 'blocked',tostring(r and r.target or hit and hit.HitPos),
-        reason or 'clear',s.reason or 'ok',math.max(0,s.next-CurTime()),skeleton(p,n))
+        A.Fits(s,p:GetPos(),n,s.duck) and 'clear' or 'blocked',tostring(r and r.to),
+        s.reason or 'ok',s.transitions or 0,s.steps or 0,tostring(s.surface),skeleton(p,n))
 end)
 concommand.Add('bz_axis_debug',function(p,_,args)
     if not IsValid(p) or not p:IsAdmin() then return end

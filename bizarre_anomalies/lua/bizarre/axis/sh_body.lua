@@ -7,7 +7,7 @@ function A.Look(forward,n)
     a:Normalize()
     return a
 end
-local function pose(p,s,n,velocity)
+local function pose(p,n,velocity)
     local f=p:EyeAngles():Forward()
     local flat=A.Flat(f,n)
     local v=A.Plane(velocity,n)
@@ -26,7 +26,7 @@ end
 hook.Add('CalcMainActivity',id,function(p,vel)
     local s=A.Oriented(p)
     if not s then return end
-    local speed=pose(p,s,A.Up(s,CurTime()),vel)
+    local speed=pose(p,A.Up(s,CurTime()),vel)
     if CLIENT then
         if s.wasGround==false and p:OnGround() then hook.Run('HandlePlayerLanding',p,vel,false) end
         s.wasGround=p:OnGround()
@@ -39,7 +39,7 @@ end)
 hook.Add('UpdateAnimation',id,function(p,vel,seqSpeed)
     local s=A.Oriented(p)
     if not s then return end
-    local speed=pose(p,s,A.Up(s,CurTime()),vel)
+    local speed=pose(p,A.Up(s,CurTime()),vel)
     local rate=seqSpeed>1 and speed>3 and p:OnGround() and math.Clamp(speed/seqSpeed,.25,1.8) or 1
     p:SetPlaybackRate(rate)
     return true
@@ -49,8 +49,7 @@ end)
 hook.Add('PlayerPostThink',id,function(p)
     local s=A.Oriented(p)
     if not s then return end
-    local n=A.Up(s,CurTime())
-    p:SetRenderAngles(A.Flat(p:EyeAngles():Forward(),n):AngleEx(n))
+    pose(p,A.Up(s,CurTime()),p:GetVelocity())
 end)
 hook.Add('StartCommand',id,function(p,cmd)
     local s=A.Active(p)
@@ -61,11 +60,25 @@ hook.Add('StartCommand',id,function(p,cmd)
     cmd:SetViewAngles(view)
 end)
 if CLIENT then
+    -- HG reads the eye attachment before the local player's draw pass.
+    -- Source resets SetRenderAngles immediately after UpdateAnimation.
+    hook.Add('PreRender',id,function()
+        local p=LocalPlayer()
+        local s=A.Oriented(p)
+        if not s then return end
+        pose(p,A.Up(s,CurTime()),p:GetVelocity())
+        p:InvalidateBoneCache()
+    end)
     hook.Add('PrePlayerDraw',id,function(p)
         local s=A.Oriented(p)
         if not s then return end
         local n=A.Up(s,CurTime())
-        if p~=LocalPlayer() then A.Hull(s,n,p:Crouching()) end
+        if p~=LocalPlayer() then
+            if s.turn and not s.turn.hold and not s.paused and CurTime()>=s.turn.start+s.turn.duration then
+                s.up=n; s.turn=nil
+            end
+            A.Hull(s,n,p:Crouching())
+        end
         p:SetRenderAngles(A.Flat(p:EyeAngles():Forward(),n):AngleEx(n))
     end)
 end

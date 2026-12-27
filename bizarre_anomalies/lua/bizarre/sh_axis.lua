@@ -1,6 +1,6 @@
 -- Only active walkers replace Source's world-Z movement. Shared by prediction and server.
 if BZ.Axis and BZ.Axis.Reset then BZ.Axis.Reset() end
-BZ.Axis={owners={},range=256,interval=.8,hold=.35,double=.20,skin=.25}
+BZ.Axis={owners={},debounce=.12,jumpLock=.18,skin=.25}
 local A=BZ.Axis
 local gravity=GetConVar('sv_gravity')
 function A.Gravity(p)
@@ -28,20 +28,32 @@ function A.Rotate(v,k,rad)
     local c=math.cos(rad)
     return v*c+k:Cross(v)*math.sin(rad)+k*(k:Dot(v)*(1-c))
 end
-function A.Turn(from,to,forward,t)
+function A.Turn(from,to,forward,t,speed)
     local k=from:Cross(to)
     local angle=A.Angle(from,to)
     if k:LengthSqr()<.000001 then k=A.Flat(forward,from):Cross(from) end
     return {from=from,to=to,axis=k:GetNormalized(),angle=angle,start=t,
-        duration=angle<=30 and (.12+angle*.002) or angle<=90 and (.18+(angle-30)*.00285) or (.351+(angle-90)*.002)}
+        duration=math.max(engine.TickInterval()*2,math.Clamp(.295-(speed or 130)*.00048,.18,.28)*angle/90)}
 end
-function A.Phase(r,t) return A.Smooth((t-r.start)/r.duration) end
+function A.Elapsed(r,t)
+    local dt=math.Clamp((r.hold or t)-r.start,0,r.duration)
+    return r.reverse and r.duration-dt or dt
+end
+function A.Phase(r,t)
+    local k=A.Elapsed(r,t)/r.duration
+    if r.free or r.catch then return A.Smooth(k) end
+    -- Facets share angular speed at the seam. Ease larger turns, without
+    -- changing the tangential speed stored in CMoveData.
+    return k+(A.Smooth(k)-k)*math.Clamp((r.angle-25)/100,0,.68)
+end
 function A.Up(s,t)
     local r=s.turn
     if s.paused and type(s.paused)=='number' then t=s.paused end
     if not r then return s.up end
-    if t>=r.start+r.duration then return r.to end
-    return A.Rotate(r.from,r.axis,math.rad(r.angle)*A.Phase(r,t))
+    local k=A.Phase(r,t)
+    if k>=1 then return r.to end
+    if k<=0 then return r.from end
+    return A.Rotate(r.from,r.axis,math.rad(r.angle)*k)
 end
 function A.Oriented(p)
     local s=A.owners[p]
@@ -55,7 +67,7 @@ function A.New(p)
     local lo,hi=p:GetHull()
     local dl,dh=p:GetHullDuck()
     return {p=p,up=vector_up,lo=lo,hi=hi,dl=dl,dh=dh,eye=p:GetViewOffset(),lowEye=p:GetViewOffsetDucked(),
-        radius=math.max(1,math.abs(lo.x),math.abs(lo.y),hi.x,hi.y),next=0}
+        radius=math.max(1,math.abs(lo.x),math.abs(lo.y),hi.x,hi.y)}
 end
 include('bizarre/axis/sh_geometry.lua')
 include('bizarre/axis/sh_motion.lua')

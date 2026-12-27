@@ -17,21 +17,21 @@ function A.Hull(s,n,duck)
     local p=s.p
     -- hg.SetFreemove and the delayed spawn hull initializer can run after
     -- Fake Up. Never assume a cached orientation means the hull survived.
-    local _,current=p:GetHull()
+    local minimum,current=p:GetHull()
     if s.hull~=n or not s.maximum
-        or current:DistToSqr(s.maximum)>.001 then
+        or minimum:DistToSqr(s.minimum)>.001 or current:DistToSqr(s.maximum)>.001 then
         local e,c=A.Box(s,n,false)
         local f,d=A.Box(s,n,true)
         p:SetHull(c-e,c+e)
         p:SetHullDuck(d-f,d+f)
         p:SetViewOffset(n*s.eye.z)
         p:SetViewOffsetDucked(n*s.lowEye.z)
-        s.hull=n; s.maximum=c+e; s.bounds=nil
+        s.hull=n; s.minimum=c-e; s.maximum=c+e; s.bounds=nil
     end
-    if s.bounds~=n or s.duck~=duck then
+    if s.bounds~=n or s.lowBounds~=duck then
         local e,c=A.Box(s,n,duck)
         p:SetCollisionBounds(c-e,c+e)
-        s.bounds=n
+        s.bounds=n; s.lowBounds=duck
     end
     s.duck=duck
     flag(p,duck)
@@ -39,6 +39,11 @@ function A.Hull(s,n,duck)
 end
 function A.Restore(s,duck)
     local p=s.p
+    if s.hull and IsValid(p) and IsValid(p.FakeRagdoll) then
+        local lo,hi=p:GetHull()
+        -- Don't overwrite the tiny free-move hull installed by Z-City.
+        if not s.minimum or lo:DistToSqr(s.minimum)>.001 or hi:DistToSqr(s.maximum)>.001 then s.hull=nil end
+    end
     if s.hull and IsValid(p) then
         p:SetHull(s.lo,s.hi)
         p:SetHullDuck(s.dl,s.dh)
@@ -50,7 +55,7 @@ function A.Restore(s,duck)
         p:SetCurrentViewOffset(p:Crouching() and s.lowEye or s.eye)
         if s.floor then ground(s,nil) end
     end
-    s.hull=nil; s.duck=nil; s.floor=nil; s.bounds=nil; s.maximum=nil; s.wasGround=nil
+    s.hull=nil; s.duck=nil; s.floor=nil; s.bounds=nil; s.minimum=nil; s.maximum=nil; s.wasGround=nil
 end
 -- Emergency exit and forced removals must not stand a world-Z hull through
 -- the ceiling. Prefer the same centre, then the original feet and a low hull.
@@ -73,11 +78,12 @@ function A.Exit(s,pos,n)
 end
 local function support(s,x,n,e,length)
     local tr=A.Trace(s,x,x-n*length,e)
+    if tr.StartSolid then return nil,nil,true end
     if tr.Hit and not tr.StartSolid and tr.HitNormal:Dot(n)>.68 then
         return tr.HitPos+n*A.skin,tr.Entity
     end
 end
-local function slide(s,x,v,e,n,dt,on)
+local function slide(s,x,v,e,n,dt,on,catch)
     local left=dt
     local impact=0
     for _=1,3 do
@@ -88,6 +94,10 @@ local function slide(s,x,v,e,n,dt,on)
         if not tr.Hit then return finish,v,impact end
         local h=tr.HitNormal
         local slope=h:Dot(n)
+        if catch and not on and slope<=.68 and v:Dot(h)<-10 and A.Stable(tr) then
+            local r=A.Catch(s,tr.HitPos,n,v,tr,CurTime(),dt)
+            if r then return tr.HitPos,r.drift,-v:Dot(h),r end
+        end
         if on and math.abs(slope)<.65 then
             local rise=n*s.p:GetStepSize()
             local up=A.Trace(s,x,x+rise,e)
@@ -106,70 +116,109 @@ local function slide(s,x,v,e,n,dt,on)
     end
     return x,v,impact
 end
+local function buttons(mv)
+    return (mv:KeyDown(IN_FORWARD) and 1 or 0)-(mv:KeyDown(IN_BACK) and 1 or 0),
+        (mv:KeyDown(IN_MOVERIGHT) and 1 or 0)-(mv:KeyDown(IN_MOVELEFT) and 1 or 0)
+end
 local function acceleration(s,mv,n,v,on,dt)
     local forward=A.Flat(mv:GetMoveAngles():Forward(),n)
     local side=forward:Cross(n)
     local limit=math.max(0,math.min(mv:GetMaxSpeed(),mv:GetMaxClientSpeed()))
-    local wish=A.Limit(forward*mv:GetForwardSpeed()+side*mv:GetSideSpeed(),limit)
+    local fw,sw=mv:GetForwardSpeed(),mv:GetSideSpeed()
+    local wish=A.Limit(forward*fw+side*sw,limit)
+    -- HG produces inertia in world yaw. At +/-90 pitch the yaw basis
+    -- reverses even for a held W. Keep its scalar limits and debuffs.
+    local u,w=buttons(mv)
+    if (u~=0 or w~=0) and n.z<.99999 then
+        wish=(forward*u+side*w):GetNormalized()*wish:Length()
+    end
     -- SetupMove already accounts for inertia, wounds, fatigue, sprint and load.
     local tangent=A.Plane(v,n)
     if on then
-        local accel=math.max(limit,tangent:Length(),80)*(wish:LengthSqr()>.01 and 12 or 16)
-        tangent=tangent+A.Limit(wish-tangent,dt*accel)
-        if tangent:LengthSqr()<.01 then tangent=vector_origin end
+        -- Preserve the take-off velocity even if the player releases W
+        -- in the same command as Jump. Apply friction only on the ground.
         if mv:KeyPressed(IN_JUMP) and s.p:GetJumpPower()>0 then
             local push=n*s.p:GetJumpPower()
             mv:SetFinalJumpVelocity(push)
+            s.detach=CurTime()+A.jumpLock
             return tangent+push,false
         end
+        local accel=math.max(limit,tangent:Length(),80)*(wish:LengthSqr()>.01 and 12 or 16)
+        tangent=tangent+A.Limit(wish-tangent,dt*accel)
+        if tangent:LengthSqr()<.01 then tangent=vector_origin end
         return tangent,true
     end
     -- HG seeds airborne inertia from world XY velocity. On a wall this
     -- includes gravity itself. Do not feed a free fall back into strafing.
-    if wish:LengthSqr()>.1 and (mv:KeyDown(IN_FORWARD) or mv:KeyDown(IN_BACK)
-        or mv:KeyDown(IN_MOVELEFT) or mv:KeyDown(IN_MOVERIGHT)) then
+    if wish:LengthSqr()>.1 and (u~=0 or w~=0) then
         local air=math.min(limit,s.p:GetRunSpeed())
         tangent=tangent+A.Limit(A.Limit(wish,air)-tangent,dt*air*1.6)
     end
     return tangent+n*math.max(-3500,v:Dot(n)-A.Gravity(s.p)*dt),false
 end
-local function walk(s,mv,dt)
-    local n=s.turn and s.turn.to or s.up
-    local pos=mv:GetOrigin()
-    local duck=mv:KeyDown(IN_DUCK)
-    if not duck and s.duck and not A.Fits(s,pos,n,false) then duck=true end
-    A.Hull(s,n,duck)
-    local e,c=A.Box(s,n,duck)
-    local x=pos+c
-    local v=mv:GetVelocity()
-    local on=v:Dot(n)<=1 and support(s,x,n,e,2)~=nil
-    local was=s.floor
-    v,on=acceleration(s,mv,n,v,on,dt)
-    local speed=math.max(0,-v:Dot(n))
-    local hit
-    x,v,hit=slide(s,x,v,e,n,dt,on)
-    local feet,base
-    if v:Dot(n)<=1 then feet,base=support(s,x,n,e,on and s.p:GetStepSize()+1 or 1.5) end
-    if feet then
-        x=feet
-        v=A.Plane(v,n)
+function A.Forget(s)
+    s.previous=nil; s.detach=nil; s.retry=nil; s.stride=nil; s.floor=nil
+    s.history=nil; s.reason=nil; s.depart=nil; s.untilTurn=nil; s.verify=nil
+end
+local function start(s,r)
+    s.turn=r; s.reason=nil; s.retry=nil
+    if SERVER then
+        s.transitions=(s.transitions or 0)+1
+        A.Sync(s)
+        A.Contact(s,r)
+    elseif IsFirstTimePredicted() then
+        s.verify=s.verify or CurTime()+.65
     end
-    if SERVER and util.IsInWorld and not util.IsInWorld(x) then
+end
+local function interrupt(s,mv,n)
+    if SERVER then
         A.Abort(s,mv,n)
-        return
+    elseif s.turn and CurTime()>=s.turn.start+s.turn.duration then
+        -- A late snapshot may arrive after Source corrected the position.
+        -- Never pin the client in a finished transfer or pull it backwards.
+        local r=s.turn
+        s.up=r.reverse and r.from or r.to
+        s.turn=nil
+        A.Hull(s,s.up,r.duck)
     end
-    ground(s,base)
-    mv:SetOrigin(x-c)
-    mv:SetVelocity(v)
-    if SERVER and not was and feet and math.max(hit,speed)>65 then A.Land(s,x-c,n,math.max(hit,speed)) end
+end
+-- A slow outside wrap may take much longer than a sprint. Anchor the
+-- traversal clock when input stops and retrace the same checked arc when
+-- backing out. Do not mutate a route retained by the prediction history.
+local function steer(s,r,mv,at)
+    if r.free or r.catch then return r end
+    local u,w=buttons(mv)
+    local stop=u==0 and w==0 and math.abs(mv:GetForwardSpeed())+math.abs(mv:GetSideSpeed())<2
+    local reverse=r.reverse==true
+    if u~=0 or w~=0 then
+        local n=A.Up(s,at)
+        local f=A.Flat(mv:GetMoveAngles():Forward(),n)
+        local along=A.Rotate(r.forward,r.axis,math.rad(r.angle)*A.Phase(r,at))
+        local dot=(f*u+f:Cross(n)*w):Dot(along)
+        if math.abs(dot)>.55 then reverse=dot<0 end
+    end
+    if stop==(r.hold~=nil) and reverse==(r.reverse==true) then return r end
+    local q={}
+    for k,v in pairs(r) do q[k]=v end
+    local elapsed=A.Elapsed(r,at)
+    q.start=at-(reverse and r.duration-elapsed or elapsed)
+    q.reverse=reverse; q.hold=stop and at or nil
+    s.turn=q
+    if SERVER then A.Sync(s) end
+    return q
 end
 local function transfer(s,mv,t,dt)
     local r=s.turn
-    -- Keep a completed turn available to replay unacknowledged client
-    -- commands until the authoritative landing snapshot replaces it.
-    if CLIENT and t-dt>=r.start+r.travel then
-        if r.to.z>.99999 then return false end
-        walk(s,mv,dt)
+    if SERVER and r.anchor and not A.Stable(r.anchor) then
+        s.up=A.Up(s,t-dt); s.turn=nil; s.reason='lost support'
+        ground(s,nil)
+        A.Sync(s)
+        return
+    end
+    r=steer(s,r,mv,t-dt)
+    if r.hold then
+        mv:SetVelocity(vector_origin)
+        A.Hull(s,A.Up(s,t),r.duck)
         return
     end
     local before=A.Up(s,t-dt)
@@ -183,60 +232,144 @@ local function transfer(s,mv,t,dt)
         v=v-vector_up*A.Gravity(s.p)*dt
         nextPos,v,impact=slide(s,x,v,e,vector_up,dt,false)
     else
-        nextPos=A.Path(r,t)
-        -- Stop on an unexpected displacement (rewind, stuck player, delayed
-        -- command), never catch up by teleporting across old predicted frames.
+        nextPos=A.Path(s,r,t)
         if x:DistToSqr(nextPos)>(math.max(24,dt*1200))^2 then
-            if SERVER then A.Abort(s,mv,before) end
-            return
+            return interrupt(s,mv,before)
         end
-        v=(nextPos-x)/dt
+        if r.catch then
+            v=r.drift
+        else
+            v=A.Rotate(r.reverse and -r.carry or r.carry,r.axis,math.rad(r.angle)*A.Phase(r,t))
+        end
     end
     if not A.Sweep(s,x,nextPos,e,f) then
-        if SERVER then
-            if impact and impact>65 then A.Land(s,nextPos,vector_up,impact) end
-            if s.turn==r and not s.removed then A.Abort(s,mv,before) end
-        end
+        if SERVER and impact and impact>65 then A.Land(s,x,vector_up,impact) end
+        if s.turn==r and not s.removed then interrupt(s,mv,before) end
         return
     end
-    local done=t>=r.start+r.travel
-    local base
+    local done=t>=r.start+r.duration
+    local base=r.base
     if done and not r.free then
         local at,ent=support(s,nextPos,n,f,2)
-        if at then
-            nextPos,base=at,ent
-            impact=math.max(0,2*r.distance/r.travel-r.speed)
-            v=A.Rotate(r.carry,r.axis,math.rad(r.angle))
-            v=A.Plane(v,n)
-        end
+        base=ent
+        if at then nextPos=at end
+        v=A.Plane(v,n)
     end
     local pos=nextPos-d
     A.Hull(s,n,r.duck)
     ground(s,base)
     mv:SetOrigin(pos)
     mv:SetVelocity(v)
-    if SERVER and impact and (base or impact>65) then A.Land(s,pos,n,impact) end
+    if SERVER and impact and impact>65 then A.Land(s,pos,n,impact) end
     if done and s.turn==r and not s.removed then
-        if SERVER then s.up=r.to; s.turn=nil end
-        if n.z>.99999 then
-            if SERVER then s.active=false end
+        s.up=r.reverse and r.from or r.to; s.turn=nil
+        if r.free then
             A.Restore(s,r.duck)
-            if base then ground(s,base) end
+            A.Forget(s); s.active=false
+            if SERVER then A.Sync(s) else s.fade=t; A.ClearView(s) end
+        else
+            s.previous=r.reverse and r.to or r.from
+            s.depart=r.reverse and -r.forward or r.exit; s.untilTurn=t+.12
+            -- Spectators already know the end normal and time. No second
+            -- packet per facet. The next state change resynchronises them.
         end
-        if SERVER then A.Sync(s) end
+    end
+end
+local function walk(s,mv,t,dt,fromEdge)
+    local n=s.up
+    local pos=mv:GetOrigin()
+    local duck=mv:KeyDown(IN_DUCK)
+    if not duck and s.duck and not A.Fits(s,pos,n,false) then duck=true end
+    A.Hull(s,n,duck)
+    local e,c=A.Box(s,n,duck)
+    local x=pos+c
+    local v=mv:GetVelocity()
+    local detached=t<(s.detach or 0)
+    local at,base,blocked
+    if not detached and v:Dot(n)<=1 then at,base,blocked=support(s,x,n,e,2) end
+    if blocked then
+        -- A closing door or moving solid may invalidate the current hull.
+        -- Try ducking in place before the normal safe release path.
+        if duck or not A.Fits(s,pos,n,true) then return interrupt(s,mv,n) end
+        duck=true
+        A.Hull(s,n,duck)
+        e,c=A.Box(s,n,duck)
+        x=pos+c
+        at,base=support(s,x,n,e,2)
+    end
+    local was=s.floor
+    local on
+    v,on=acceleration(s,mv,n,v,fromEdge or at~=nil,dt)
+    if on then
+        local r=A.FindTurn(s,x,n,v,t,dt)
+        if r then
+            r.base=base; r.carry=v
+            start(s,r)
+            return transfer(s,mv,t,dt)
+        end
+    end
+    local speed=math.max(0,-v:Dot(n))
+    local hit,r
+    x,v,hit,r=slide(s,x,v,e,n,dt,on,not on)
+    if r then
+        r.carry=v; r.base=game.GetWorld()
+        mv:SetOrigin(x-c); mv:SetVelocity(v)
+        if SERVER and hit>65 then A.Land(s,x-c,r.to,hit) end
+        if s.active and not IsValid(s.p.FakeRagdoll) then
+            start(s,r)
+            transfer(s,mv,t,dt)
+        end
+        return
+    end
+    local feet,ent
+    if (on or v:Dot(n)<=1) and not detached then feet,ent=support(s,x,n,e,on and s.p:GetStepSize()+1 or 1.5) end
+    if feet then
+        x=feet
+        v=A.Plane(v,n)
+    end
+    if SERVER and util.IsInWorld and not util.IsInWorld(x) then return interrupt(s,mv,n) end
+    ground(s,ent)
+    mv:SetOrigin(x-c)
+    mv:SetVelocity(v)
+    if SERVER and not was and feet and math.max(hit,speed)>65 then A.Land(s,x-c,n,math.max(hit,speed)) end
+end
+
+-- Source replays commands after a correction. Lua state isn't automatically
+-- rewound with CMoveData. Keep a bounded, owner-only history of immutable
+-- turn references and the few counters that affect the next prediction.
+local function predict(s,t,dt)
+    local tick=math.floor(t/dt+.5)
+    local history=s.history or {}
+    s.history=history
+    local i=tick%96
+    local h=history[i]
+    if h and h[1]==tick then
+        s.up,s.turn,s.previous,s.depart,s.untilTurn,s.detach,s.retry,s.duck=unpack(h,2,9)
+    else
+        history[i]={tick,s.up,s.turn,s.previous,s.depart,s.untilTurn,s.detach,s.retry,s.duck}
     end
 end
 function A.Move(p,mv)
     local s=A.Active(p)
     if not s or not p:Alive() or p:GetMoveType()~=MOVETYPE_WALK or p:IsFrozen() then return end
     mv:SetFinalJumpVelocity(vector_origin)
-    local dt=engine.TickInterval()
+    local dt,t=engine.TickInterval(),CurTime()
+    if CLIENT then predict(s,t,dt) end
+    local r=s.turn
+    local fromEdge=false
+    if r and not r.free and not r.catch and mv:KeyPressed(IN_JUMP) and s.p:GetJumpPower()>0 then
+        s.up=A.Up(s,t-dt); s.turn=nil
+        -- A convex seam can briefly have neither flat face under the hull.
+        fromEdge=true
+        if SERVER then A.Sync(s) end
+    end
     if s.turn then
         if CLIENT and not (s.turn.free or s.turn.origin) then return end
-        if transfer(s,mv,CurTime(),dt)==false then return end
+        transfer(s,mv,t,dt)
     else
-        walk(s,mv,dt)
+        walk(s,mv,t,dt,fromEdge)
     end
+    if SERVER and s.active then A.Step(s,mv,dt) end
     return true
 end
 hook.Add('Move','BZ.Axis',A.Move)
