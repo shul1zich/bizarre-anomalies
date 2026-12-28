@@ -42,15 +42,6 @@ local function background()
         D.Matter(q,level,k)
     end
 end
-local function muffle(sound)
-    local q=current()
-    if not q or sound.Channel==CHAN_VOICE or (sound.SoundLevel or 0)<=0 then return end
-    local _,level=sample(q)
-    if level>.01 then
-        sound.Volume=(sound.Volume or 1)*(1-.58*level)
-        return true
-    end
-end
 local function weapon()
     if current() then return true end
 end
@@ -62,17 +53,12 @@ local function cameraHooks(on)
     set('PostPostHGCalcView',camera)
     set('HUDPaintBackground',background)
     set('PreDrawViewModel',weapon)
-    set('EntityEmitSound',muffle)
 end
 local function close()
     if active then D.Assign(active.p,nil); active=nil end
     cameraHooks(false)
     hint=nil
     hook.Remove('HUDPaint',id)
-end
-function D.Reset()
-    close()
-    D.ClearWaves()
 end
 local chalk,sea,clay,ink=Color(231,241,242),Color(139,224,219),Color(213,176,154),Color(11,20,28,205)
 local scale
@@ -82,6 +68,58 @@ local function fonts()
     surface.CreateFont('BZD.Info',{font='Roboto',weight=550,size=math.Round(14*scale),extended=true})
 end
 hook.Add('OnScreenSizeChanged',id,function() scale=nil end)
+-- Only the player who enabled diagnostics receives these points. They
+-- are existing probe results, never a client-side search for a way out.
+local debugID=id..'.Diagnostic'
+local diag
+local function debugClear()
+    diag=nil
+    hook.Remove('HUDPaint',debugID)
+    hook.Remove('PostDrawTranslucentRenderables',debugID)
+end
+local function debugHUD()
+    if not diag then return end
+    if not scale then fonts() end
+    local x,y=16,ScrH()*.135
+    local w=math.min(940*scale,ScrW()-32)
+    local function coordinates(v)
+        return v and ('%.1f  %.1f  %.1f'):format(v.x,v.y,v.z) or '—'
+    end
+    local step=18*scale
+    draw.RoundedBox(4,x,y,w,step*4+10,ink)
+    local floor=diag.floor==0 and '?' or diag.floor==1 and '+' or '−'
+    local function line(i,t,c)
+        BZ.DrawLabel(w-16,t,'BZD.Info',x+8,y+5+step*(i-.5),c,TEXT_ALIGN_LEFT,TEXT_ALIGN_CENTER)
+    end
+    line(1,'DIVER DOWN    '..BZ.L('diver.floor')..'  '..floor..'     '..diag.title,chalk)
+    line(2,diag.values,chalk)
+    line(3,BZ.L('diver.entry')..'   '..coordinates(diag.entry),sea)
+    line(4,BZ.L('diver.exit')..'   '..coordinates(diag.exit),clay)
+end
+local function debugWorld(depth,sky,sky3d)
+    if depth or sky or sky3d or not diag or not diag.entry then return end
+    render.DrawWireframeSphere(diag.entry,2,8,6,sea,true)
+    if diag.exit then
+        render.DrawWireframeSphere(diag.exit,3,8,6,clay,true)
+        render.DrawLine(diag.entry,diag.exit,chalk,true)
+    end
+end
+net.Receive('bz_diver_diag',function()
+    if net.ReadUInt(1)==0 then debugClear(); return end
+    local text=net.ReadString()
+    local i=text:find('  depth=',1,true)
+    diag={title=i and text:sub(1,i-1) or text,values=i and text:sub(i+2) or '',floor=net.ReadUInt(2)}
+    local points=net.ReadUInt(2)
+    if points>=1 then diag.entry=net.ReadVector() end
+    if points==2 then diag.exit=net.ReadVector() end
+    hook.Add('HUDPaint',debugID,debugHUD)
+    hook.Add('PostDrawTranslucentRenderables',debugID,debugWorld)
+end)
+function D.Reset()
+    close()
+    debugClear()
+    D.ClearWaves()
+end
 local function hud()
     local p=LocalPlayer()
     if not IsValid(p) or not p:Alive() then close();return end

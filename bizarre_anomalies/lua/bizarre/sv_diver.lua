@@ -6,6 +6,77 @@ util.AddNetworkString('bz_diver_state')
 util.AddNetworkString('bz_diver_wave')
 include('bizarre/diver/sv_route.lua')
 
+-- Opt-in, private and bounded. No extra traces, client requests or timers.
+util.AddNetworkString('bz_diver_diag')
+local function progress(q)
+    local actual=D.Progress(q,q.p:GetPos())
+    return ('depth=%.2f progress=%.1f%% plan=%.1f%% dir=%d forced=%d t=%.2f corrections=%d lastDelta=%.2f'):format(
+        q.depth,actual*100,q.k*100,q.sign or 0,q.force or 0,CurTime()-q.started,q.corrections or 0,q.error or 0)
+end
+local function debugState(s,stage,reason,q,contact)
+    local d=s.diag
+    if not d or not IsValid(s.p) or s.p:IsBot() then return end
+    local stamp=stage..' / '..reason
+    local changed=d.stamp~=stamp
+    local entry=q and q.hit or contact
+    if not changed then
+        if CurTime()<d.next then return end
+        if stage~='move' and (not entry or d.entry and entry:DistToSqr(d.entry)<1) then return end
+    end
+    d.next=CurTime()+.2
+    d.stamp=stamp
+    d.entry=entry
+    local exit=q and (q.b or q.candidate)
+    local floor=q and q.floor
+    local detail=stamp
+    if q and q.started then
+        detail=detail..'  '..progress(q)
+    elseif q and q.depth then detail=detail..('  depth=%.2f'):format(q.depth) end
+    d.detail=detail
+    net.Start('bz_diver_diag')
+    net.WriteUInt(1,1)
+    net.WriteString(detail)
+    net.WriteUInt(floor==nil and 0 or floor and 1 or 2,2)
+    net.WriteUInt(exit and 2 or entry and 1 or 0,2)
+    if entry then net.WriteVector(entry) end
+    if exit then net.WriteVector(exit) end
+    net.Send(s.p)
+    if changed and (stage=='end' or stage=='start' or stage=='reverse' or stage=='abort') then
+        s.p:PrintMessage(HUD_PRINTCONSOLE,'DIVER DOWN '..detail..'\n')
+    end
+end
+local function debugOff(s)
+    if not s.diag then return end
+    s.diag=nil
+    if not IsValid(s.p) or s.p:IsBot() then return end
+    net.Start('bz_diver_diag')
+    net.WriteUInt(0,1)
+    net.Send(s.p)
+end
+concommand.Add('bz_diver_debug',function(admin,_,args)
+    local p=admin
+    if args[2] then
+        if IsValid(admin) and not admin:IsAdmin() then return end
+        p=tonumber(args[2]) and Player(tonumber(args[2]))
+    end
+    local s=D.owners[p]
+    local text='not granted'
+    if s and IsValid(p) then
+        if args[1]=='1' then
+            s.diag={}
+            local q=D.active[p]
+            debugState(s,q and 'move' or 'idle',q and 'active' or s.last or 'ready',q)
+            text='ON'
+        elseif args[1]=='0' then
+            debugOff(s)
+            text='OFF'
+        else text='bz_diver_debug 1|0 [UserID]' end
+    end
+    if IsValid(admin) then admin:PrintMessage(HUD_PRINTCONSOLE,'DIVER DOWN '..text..'\n')
+    else print('DIVER DOWN '..text) end
+end)
+
+
 -- Only the owner receives the two endpoints. Other clients see normal
 -- Source interpolation and short, depth-tested ripples in the local PVS.
 local function send(p,code,q)
@@ -46,7 +117,7 @@ function D.Cross(q,k,nextK)
     elseif a>entry and b<=entry then wave(q,false) end
 end
 local function clear(s)
-    s.check=nil; s.touch=nil; s.face=nil; s.preview=nil
+    s.check=nil; s.probe=nil; s.touch=nil; s.face=nil; s.preview=nil
     hint(s,0)
 end
 local function close(q,reason)
@@ -54,17 +125,24 @@ local function close(q,reason)
     local s=D.owners[q.p]
     if s then
         s.last=reason
+        local done=reason=='crossed' or reason=='returned'
+        debugState(s,done and 'end' or 'abort',reason..(q.why and ' / '..q.why or ''),q)
         clear(s)
     end
 end
 local function eligible(p,t)
-    if not BZ.Schultz.Live(p) or not p.organism.alive or p.organism.needotrub or (p.InLegKick or 0)>t
-        or p:InVehicle() or p:WaterLevel()>=2
-        or p:GetMoveType()~=MOVETYPE_WALK or p:Crouching() or (BZ.Axis and BZ.Axis.owners[p] and BZ.Axis.owners[p].active)
-        or BZ.Suppressed(p) or BZ.WOU.Forced(p,t) or BZ.WOU.Immobile(p,t) or BZ.WOU.FateLocked(p) then return false end
-    if p.GetNetVar and (IsValid(p:GetNetVar('carryent')) or IsValid(p:GetNetVar('carryent2'))) then return false end
+    if not BZ.Schultz.Live(p) or not p.organism.alive or p.organism.needotrub then return false,'organism' end
+    if (p.InLegKick or 0)>t then return false,'kick' end
+    if p:InVehicle() or p:WaterLevel()>=2 or p:Crouching() then return false,'vehicle/water/duck' end
+    if p:GetMoveType()~=(D.active[p] and MOVETYPE_NOCLIP or MOVETYPE_WALK) then return false,'movement mode changed' end
+    if BZ.Axis and BZ.Axis.owners[p] and BZ.Axis.owners[p].active then return false,'OFF AXIS' end
+    if BZ.Suppressed(p) or BZ.WOU.Forced(p,t) or BZ.WOU.Immobile(p,t) or BZ.WOU.FateLocked(p) then
+        return false,'control locked'
+    end
+    if p.GetNetVar and (IsValid(p:GetNetVar('carryent')) or IsValid(p:GetNetVar('carryent2'))) then return false,'carrying' end
     local w=p:GetActiveWeapon()
-    return not IsValid(w) or not (w.ReadyToThrow or w.InThrowing or w.SpoonTime)
+    if IsValid(w) and (w.ReadyToThrow or w.InThrowing or w.SpoonTime) then return false,'grenade primed' end
+    return true
 end
 
 function D.Try(s,mv,t)
@@ -73,23 +151,34 @@ function D.Try(s,mv,t)
         or not p:OnGround() then
         if s.check then clear(s) end
         s.release=nil
+        if not p:OnGround() and mv:KeyDown(IN_FORWARD) then debugState(s,'idle','not grounded') end
         return
     end
     if t<(s.check or 0) then return end
+    s.check=t+.12
     if s.release then
         if mv:GetOrigin():DistToSqr(s.release)<16 and s.face and D.Forward(mv):Dot(s.face)>.78 then return end
         s.release=nil
     end
-    s.check=t+.12
     -- A native immobilizer or PARALLEL INVASION's SetupMove may zero
     -- the forward command even though the physical key is still held.
-    if not eligible(p,t) or mv:GetMaxSpeed()<=0 or mv:GetForwardSpeed()<=0 or mv:KeyDown(IN_ATTACK) or mv:KeyDown(IN_ATTACK2)
+    local allowed,reason=eligible(p,t)
+    if not allowed or mv:GetMaxSpeed()<=0 or mv:GetForwardSpeed()<=0 or mv:KeyDown(IN_ATTACK) or mv:KeyDown(IN_ATTACK2)
         or mv:KeyDown(IN_USE) then
+        s.last=reason or 'input blocked'
+        debugState(s,'idle',s.last)
         s.touch=nil; hint(s,0); return
     end
-    local q=D.Contact(p,mv:GetOrigin(),D.Forward(mv))
+    local q,why,face=D.Contact(p,mv:GetOrigin(),D.Forward(mv),s.probe)
     if not q or D.Direction(q,mv)~=1 then
-        if q==false then s.last='surface' end
+        if q~=nil then
+            s.last=why or 'approach direction'
+            debugState(s,'deny',s.last,q or nil,face)
+        end
+        if q==nil and p:GetVelocity():Length2DSqr()<25 then
+            s.probe=((s.probe or 0)+1)%4
+            if s.probe==0 then debugState(s,'idle',why) end
+        else s.probe=nil end
         s.touch=nil; hint(s,q==false and 2 or 0); return
     end
     -- Preview once on approach. A stationary player inching forward
@@ -100,6 +189,7 @@ function D.Try(s,mv,t)
     local ok,why=D.Plan(q)
     if not ok then
         s.last=why
+        debugState(s,'deny',why,q)
         s.touch=nil; s.check=t+.28; hint(s,2); return
     end
     -- A short deliberate press against the actual face, not a brush
@@ -107,12 +197,17 @@ function D.Try(s,mv,t)
     if q.near-q.radius>2 or not s.touch or q.dir:Dot(s.face)<.999 then
         s.touch=q.near-q.radius<=2 and t or nil
         s.face=q.dir; s.preview=t
+        debugState(s,'probe',s.touch and 'contact' or 'approach',q)
         hint(s,1)
         return
     end
+    -- StartCommand for this first input ran before we locked the route.
+    local cmd=p:GetCurrentCommand()
+    q.number=cmd and cmd:CommandNumber()
     q.started=t; q.last=t
-    s.touch=nil; s.hint=3
+    s.touch=nil; s.hint=3; s.last=nil
     D.Assign(p,q)
+    debugState(s,'start','locked',q)
     send(p,3,q)
     wave(q,false)
     return q
@@ -120,12 +215,14 @@ end
 local function force(q,sign)
     if q.force==sign then return end
     q.force=sign
+    debugState(D.owners[q.p],'reverse',q.why or 'blocked',q)
     send(q.p,sign<0 and 4 or 5)
 end
 function D.Control(q,sign,t,k)
     q.last=t
     if sign==0 then q.idle=q.idle or t else q.idle=nil end
     if not q.force and (t-q.started>=C.limit or q.idle and t-q.idle>=C.idle) then
+        q.why=t-q.started>=C.limit and 'time limit' or 'idle'
         force(q,-1)
     end
     sign=q.force or sign
@@ -136,7 +233,9 @@ function D.Control(q,sign,t,k)
         local outside=(k*q.length-reach)*sign>=-q.length*engine.TickInterval()/C.seconds
         if outside and q.checkedSide~=sign and t>=(q.checkAt or 0) then
             q.checkedSide=sign; q.checkAt=t+.2
-            if not D.Landing(q,sign>0 and q.b or q.a) then
+            local pt,why=D.Landing(q,sign>0 and q.b or q.a)
+            if not pt then
+                q.why=(sign>0 and 'exit / ' or 'entrance / ')..why
                 q.reversed=true; force(q,-sign)
                 return -sign
             end
@@ -193,16 +292,26 @@ local function rescue(q,reason,rag,mv)
 end
 function D.Interrupted(q,mv,k)
     local p=q.p
-    if mv:GetOrigin():DistToSqr(D.Point(q,k))>16 or not p:Alive() or IsValid(p.FakeRagdoll)
-        or p:GetMoveType()~=MOVETYPE_WALK then
-        rescue(q,'interrupted',p.FakeRagdoll,mv)
+    local pos=mv:GetOrigin()
+    if not p:Alive() or IsValid(p.FakeRagdoll) or p:GetMoveType()~=MOVETYPE_NOCLIP then
+        rescue(q,'body or movement mode changed',p.FakeRagdoll,mv)
         return true
+    end
+    local error2=pos:DistToSqr(D.Point(q,q.k))
+    if error2>.01 then
+        if pos:DistToSqr(D.Point(q,k))>16 and D.Landing(q,pos,nil,3,C.drop) then
+            rescue(q,'external relocation',nil,mv)
+            return true
+        end
+        q.corrections=(q.corrections or 0)+1
+        q.error=math.sqrt(error2)
     end
 end
 function D.Finish(q,mv,sign)
     local dest=sign>0 and q.b or q.a
-    local pt=D.Landing(q,dest)
+    local pt,reason=D.Landing(q,dest)
     if not pt then
+        q.why='release / '..reason
         if q.reversed or not D.Landing(q,sign>0 and q.a or q.b) then
             rescue(q,'both landings blocked',nil,mv)
             return true
@@ -227,8 +336,13 @@ function D.Watch()
     local t=CurTime()
     for p,q in pairs(D.active) do
         if not IsValid(p) then D.Remove(p,true)
-        elseif not eligible(p,t) or t-q.last>1.5 or t-q.started>C.limit+C.seconds*2+1 then
-            rescue(q,'control lost',p.FakeRagdoll)
+        else
+            local ok,reason=eligible(p,t)
+            if not ok or t-q.last>1.5 or t-q.started>C.limit+C.seconds*2+1 then
+                rescue(q,reason or (t-q.last>1.5 and 'missing Move' or 'watchdog timeout'),p.FakeRagdoll)
+            elseif D.owners[p].diag then
+                debugState(D.owners[p],'move',q.why or (q.sign==0 and 'paused' or 'active'),q)
+            end
         end
     end
 end
@@ -252,6 +366,7 @@ function D.Remove(p,discard)
         D.Assign(p,nil)
         if IsValid(p) then clear(s) end
     else D.Suppress(p) end
+    debugOff(s)
     D.owners[p]=nil
     BZ.SetAnomalyActive(p,'diver_down',false)
     return true
@@ -284,8 +399,7 @@ concommand.Add('bz_diver_status',function(admin,_,args)
     local s,q=D.owners[p],D.active[p]
     local status='not granted'
     if s and IsValid(p) then
-        status=q and ('depth=%.1f progress=%.1f%% forced=%d elapsed=%.2f'):format(q.far-q.near,
-            D.Progress(q,p:GetPos())*100,q.force or 0,CurTime()-q.started)
+        status=q and (progress(q)..' '..(q.why or 'active'))
             or ('hint=%d last=%s'):format(s.hint,s.last or '-')
     end
     local text='DIVER DOWN '..status

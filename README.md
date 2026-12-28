@@ -1,8 +1,8 @@
-# Bizarre Anomalies v0.21.0 — DIVER DOWN
+# Bizarre Anomalies v0.21.1 — DIVER DOWN
 
 Bizarre Anomalies is a multiplayer addon for **Garry’s Mod with Z-City**. Stop time, fight for control of another player's mind in a series of skill checks, or send a double ahead while you slip away. The powers interact with Z-City’s weapons, injuries and ragdolls. This build includes both forms of SCHULTZ, TIME STOP, PARALLEL PARADOX and the server-wide Door Paradox event.
 
-**[DIVER DOWN](bizarre_anomalies/DIVER_DOWN.md)** · Walk straight into a wall and keep moving. A small indicator tells you whether there’s room to stand on the other side. A crossing takes four seconds. Back up or turn around and walk to retrace your steps. Stop for too long and the wall pushes you back. There’s no activation key or cooldown.
+**[DIVER DOWN](bizarre_anomalies/DIVER_DOWN.md)** · Walk straight into a wall, a stationary door or a fence and keep moving. A small indicator tells you whether there’s room to stand on the other side. A crossing takes four seconds. Back up or turn around and walk to retrace your steps. Stop for too long and the wall pushes you back. There’s no activation key or cooldown.
 
 **OFF AXIS** · Press **O** to toggle GRAVITY WALK. Keep moving to run up walls, round corners and cross the ceiling. Look around freely or jump away from the surface. Switch it off at height and you’ll fall. The compass shows your key as soon as you receive the anomaly. Use `bz_axis_key h` to switch to H or `bz_axis_key o` to return to O. Your Source bindings stay intact.
 
@@ -30,7 +30,7 @@ Bizarre Anomalies is a multiplayer addon for **Garry’s Mod with Z-City**. Stop
 
 ## DIVER DOWN
 
-Выберите **17 — DIVER DOWN** в `!bzr`. Подойдите к стене прямо и продолжайте идти вперёд. Если с обеих сторон можно встать в полный рост, индикатор покажет доступность прохода. Переход занимает около четырёх секунд. Можно пятиться, развернуться и идти обратно или остановиться на 0,9 с для автоматического возврата. Отдельной кнопки, расхода энергии и перезарядки нет.
+Выберите **17 — DIVER DOWN** в `!bzr`. Подойдите к стене прямо и продолжайте идти вперёд. Если с обеих сторон можно встать в полный рост, индикатор покажет доступность прохода. Переход занимает около четырёх секунд. Можно пятиться, развернуться и идти обратно или остановиться на 0,9 с для автоматического возврата. Отдельной кнопки, расхода энергии и перезарядки нет. В v0.21.1 добавлена проверка дверей, ограждений и ступеней. После выдачи введите `bz_diver_debug 1` в консоли для диагностики, затем `bz_diver_debug 0` для отключения.
 
 [Ограничения геометрии, диагностика и проверка на сервере](bizarre_anomalies/DIVER_DOWN.md)
 

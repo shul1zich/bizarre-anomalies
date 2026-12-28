@@ -28,6 +28,7 @@ function mt.__div(a,n) return a*(1/n) end
 function mt:Cross(v) return Vector(self.y*v.z-self.z*v.y,self.z*v.x-self.x*v.z,self.x*v.y-self.y*v.x) end
 function mt:Dot(b) return self.x*b.x+self.y*b.y+self.z*b.z end
 mt.DotProduct=mt.Dot
+function mt:Length2DSqr() return self.x^2+self.y^2 end
 function mt:LengthSqr() return self:Dot(self) end
 function mt:Length() return math.sqrt(self:LengthSqr()) end
 function mt:Length2D() return math.sqrt(self.x^2+self.y^2) end
@@ -41,7 +42,7 @@ vector_origin=zero; vector_up=Z
 function Angle(p,y) return {y=y,Forward=function() return V(math.cos(math.rad(y)),math.sin(math.rad(y)),0) end} end
 IN_FORWARD=1;IN_BACK=2;IN_JUMP=4;IN_DUCK=8;IN_SPEED=16;IN_ATTACK=32;IN_ATTACK2=64;IN_USE=128;IN_MOVELEFT=256;IN_MOVERIGHT=512
 MASK_PLAYERSOLID=1;MASK_SOLID_BRUSHONLY=2;MASK_PLAYERSOLID_BRUSHONLY=3
-CONTENTS_SLIME=1;CONTENTS_WATER=2;CONTENTS_LADDER=4;CONTENTS_PLAYERCLIP=8
+CONTENTS_GRATE=16;CONTENTS_SLIME=1;CONTENTS_WATER=2;CONTENTS_LADDER=4;CONTENTS_PLAYERCLIP=8
 MOVETYPE_WALK=2;MOVETYPE_NOCLIP=8;COLLISION_GROUP_PLAYER_MOVEMENT=8
 local hooks,packets,rx,cmd={},{},{},{}
 hook={Add=function(e,id,f) hooks[e]=hooks[e] or {};hooks[e][id]=f end,Remove=function(e,id) hooks[e][id]=nil end}
@@ -58,7 +59,7 @@ local function write(x) assert(x~=nil);buf[#buf+1]=x end
 local function read() idx=idx+1;assert(idx<=#buf);return buf[idx] end
 net={Start=function(k) buf={name=k} end,Receive=function(k,f) rx[k]=f end,
     WriteFloat=write,WriteUInt=write,WriteVector=write,WriteNormal=write,ReadFloat=read,ReadUInt=read,ReadVector=read,ReadNormal=read,
-    Send=function(who) assert(who);buf.to=who;packets[#packets+1]=buf end}
+    WriteString=write,ReadString=read,Send=function(who) assert(who);buf.to=who;packets[#packets+1]=buf end}
 function RecipientFilter() return {AddPVS=noop} end
 
 local boxes,contents,bound,triggers,probes={},0,500,{},0
@@ -89,7 +90,7 @@ local function slab(q,lo,hi)
     return first,last,normal
 end
 local function trace(q)
-    probes=probes+1
+    if not q.shadow then probes=probes+1 end
     local tr={Hit=false,HitPos=q.endpos,Fraction=1}
     for _,b in ipairs(boxes) do
         if not b.prop or q.mask==MASK_PLAYERSOLID then
@@ -98,7 +99,7 @@ local function trace(q)
             local first,last,n=slab(q,lo,hi)
             if first and first<tr.Fraction then
                 local start=first<0
-                tr={Hit=true,HitWorld=not b.prop,StartSolid=start,HitNormal=n,HitSky=b.sky,
+                tr={Hit=true,HitWorld=not b.prop,Entity=b.ent,StartSolid=start,HitNormal=n,HitSky=b.sky,
                     HitTexture=b.texture or 'brick/stone',HitNoDraw=b.nodraw,Contents=b.contents,
                     HitPos=q.start+(q.endpos-q.start)*math.max(0,first),Fraction=math.max(0,first),
                     FractionLeftSolid=start and (b.unknown and 0 or math.min(1,last)) or 0,
@@ -126,17 +127,24 @@ local function room(depth,height)
     if height then box(V(depth,-500,-120),V(500,500,height)) end
     return wall
 end
+local mv
 local function player(y)
     local p={valid=true,pos=V(-10.1,y or 0,.1),hull=10,vel=zero,mode=MOVETYPE_WALK,live=true,
         IsWeapon=no,InVehicle=no,Crouching=no,OnGround=yes,IsBot=no,WaterLevel=function() return 0 end,GetActiveWeapon=function(self) return self.gun end,
-        GetMoveType=function(self) return self.mode end,GetPos=function(self) return self.pos end,
+        SetMoveType=function(self,v) self.mode=v end,GetVelocity=function(self) return self.vel end,GetMoveType=function(self) return self.mode end,GetPos=function(self) return self.pos end,
         SetPos=function(self,pos) self.pos=pos;self.warps=self.warps+1 end,warps=0,
         GetHull=function(self) return V(-self.hull,-self.hull,0),V(self.hull,self.hull,72) end,
         Alive=function(self) return self.live end,SetLocalVelocity=function(self,v) self.vel=v end}
+    p.GetCurrentCommand=function() return mv end
     p.organism={owner=p,alive=true,hp=56,blood=3010}
     return p
 end
-local mv={angle=0,keys=IN_FORWARD,GetOrigin=function(self) return self.pos end,SetOrigin=function(self,v) self.pos=v end,
+mv={angle=0,keys=IN_FORWARD,
+    GetViewAngles=function(self) return Angle(0,self.angle) end,
+    CommandNumber=function(self) return self.number or 0 end,
+    ClearMovement=function(self) self.raw=0 end,
+    SetForwardSpeed=function(self,v) self.forward=v end,SetSideSpeed=function(self,v) self.side=v end,
+    SetUpSpeed=function(self,v) self.up=v end,GetOrigin=function(self) return self.pos end,SetOrigin=function(self,v) self.pos=v end,
     SetVelocity=function(self,v) self.vel=v end,SetFinalJumpVelocity=noop,GetMaxSpeed=function() return 160 end,GetForwardSpeed=function(self) return self.speed or 160 end,
     GetMoveAngles=function(self) return Angle(0,self.angle) end,
     KeyDown=function(self,k) return bit.band(self.keys,k)~=0 end,
@@ -153,9 +161,25 @@ local function tick(p,keys,angle)
     mv.keys=keys or IN_FORWARD;mv.angle=angle or 0;mv.pos=p.pos;mv.vel=p.vel
     run('Tick')
     mv.pos=p.pos
+    mv.number=(mv.number or 0)+1
+    mv.raw=100;mv.up=400;mv.forward=400;mv.side=500
     run('StartCommand',p,mv)
-    if run('Move',p,mv) then p.pos=mv.pos;p.vel=mv.vel end
-    assert(p.mode==MOVETYPE_WALK and p.organism.hp==56 and p.organism.blood==3010)
+    run('SetupMove',p,mv,mv)
+    if D.active[p] then
+        assert(mv.raw==0 and mv.forward==0 and mv.up==0 and mv.side==0,'unrestricted input')
+    end
+    if run('Move',p,mv) then
+        run('FinishMove',p,mv)
+        -- Emulate the walking shadow rejecting an origin in solid.
+        -- Never accept a release that still intersects the wall.
+        if p.mode==MOVETYPE_WALK then
+            local lo,hi=p:GetHull()
+            assert(not util.TraceHull({start=mv.pos,endpos=mv.pos,mins=lo,maxs=hi,mask=MASK_PLAYERSOLID,shadow=true}).StartSolid,
+                'walking shadow would roll the player back')
+        end
+        p.pos=mv.pos;p.vel=mv.vel
+    end
+    assert(p.mode==(D.active[p] and MOVETYPE_NOCLIP or MOVETYPE_WALK) and p.organism.hp==56 and p.organism.blood==3010)
 end
 local function start(p)
     if not D.owners[p] then check(D.Apply(p) and p.granted) end
@@ -170,7 +194,7 @@ local function start(p)
     error('no start, hint '..D.owners[p].hint)
 end
 local function stop(p)
-    check(D.Remove(p) and not D.owners[p] and not D.active[p] and not p.granted)
+    check(D.Remove(p) and p.mode==MOVETYPE_WALK and not D.owners[p] and not D.active[p] and not p.granted)
 end
 local function rejected(label,p)
     p=p or player()
@@ -237,7 +261,7 @@ room(5,0);bound=3;rejected('out of world')
 room(5,0);contents=CONTENTS_SLIME;rejected('slime')
 room(5,0).sky=true;rejected('sky')
 room(5,0).texture='TOOLS/TOOLSNODRAW';rejected('tool face')
-room(5,0).unknown=true;rejected('unknown solid interval')
+room(5,0).unknown=true;do local p=player();local q=start(p);check(q.depth==5,'missing fraction');stop(p) end
 room(5,0).contents=CONTENTS_PLAYERCLIP;rejected('player clip')
 room(5,0).prop=true;rejected('entity wall')
 room(16,0);box(V(16,-50,60),V(100,50,240));rejected('low ceiling')
@@ -347,7 +371,7 @@ do
     check(run('PlayerCanLegAttack',a)==nil and run('PlayerCanLegAttack',b)==false,'independent kick release')
     start(c)
     run('PlayerDisconnected',c)
-    check(not D.owners[c] and D.active[b] and c.warps==0,'disconnect')
+    check(not D.owners[c] and c.mode==MOVETYPE_WALK and D.active[b] and c.warps==0,'disconnect')
     run('ZB_EndRound')
     check(not next(D.active) and not next(D.owners) and not b.granted,'round')
     check(not next(hooks.SetupPlayerVisibility) and not next(hooks.PlayerUse) and not next(hooks.PlayerCanLegAttack),'extra hooks cleared')
@@ -393,9 +417,11 @@ for _,event in ipairs({'PlayerDeath','PlayerSilentDeath','Fake','unconscious','o
     elseif event=='map' then run('PreCleanupMap');run('PostCleanupMap')
     elseif event=='frozen' then p.frozen=true;tick(p)
     elseif event=='reload' then run('OnReloaded') end
-    check(not D.active[p] and D.Landing(q,p.pos,p.FakeRagdoll),'evacuation '..event)
+    check(not D.active[p] and p.mode==MOVETYPE_WALK and D.Landing(q,p.pos,p.FakeRagdoll),'evacuation '..event)
     if D.owners[p] then stop(p) end
-    check(not next(D.owners) and not next(hooks.Tick) and not next(hooks.StartCommand),'cleanup '..event)
+    check(not next(D.owners) and not next(hooks.Tick) and not next(hooks.StartCommand)
+        and not next(hooks.PlayerNoClip) and not next(hooks.SetupMove) and not next(hooks.FinishMove)
+        and not next(hooks.PlayerFootstep),'cleanup '..event)
 end
 print('DIVER DOWN server checks',count)
 
@@ -410,7 +436,7 @@ for _,yaw in ipairs({45,90,160,180,235,270}) do
     local worldCheck=util.IsInWorld
     util.IsInWorld=function(pos) return worldCheck(localSpace(pos)) end
     local function rotated(q)
-        local t={start=localSpace(q.start),endpos=localSpace(q.endpos),mask=q.mask}
+        local t={start=localSpace(q.start),endpos=localSpace(q.endpos),mask=q.mask,shadow=q.shadow}
         if q.maxs then
             local radius=(math.abs(f.x)+math.abs(f.y))*q.maxs.x
             t.mins=V(-radius,-radius,q.mins.z)
@@ -464,7 +490,7 @@ do
         run('Tick')
         local base=probes
         for _,p in ipairs(players) do
-            mv.keys=IN_FORWARD;mv.angle=0;mv.pos=p.pos;mv.vel=p.vel
+            mv.keys=IN_FORWARD;mv.angle=0;mv.pos=p.pos;mv.vel=p.vel;mv.number=0
             run('StartCommand',p,mv)
             if run('Move',p,mv) then p.pos=mv.pos;p.vel=mv.vel end
         end
@@ -503,6 +529,175 @@ do
     p.pos=V(-200,0,.2)
     tick(p)
     check(not D.active[p] and p.pos.x==-200 and p.warps==0,'external teleport')
+    stop(p)
+end
+
+-- Simulate Source snapping a walking player's origin back to the last
+-- free point. The old algorithm never got past step one on this input.
+local liveDiag,deniedDiag
+do
+    room(70,0)
+    local p=player()
+    local calls=0
+    local plan=D.Plan
+    D.Plan=function(...) calls=calls+1;return plan(...) end
+    local q=start(p)
+    local admissions=calls
+    check(q.mode==MOVETYPE_WALK and p.mode==MOVETYPE_NOCLIP and run('PlayerNoClip',p,true)==false,'segment not locked')
+    local saved=q.k
+    local stale
+    run('Move',p,mv)
+    check(q.k==saved,'first command replay')
+    advance(p,22)
+    saved=q.k
+    stale=p.pos
+    run('StartCommand',p,mv)
+    run('SetupMove',p,mv,mv)
+    run('Move',p,mv)
+    check(q.k==saved and mv.pos:Distance(stale)<.001,'duplicate authoritative command')
+    mv.pos=V(999,500,700)
+    run('FinishMove',p,mv)
+    check(mv.pos:Distance(stale)<.001,'finish lost segment')
+    for _=1,62 do
+        p.pos=q.a
+        local k=q.k
+        tick(p)
+        assert(q.k>k and p.pos:Distance(D.Point(q,q.k))<.001,'rollback poisoned progress')
+    end
+    check(q.corrections>=60 and q.k>.3,'correction counter')
+    local k=q.k
+    advance(p,8,IN_FORWARD+IN_MOVERIGHT+IN_JUMP+IN_SPEED)
+    check(q.k>k and p.pos.y==0 and p.pos.z<1,'free flight escaped path')
+    -- Simulate Z-City zeroing the movement buttons after StartCommand.
+    k=q.k;mv.number=mv.number+1;mv.keys=IN_BACK;mv.pos=p.pos
+    run('StartCommand',p,mv)
+    mv.keys=0
+    run('SetupMove',p,mv,mv)
+    run('Move',p,mv)
+    check(q.k<k,'lost back input after HG')
+    advance(p,190)
+    check(not D.active[p] and p.pos:Distance(q.b)<.3 and p.mode==MOVETYPE_WALK and calls==admissions,'replanned or stuck')
+    check(not run('PlayerNoClip',p,false) and not run('PlayerFootstep',p),'mode release')
+    stop(p)
+    D.Plan=plan
+end
+do
+    room(12,0)
+    local p=player()
+    start(p)
+    advance(p,100)
+    p.mode=0
+    run('Tick')
+    check(not D.active[p] and p.mode==0 and util.IsInWorld(p.pos),'overrode external movement mode')
+    p.mode=MOVETYPE_WALK
+    stop(p)
+end
+-- Explicit non-world hit entities. No guessed class from the material.
+local function wallEntity(b,class,moving,loose)
+    b.prop=true
+    b.ent={valid=true,GetInternalVariable=function() return b.state end,GetClass=function() return class end,
+        GetVelocity=function() return moving and X*8 or zero end,
+        GetPhysicsObject=function() return {valid=true,IsMotionEnabled=function() return loose end} end}
+end
+for _,class in ipairs({'prop_door_rotating','func_door','func_door_rotating','func_wall',
+    'prop_dynamic','prop_physics','func_brush'}) do
+    local b=room(3,0)
+    b.unknown=true
+    b.texture='**studio**'
+    wallEntity(b,class)
+    local p=player()
+    local q=start(p)
+    check(q.barrier==b.ent and q.depth==3,'entity pass '..class)
+    b.lo.y=20 -- door opened after admission
+    advance(p,266)
+    check(not D.active[p] and p.pos:Distance(q.b)<.01,'moving door invalidated route')
+    stop(p)
+end
+wallEntity(room(4,0),'prop_physics',false,true);rejected('loose prop')
+wallEntity(room(4,0),'prop_door_rotating',true);rejected('moving door')
+do
+    local b=room(4,0)
+    wallEntity(b,'prop_door_rotating');b.state=1;rejected('rotating hinge')
+    wallEntity(b,'func_door_rotating');b.state=3;rejected('moving brush')
+end
+BZ.Doors={Manages=yes}
+wallEntity(room(4,0),'func_door');rejected('managed door')
+BZ.Doors=nil
+for _,material in ipairs({'brick/wall','concrete/plaster','metal/fence','metal/grate'}) do
+    local b=room(32,0);b.texture=material;b.unknown=true
+    if material:find('metal') then b.hi.z=28 end
+    local p=player()
+    local q=start(p)
+    advance(p,266)
+    check(q.depth==32 and p.mode==MOVETYPE_WALK and p.pos:Distance(q.b)<.02,material)
+    stop(p)
+end
+do
+    -- A central ray and the lower ray pass through this grate.
+    local b=room(2,0)
+    b.lo.y=-8;b.hi.y=-6;b.contents=CONTENTS_GRATE
+    local p=player()
+    D.Apply(p)
+    advance(p,36)
+    check(D.active[p] and D.active[p].depth==2,'narrow fence bar')
+    advance(p,268)
+    check(p.pos.x>14 and p.mode==MOVETYPE_WALK,'bar exit')
+    stop(p)
+end
+do
+    local b=room(160,0);b.unknown=true
+    local p=player()
+    p.hull=16;p.pos=V(-16.1,0,.1)
+    local before=probes
+    D.Apply(p)
+    advance(p,11)
+    check(D.active[p] and D.active[p].depth==160 and probes-before<120,'bounded fallback span')
+    stop(p)
+    room(10,0).unknown=true
+    box(V(12,-110,0),V(24,110,107)).unknown=true
+    rejected('gap between adjacent layers')
+end
+-- The exit spans two stair treads. Old centre-only fit intersected the
+-- upper tread and the spare test demanded a level second landing.
+do
+    room(24,0)
+    box(V(42,-200,0),V(60,200,7))
+    box(V(60,-200,0),V(120,200,14))
+    local p=player()
+    local q=start(p)
+    check(q.b.z>7 and q.b.z<8 and q.spare.z>14,'stair landing')
+    advance(p,270)
+    check(p.mode==MOVETYPE_WALK and p.pos.z>7,'step revalidation')
+    stop(p)
+end
+do
+    local b=room(60,0)
+    local p=player()
+    p.PrintMessage=noop;p.IsAdmin=no
+    D.Apply(p)
+    for _,pkt in ipairs(packets) do assert(pkt.name~='bz_diver_diag','diagnostic leaked while off') end
+    cmd.bz_diver_debug(p,nil,{'1'})
+    local q=start(p)
+    local countBefore=#packets
+    advance(p,100)
+    local last
+    for i=countBefore+1,#packets do
+        if packets[i].name=='bz_diver_diag' then
+            assert(packets[i].to==p and (not last or i>last),'wrong debug recipient')
+            last=i
+        end
+    end
+    liveDiag=packets[last]
+    check(liveDiag and liveDiag[2]:find('plan=',1,true) and liveDiag[3]==1 and liveDiag[4]==2
+        and liveDiag[5].x==0 and liveDiag[6].x==q.b.x and #packets-countBefore<=10,'diagnostic route')
+    advance(p,115,IN_BACK)
+    check(p.mode==MOVETYPE_WALK and not D.active[p],'diagnostic affected controls')
+    boxes[3].hi.z=-45
+    advance(p,28)
+    deniedDiag=packets[#packets-1]
+    check(deniedDiag.name=='bz_diver_diag' and deniedDiag[2]:find('no floor',1,true) and deniedDiag[3]==2,'diagnostic reason')
+    cmd.bz_diver_debug(p,nil,{'0'})
+    check(not D.owners[p].diag and packets[#packets][1]==0,'diagnostic off')
     stop(p)
 end
 
@@ -590,17 +785,29 @@ for _,language in ipairs({'en','ru'}) do
         me.pos=D.Point(q,.5)
         local sound={Volume=.65,SoundLevel=70}
         run('EntityEmitSound',sound)
-        check(sound.Volume<.65 and sound.Volume>.2 and run('PreDrawViewModel')==true)
+        check(sound.Volume==.65 and run('PreDrawViewModel')==true and run('PlayerFootstep',me)==true)
         check(not run('EntityEmitSound',{Channel=CHAN_VOICE,Volume=1,SoundLevel=70}))
         mv.keys=0;run('Move',me,mv);run('HUDPaint')
         state(5);run('HUDPaint')
         state(4);run('HUDPaint')
         check(labels[strings['diver.pause']] and labels[strings['diver.back']] and labels[strings['diver.forward']])
         state(0)
-        check(not D.active[me] and not next(hooks.HUDPaint) and not next(hooks.EntityEmitSound)
+        check(not D.active[me] and not next(hooks.HUDPaint) and not next(hooks.EntityEmitSound or {}) and not next(hooks.PlayerFootstep)
             and not next(hooks.PostHGCalcView) and not next(hooks.PreDrawViewModel),'client release')
     end
 end
+local marks=0
+render.DrawLine=noop
+render.DrawWireframeSphere=function() marks=marks+1 end
+readPacket(liveDiag)
+run('HUDPaint')
+run('PostDrawTranslucentRenderables',false,false,false)
+check(marks==2 and labels['DIVER DOWN    Опора на выходе  +     move / active'],'active diagnostics display')
+readPacket(deniedDiag)
+run('HUDPaint')
+check(labels['DIVER DOWN    Опора на выходе  −     deny / exit / no floor'],'rejection diagnostics display')
+readPacket({name='bz_diver_diag',0})
+check(not next(hooks.HUDPaint) and not next(hooks.PostDrawTranslucentRenderables),'debug hooks')
 copies=0;draws=0
 for _=1,9 do readPacket(entryWave) end
 run('PostDrawTranslucentRenderables',true,false,false)
@@ -621,7 +828,7 @@ local z='BZ_ZCITY_FULL_ROOT'
 contract(z,'/lua/homigrad/fake/sv_tier_0.lua',{'hook_Run("Ragdoll_Create", ply, ragdoll)','hook_Run("Fake", ply, ragdoll','ply:GetPos() - ply:GetBoneMatrix(0):GetTranslation() + vector_up * 36','hook.Add("DoPlayerDeath", "Fake"'})
 contract(z,'/lua/homigrad/organism/tier_1/sv_organism.lua',{'hook.Run("HG_OnOtrub", owner); hook.Run("PlayerDropWeapon", owner)'})
 contract(z,'/lua/homigrad/dynamic_anims_util/animations/legkick/sv_legkick.lua',{'hook.Run( "PlayerCanLegAttack", self ) == false','self.InLegKick = CurTime()'})
-contract(z,'/lua/homigrad/movement/sh_inertia.lua',{'mv:SetMaxSpeed(inertia_len)','cmd:KeyDown(IN_JUMP)'})
+contract(z,'/lua/homigrad/movement/sh_inertia.lua',{'if (ply:GetMoveType() == MOVETYPE_NOCLIP) then','mv:SetMaxSpeed(inertia_len)','cmd:KeyDown(IN_JUMP)'})
 contract(z,'/lua/homigrad/cl_camera.lua',{'hook_Run("PostHGCalcView", ply, view)','hook_Run("PostPostHGCalcView", ply, view)'})
 contract(z,'/lua/weapons/homigrad_base/sh_bullet.lua',{'bullet.Attacker = owner','bullet.Inflictor = self'})
 contract(z,'/lua/homigrad/phys_bullets/sh_plugin.lua',{'PLUGIN:RunHook("BulletPostSetup", bullet)','PLUGIN:RunHook("BulletThink", self) == false','function PLUGIN.Class_Bullet:Remove()'})

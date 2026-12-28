@@ -1,5 +1,5 @@
--- DIVER DOWN. The player stays solid in MOVETYPE_WALK. Only commands on
--- the server's finite, checked segment bypass normal Source movement.
+-- DIVER DOWN. Only the server can open a finite segment. Engine free flight
+-- is never used to integrate movement, even while the BSP shadow is off.
 if BZ.Diver and BZ.Diver.Reset then BZ.Diver.Reset() end
 local D={active={},config={seconds=4,maxDepth=160,notice=24,rise=18,drop=30,idle=.9,limit=12}}
 BZ.Diver=D
@@ -14,11 +14,11 @@ end
 function D.Forward(mv)
     return Angle(0,mv:GetMoveAngles().y,0):Forward()
 end
-function D.Direction(q,mv)
+function D.Direction(q,mv,view)
     local u=(mv:KeyDown(IN_FORWARD) and 1 or 0)-(mv:KeyDown(IN_BACK) and 1 or 0)
     local v=(mv:KeyDown(IN_MOVERIGHT) and 1 or 0)-(mv:KeyDown(IN_MOVELEFT) and 1 or 0)
     if u==0 and v==0 then return 0 end
-    local f=D.Forward(mv)
+    local f=view and Angle(0,view.y,0):Forward() or D.Forward(mv)
     local dot=(f*u+f:Cross(vector_up)*v):Dot(q.dir)
     if math.abs(dot)<.35 then return 0 end
     return dot>0 and 1 or -1
@@ -27,7 +27,33 @@ end
 -- Do not touch binds, weapon timers, hulls, collision groups or health.
 local blocked=bit.bor(IN_ATTACK,IN_ATTACK2,IN_USE,IN_SPEED,IN_JUMP,IN_DUCK)
 local function command(p,cmd)
-    if D.active[p] then cmd:RemoveKey(blocked) end
+    local q=D.active[p]
+    if not q then return end
+    -- Preserve directional buttons for a single signed axis. Clear all
+    -- engine thrust, including upmove, even if a different Move hook wins.
+    q.input=D.Direction(q,cmd,cmd:GetViewAngles())
+    if SERVER then q.number=cmd:CommandNumber() end
+    cmd:RemoveKey(blocked)
+    cmd:ClearMovement()
+end
+local function constrain(p,mv)
+    if not D.active[p] then return end
+    mv:SetForwardSpeed(0)
+    mv:SetSideSpeed(0)
+    mv:SetUpSpeed(0)
+    mv:SetVelocity(vector_origin)
+end
+local function footsteps(p)
+    if D.active[p] then return true end
+end
+local function place(q,mv)
+    mv:SetOrigin(D.Point(q,q.k))
+    mv:SetVelocity(q.velocity)
+    mv:SetFinalJumpVelocity(vector_origin)
+end
+local function finish(p,mv)
+    local q=D.active[p]
+    if q and q.velocity then place(q,mv) end
 end
 local function interaction(p)
     if D.active[p] then return false end
@@ -61,30 +87,49 @@ local function firstThink(b)
     end
 end
 function D.Assign(p,q)
+    local old=D.active[p]
+    if SERVER and old and old.mode and IsValid(p) and p:GetMoveType()==MOVETYPE_NOCLIP then
+        p:SetMoveType(old.mode)
+    end
     local empty=not next(D.active)
     D.active[p]=q
     if empty and q then
         hook.Add('StartCommand',id,command,HOOK_HIGH or -1)
+        hook.Add('SetupMove',id,constrain,HOOK_HIGH or -1)
+        hook.Add('PlayerFootstep',id,footsteps,HOOK_HIGH or -1)
         hook.Add('EntityFireBullets',id,bullets)
         hook.Add('HG.Plugin.List[PhysBullet].Hooks[BulletPostSetup]',id,created)
         hook.Add('HG.Plugin.List[PhysBullet].Hooks[BulletThink]',id,firstThink,HOOK_HIGH or -1)
         if SERVER then
             hook.Add('Tick',id,D.Watch)
+            hook.Add('PlayerNoClip',id,interaction,HOOK_HIGH or -1)
+            hook.Add('FinishMove',id,finish,HOOK_LOW or 1)
             hook.Add('PlayerCanLegAttack',id,interaction,HOOK_HIGH or -1)
             hook.Add('PlayerUse',id,interaction,HOOK_HIGH or -1)
             hook.Add('SetupPlayerVisibility',id,visibility)
         end
     elseif not empty and not next(D.active) then
         hook.Remove('StartCommand',id)
+        hook.Remove('SetupMove',id)
+        hook.Remove('PlayerFootstep',id)
         hook.Remove('EntityFireBullets',id)
         hook.Remove('HG.Plugin.List[PhysBullet].Hooks[BulletPostSetup]',id)
         hook.Remove('HG.Plugin.List[PhysBullet].Hooks[BulletThink]',id)
         if SERVER then
             hook.Remove('Tick',id)
+            hook.Remove('PlayerNoClip',id)
+            hook.Remove('FinishMove',id)
             hook.Remove('PlayerCanLegAttack',id)
             hook.Remove('PlayerUse',id)
             hook.Remove('SetupPlayerVisibility',id)
         end
+    end
+    if SERVER and q then
+        -- Source CBasePlayer::VPhysicsShadowUpdate can put a walking
+        -- player back at lastValidPosition even after a custom Move.
+        q.mode=p:GetMoveType()
+        q.k=0
+        p:SetMoveType(MOVETYPE_NOCLIP)
     end
 end
 function D.Move(p,mv)
@@ -94,18 +139,24 @@ function D.Move(p,mv)
         q=D.Try(D.owners[p],mv,CurTime())
         if not q then return end
     end
-    -- CMoveData is rewound by prediction. Derive progress from its origin
-    -- on every replay instead of integrating into a Lua frame counter.
+    -- Only prediction derives k from the rewound origin. The server
+    -- integrates the accepted route independently of physics corrections.
     local pos=mv:GetOrigin()
-    local k=D.Progress(q,pos)
-    local sign=q.force or D.Direction(q,mv)
+    local measured=D.Progress(q,pos)
+    local k=SERVER and q.k or measured
+    local sign=q.force or q.input or D.Direction(q,mv)
+    q.input=nil
     if SERVER then
-        if D.Interrupted(q,mv,k) then return true end
+        if D.Interrupted(q,mv,measured) then return true end
+        if q.number and q.number>0 and q.number==q.applied then
+            place(q,mv)
+            return true
+        end
+        q.applied=q.number
         sign=D.Control(q,sign,CurTime(),k)
-    elseif not p:Alive() or IsValid(p.FakeRagdoll) or p:GetMoveType()~=MOVETYPE_WALK
+    elseif not p:Alive() or IsValid(p.FakeRagdoll) or
+        (p:GetMoveType()~=MOVETYPE_WALK and p:GetMoveType()~=MOVETYPE_NOCLIP)
         or pos:DistToSqr(D.Point(q,k))>16 then
-        -- A spawn or external relocation can precede the end packet.
-        -- Never predict an old crossing from an unrelated origin.
         return
     end
     local nextK=math.Clamp(k+sign*engine.TickInterval()/C.seconds,0,1)
@@ -114,10 +165,11 @@ function D.Move(p,mv)
         nextK=k
         sign=0
     end
-    mv:SetOrigin(D.Point(q,nextK))
-    mv:SetVelocity((q.b-q.a)*(sign/C.seconds))
-    mv:SetFinalJumpVelocity(vector_origin)
+    q.k=nextK
+    q.velocity=(q.b-q.a)*(sign/C.seconds)
+    place(q,mv)
     if SERVER then
+        q.sign=sign
         D.Cross(q,k,nextK)
     elseif IsFirstTimePredicted() then
         q.sign=sign
