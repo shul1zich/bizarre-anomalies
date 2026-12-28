@@ -1,14 +1,14 @@
 -- DIVER DOWN. Only the server can open a finite segment. Engine free flight
 -- is never used to integrate movement, even while the BSP shadow is off.
 if BZ.Diver and BZ.Diver.Reset then BZ.Diver.Reset() end
-local D={active={},config={seconds=4,maxDepth=160,notice=24,rise=32,drop=64,step=18,offset=16,join=6,propReach=80,idle=.9,limit=12}}
+local D={active={},config={seconds=4,maxDepth=160,notice=24,rise=32,drop=64,minZ=-16383,doubleTap=.30,step=18,offset=16,join=6,propReach=80,idle=.9,limit=12}}
 BZ.Diver=D
 include('bizarre/diver/sh_obstacles.lua')
 local id='BZ.Diver'
 local C=D.config
 function D.Point(q,k)
     local pt=q.a+(q.b-q.a)*k
-    pt.z=q.a.z+(q.b.z-q.a.z)*k*k*(3-2*k)
+    if not q.vertical then pt.z=q.a.z+(q.b.z-q.a.z)*k*k*(3-2*k) end
     return pt
 end
 function D.Progress(q,pos)
@@ -34,7 +34,12 @@ local function command(p,cmd)
     if not q then return end
     -- Preserve directional buttons for a single signed axis. Clear all
     -- engine thrust, including upmove, even if a different Move hook wins.
-    q.input=D.Direction(q,cmd,cmd:GetViewAngles())
+    if q.vertical then
+        q.input=1
+        if SERVER and cmd:KeyDown(IN_JUMP) then q.cancel=true end
+    else
+        q.input=D.Direction(q,cmd,cmd:GetViewAngles())
+    end
     if SERVER then q.number=cmd:CommandNumber() end
     cmd:RemoveKey(blocked)
     cmd:ClearMovement()
@@ -67,6 +72,7 @@ local function visibility(p)
     local q=D.active[p]
     if not q then return end
     local d=(p:GetPos()-q.a):Dot(q.dir)
+    if q.vertical then d=d-q.hi.z*.8 end
     if d>=q.near and d<=q.far then
         local anchor=d>(q.near+q.far)*.5 and q.b or q.a
         AddOriginToPVS(anchor+vector_up*(q.hi.z*.8))
@@ -134,7 +140,7 @@ function D.Assign(p,q)
         q.mode=p:GetMoveType()
         q.k=0
         p:SetMoveType(MOVETYPE_NOCLIP)
-        D.PairStart(q)
+        if not q.vertical then D.PairStart(q) end
     end
 end
 function D.Move(p,mv)
@@ -149,7 +155,7 @@ function D.Move(p,mv)
     local pos=mv:GetOrigin()
     local measured=D.Progress(q,pos)
     local k=SERVER and q.k or measured
-    local sign=q.force or q.input or D.Direction(q,mv)
+    local sign=q.force or q.input or (q.vertical and 1) or D.Direction(q,mv)
     q.input=nil
     if SERVER then
         if D.Interrupted(q,mv,measured) then return true end
@@ -172,7 +178,7 @@ function D.Move(p,mv)
     end
     q.k=nextK
     q.velocity=(q.b-q.a)*(sign/C.seconds)
-    q.velocity.z=q.velocity.z*6*nextK*(1-nextK)
+    if not q.vertical then q.velocity.z=q.velocity.z*6*nextK*(1-nextK) end
     place(q,mv)
     if SERVER then
         q.sign=sign

@@ -10,8 +10,8 @@ include('bizarre/diver/sv_route.lua')
 util.AddNetworkString('bz_diver_diag')
 local function progress(q)
     local actual=D.Progress(q,q.p:GetPos())
-    return ('depth=%.2f progress=%.1f%% plan=%.1f%% dir=%d forced=%d t=%.2f corrections=%d lastDelta=%.2f'):format(
-        q.depth,actual*100,q.k*100,q.sign or 0,q.force or 0,CurTime()-q.started,q.corrections or 0,q.error or 0)
+    return ('depth=%.2f drop=%.1f progress=%.1f%% plan=%.1f%% dir=%d forced=%d t=%.2f corrections=%d lastDelta=%.2f'):format(
+        q.depth,q.drop,actual*100,q.k*100,q.sign or 0,q.force or 0,CurTime()-q.started,q.corrections or 0,q.error or 0)
 end
 local function debugState(s,stage,reason,q,contact)
     local d=s.diag
@@ -83,18 +83,21 @@ local function send(p,code,q)
     if not IsValid(p) or p:IsBot() then return end
     net.Start('bz_diver_state')
     net.WriteUInt(code,3)
-    if code==3 then
+    if code==3 or code==6 then
         for _,v in ipairs({q.a,q.b}) do
             net.WriteFloat(v.x); net.WriteFloat(v.y); net.WriteFloat(v.z)
         end
         net.WriteFloat(q.near); net.WriteFloat(q.far)
-    end
+        net.WriteFloat(q.drop)
+    elseif code==7 then net.WriteFloat(q.drop) end
     net.Send(p)
 end
-local function hint(s,code)
-    if s.hint==code then return end
-    s.hint=code
-    send(s.p,code)
+local function hint(s,code,q)
+    local height
+    if code==1 and q.drop>C.drop then code=7; height=math.floor(q.drop+.5) end
+    if s.hint==code and s.height==height then return end
+    s.hint=code; s.height=height
+    send(s.p,code,q)
 end
 local function wave(q,far)
     local t=CurTime()
@@ -102,7 +105,7 @@ local function wave(q,far)
     q.waveAt=t+.24
     local n=far and q.dir or -q.dir
     local pt=q.a+q.dir*(far and q.far or q.near)
-    pt.z=(far and q.b.z or q.a.z)+q.hi.z*.55
+    if not q.vertical then pt.z=(far and q.b.z or q.a.z)+q.hi.z*.55 end
     pt=pt+n*.65
     local rf=RecipientFilter()
     rf:AddPVS(pt+n*5)
@@ -117,7 +120,7 @@ function D.Cross(q,k,nextK)
     elseif a>entry and b<=entry then wave(q,false) end
 end
 local function clear(s)
-    s.check=nil; s.touch=nil; s.face=nil; s.preview=nil
+    s.denied=nil; s.check=nil; s.touch=nil; s.face=nil; s.preview=nil
     hint(s,0)
 end
 local function close(q,reason)
@@ -145,8 +148,70 @@ local function eligible(p,t)
     return true
 end
 
+local function begin(s,q,t)
+    local p=s.p
+    -- StartCommand for this first input ran before we locked the route.
+    local cmd=p:GetCurrentCommand()
+    q.number=cmd and cmd:CommandNumber()
+    q.started=t; q.last=t
+    s.touch=nil; s.tap=nil; s.queue=nil; s.denied=nil; s.hint=3; s.last=nil
+    D.Assign(p,q)
+    debugState(s,'start','locked',q)
+    send(p,q.vertical and 6 or 3,q)
+    wave(q,false)
+    return q
+end
+
+-- Read the bound action, not a physical key. Only the second press is
+-- consumed. Hold it clear while the engine finishes standing back up.
+local function crouch(p,cmd)
+    local s=D.owners[p]
+    if not s or D.active[p] then return end
+    local down=cmd:KeyDown(IN_DUCK)
+    local pressed=down and not s.duck
+    s.duck=down
+    if not (s.tap or pressed or s.queue) then return end
+    local t=CurTime()
+    if not p:OnGround() or p:GetMoveType()~=MOVETYPE_WALK or cmd:KeyDown(IN_JUMP)
+        or cmd:KeyDown(IN_ATTACK) or cmd:KeyDown(IN_ATTACK2) or cmd:KeyDown(IN_USE)
+        or IsValid(p.FakeRagdoll) then
+        s.tap=nil; s.queue=nil; return
+    end
+    if s.tap and t-s.tap>C.doubleTap then s.tap=nil end
+    if pressed and not s.queue then
+        if not s.tap then
+            if eligible(p,t) then s.tap=t end
+            return
+        end
+        s.tap=nil; s.queue=t+.5
+    end
+    if s.queue then cmd:RemoveKey(IN_DUCK) end
+end
+local function descend(s,mv,t)
+    local p=s.p
+    if p:Crouching() and t<s.queue then return end
+    s.queue=nil
+    local ok,why=eligible(p,t)
+    local q,detail
+    -- Z-City sets max speed from XY inertia, including zero at rest.
+    -- The eligibility checks above already cover external immobilizers.
+    if ok and p:OnGround() then
+        q,why,detail=D.FloorRoute(p,mv:GetOrigin())
+    end
+    if q then return begin(s,q,t) end
+    s.last=why or 'blocked descent'
+    s.denied=t+.95
+    debugState(s,'deny',s.last,detail)
+    hint(s,2)
+end
+
 function D.Try(s,mv,t)
     local p=s.p
+    if s.queue then return descend(s,mv,t) end
+    if s.denied then
+        if t<s.denied and not mv:KeyDown(IN_FORWARD) then return end
+        clear(s)
+    end
     if not mv:KeyDown(IN_FORWARD) or mv:KeyDown(IN_BACK) or mv:KeyDown(IN_JUMP) or mv:KeyDown(IN_DUCK)
         or not p:OnGround() then
         if s.check then clear(s) end
@@ -181,7 +246,7 @@ function D.Try(s,mv,t)
     -- Preview once on approach. A stationary player inching forward
     -- needn't re-run a full wall section every 120 ms. Never reuse a
     -- preview to authorize entry.
-    if q.near-q.radius>2 and s.hint==1 and s.face and q.dir:Dot(s.face)>.999
+    if q.near-q.radius>2 and (s.hint==1 or s.hint==7) and s.face and q.dir:Dot(s.face)>.999
         and s.preview and t-s.preview<.45 then s.touch=nil; return end
     -- On first contact take the cheap measurement only. Pay for the
     -- body sweeps once when the next command confirms the same face.
@@ -201,19 +266,10 @@ function D.Try(s,mv,t)
     if q.near-q.radius>2 then
         s.touch=nil; s.face=q.dir; s.preview=t
         debugState(s,'probe','approach',q)
-        hint(s,1)
+        hint(s,1,q)
         return
     end
-    -- StartCommand for this first input ran before we locked the route.
-    local cmd=p:GetCurrentCommand()
-    q.number=cmd and cmd:CommandNumber()
-    q.started=t; q.last=t
-    s.touch=nil; s.hint=3; s.last=nil
-    D.Assign(p,q)
-    debugState(s,'start','locked',q)
-    send(p,3,q)
-    wave(q,false)
-    return q
+    return begin(s,q,t)
 end
 local function force(q,sign)
     if q.force==sign then return end
@@ -223,6 +279,10 @@ local function force(q,sign)
 end
 function D.Control(q,sign,t,k)
     q.last=t
+    if q.vertical and q.cancel then
+        q.cancel=nil
+        if not q.force then q.why='jump cancel'; force(q,-1) end
+    end
     if sign==0 then q.idle=q.idle or t else q.idle=nil end
     if not q.force and (t-q.started>=C.limit or q.idle and t-q.idle>=C.idle) then
         q.why=t-q.started>=C.limit and 'time limit' or 'idle'
@@ -325,10 +385,10 @@ function D.Finish(q,mv,sign)
     end
     local s=D.owners[q.p]
     close(q,sign>0 and 'crossed' or 'returned')
-    if sign<0 and q.force then s.release=pt; s.face=q.dir end
+    if sign<0 and q.force and not q.vertical then s.release=pt; s.face=q.dir end
     mv:SetOrigin(pt)
     if sign>0 and pt.z>q.ground.z+.5 then q.p:SetGroundEntity(NULL) end
-    mv:SetVelocity(q.force and vector_origin or q.dir*(q.length*sign/C.seconds))
+    mv:SetVelocity((q.force or q.vertical) and vector_origin or q.dir*(q.length*sign/C.seconds))
     mv:SetFinalJumpVelocity(vector_origin)
     wave(q,sign>0)
     return true
@@ -344,7 +404,7 @@ function D.Watch()
             if not ok or t-q.last>1.5 or t-q.started>C.limit+C.seconds*2+1 then
                 rescue(q,reason or (t-q.last>1.5 and 'missing Move' or 'watchdog timeout'),p.FakeRagdoll)
             else
-                D.PairCheck(q,t)
+                if not q.vertical then D.PairCheck(q,t) end
                 if D.owners[p].diag then debugState(D.owners[p],'move',q.why or (q.sign==0 and 'paused' or 'active'),q) end
             end
         end
@@ -353,6 +413,7 @@ end
 
 function D.Apply(p)
     if D.owners[p] or not BZ.Schultz.Live(p) or BZ.Suppressed(p) then return false end
+    if not next(D.owners) then hook.Add('StartCommand',id..'.Duck',crouch,HOOK_HIGH or -1) end
     D.owners[p]={p=p,hint=0}
     BZ.SetAnomalyActive(p,'diver_down',true)
     return true
@@ -360,6 +421,7 @@ end
 function D.Suppress(p)
     local s=D.owners[p]
     if not s then return end
+    s.tap=nil; s.queue=nil
     if D.active[p] then rescue(D.active[p],'suppressed',p.FakeRagdoll) else clear(s) end
 end
 function D.Remove(p,discard)
@@ -372,6 +434,7 @@ function D.Remove(p,discard)
     else D.Suppress(p) end
     debugOff(s)
     D.owners[p]=nil
+    if not next(D.owners) then hook.Remove('StartCommand',id..'.Duck') end
     BZ.SetAnomalyActive(p,'diver_down',false)
     return true
 end

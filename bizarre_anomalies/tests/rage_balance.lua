@@ -35,7 +35,12 @@ hg={organism={module={blood={noop,blood},pain={noop,pain},pulse={noop,pulse},lun
 local main=function(p,o) o.needotrub=false; o.consciousness=1; for _,k in ipairs({'stamina','lungs','blood','pain','pulse'}) do hg.organism.module[k][2](p,o,0.1) end; o.otrub=o.needotrub; o.fake=o.blood<2700 or o.needotrub; if not o.alive then p:Kill() end end
 local mov=function(p) p.seenBlood=p.organism.blood; p.seenShock=p.organism.shock; p.seenPain=p.organism.pain; p.seenImm=p.organism.immobilization end; local fake=function(p) if p.organism.blood<2900 or p.organism.fracture then return false end end
 local native=function(p,d)
+ p.nativeCalls=(p.nativeCalls or 0)+1
  p.lastDamage=d.amount
+ if p.headWound then
+  local o=p.organism
+  o.skull=o.skull+.1; o.brain=o.brain+.05; o.wounds[#o.wounds+1]={19}
+ end
  if p.testInjury then
   local o=p.organism; o.shock=70; o.painadd=90; o.immobilization=25
   if p.testInjury=='bleed' then o.wounds={{22}} end
@@ -82,14 +87,48 @@ hg.LightStunPlayer(p); assert(p.stunned and p.FakeRagdoll); tick(p,102); assert(
 o.bleedStep=228; tick(p,103); o.bleedStep=0; eq(R.Level(p),.20); eq(R.Support(p),1); eq(o.larm,0); eq(o.brain,0); eq(o.skull,0); assert(not o.larmdislocation); eq(o.rarm,1); assert(o.rarmamputated); eq(#o.wounds,2); eq(o.internalBleed,6); pulse(103.4); assert(not p.rises); p.blockRise=true; pulse(103.9); assert(p.attempts==1 and not p.rises); p.blockRise=false; tick(p,104.2); pulse(104.3); assert(p.rises==1)
 -- No new trauma, normal wound/damage path, and no repeated healing of old injuries.
 o.larm=.2; eq(hg.organism.input_list.larmup(o),.35); eq(o.larm,.2); p.testInjury='trauma'; damage(p,2); p.testInjury=nil; eq(p.lastDamage,100); eq(o.larm,.2); eq(o.brain,0); eq(o.rarm,1); eq(#o.wounds,3)
--- Peak head cost, peak-only private mark, delayed automatic rise, and full force.
+-- Native head trauma, peak-only private mark, delayed automatic rise, and full force.
 o.bleedStep=560; tick(p,104.3); o.bleedStep=0; eq(R.Level(p),800/1200)
-local attacker=player(); function p:IsBot() return false end; p.FakeRagdoll={}; local before=o.blood; local d=damage(p,1,attacker); eq(d.amount,0); eq(o.blood,before-500); eq(R.Level(p),1); eq(R.Support(p),1); assert(marks[#marks][1]==p and marks[#marks][2]==attacker); pulse(104.5); assert(p.rises==1); tick(p,104.8); pulse(104.9); assert(p.rises==2)
+local attacker=player(); function p:IsBot() return false end; p.FakeRagdoll={}; local before=o.blood
+local d=damage(p,1,attacker); eq(d.amount,100); eq(o.blood,before); eq(R.Level(p),800/1200)
+o.bleedStep=400; tick(p,104.31); o.bleedStep=0; eq(R.Level(p),1); eq(R.Support(p),1); assert(marks[#marks][1]==p and marks[#marks][2]==attacker); pulse(104.5); assert(p.rises==1); tick(p,104.8); pulse(104.9); assert(p.rises==2)
 local attacker2=player(); damage(p,2,attacker2); assert(marks[#marks][2]==attacker2); meta.LegAttack(p); eq(p.kick,5); eq(o.legstrength,1); local speed,punch,attack,kick,resist=R.Stats(1); eq(speed,2.2); eq(punch,6); eq(attack,3); eq(kick,5); eq(resist,.35); eq(p.lastDamage,65); eq(select(5,R.Stats(.99)),0)
 local wound=o.wounds[1][1]; tick(p,105); eq(o.wounds[1][1],wound); eq(o.rarm,1)
-p.organism.blood=450; tick(p,106); assert(p:Alive()); h.SetupMove['HG(StartCommand)'](p); eq(p.seenBlood,5000); eq(p.organism.blood,450); damage(p,1); assert(not p:Alive()); eq(p.organism.blood,0); assert(hg.ExplodeHead==nativeHead and hg.Fake==nativeFake and h['Org Think'].Main==main and not t['BZ.Rage'] and hg.organism.input_list.larmup==nativeBone and hg.LightStunPlayer==nativeStun)
--- First head hit costs blood and crosses the new stability threshold.
-p=player(); now=200; assert(R.Apply(p)); damage(p,1); eq(p.organism.blood,4500); eq(R.Level(p),500/1200); assert(not p.stunned and not p.FakeRagdoll); for i=1,9 do damage(p,1) end; assert(not p:Alive()); eq(p.organism.blood,0)
+p.organism.blood=450; tick(p,106); assert(p:Alive()); h.SetupMove['HG(StartCommand)'](p); eq(p.seenBlood,5000); eq(p.organism.blood,450); damage(p,1); eq(p.organism.blood,450); assert(p:Alive()); hg.ExplodeHead(p); assert(not p:Alive()); eq(p.organism.blood,450); assert(hg.ExplodeHead==nativeHead and hg.Fake==nativeFake and h['Org Think'].Main==main and not t['BZ.Rage'] and hg.organism.input_list.larmup==nativeBone and hg.LightStunPlayer==nativeStun)
+-- Repeated native hitgroup notifications must not apply damage or blood loss.
+p=player(); now=200; assert(R.Apply(p)); p.headWound=true; p.reenterLoss=37
+local head=hit(1,attacker)
+for i=1,2 do hook.Run('ScalePlayerDamage',p,1,head) end
+eq(p.organism.blood,5000); assert(not p.nativeCalls)
+h.EntityTakeDamage['homigrad-damage'](p,head)
+eq(p.nativeCalls,1); eq(#p.organism.wounds,1); eq(p.organism.blood,4963)
+eq(R.Level(p),37/1200); eq(p.organism.skull,.1); eq(p.organism.brain,.05)
+for i=1,9 do damage(p,1) end; eq(p.nativeCalls,10); eq(p.organism.blood,4963)
+assert(hg.ExplodeHead==nativeHead and hg.BreakNeck==nativeHead)
+hg.BreakNeck(p); assert(not p:Alive()); eq(p.organism.blood,4963)
+p=player(); now=205; assert(R.Apply(p)); p.headWound=true; p.reenterLoss=240
+damage(p,1,attacker); eq(p.nativeCalls,1); eq(R.Level(p),.2); eq(p.organism.blood,4760)
+eq(p.organism.skull,.1); eq(p.organism.brain,.05); R.Remove(p)
+-- Z-City supplies fresh base speed and acceleration on every movement call.
+local function motion(p,expected)
+ local m={.75}; p.SpeedGainMul=240
+ hook.Run('HG_MovementCalc',nil,nil,nil,p)
+ hook.Run('HG_MovementCalc_2',m,p)
+ eq(m[1],.75*expected); eq(p.SpeedGainMul,240*expected)
+end
+p=player(); now=210; assert(R.Apply(p)); motion(p,1)
+p.organism.wounds={{12}}; p.organism.bleedStep=600
+tick(p,211); motion(p,1.6); tick(p,212); motion(p,2.2); p.organism.bleedStep=0
+p.headWound=true; p.reenterLoss=27; damage(p,1,attacker)
+eq(p.nativeCalls,1); eq(p.organism.skull,.1); eq(p.organism.brain,.05)
+eq(p.organism.blood,3773); eq(#p.organism.wounds,2)
+tick(p,238.75); motion(p,1.6); tick(p,240.5); motion(p,1); R.Remove(p)
+for _,method in ipairs({'death','remove'}) do
+ p=player(); now=245; assert(R.Apply(p)); p.organism.bleedStep=1200
+ tick(p,246); motion(p,2.2)
+ if method=='death' then p:Kill() else R.Remove(p) end
+ p.alive=true; motion(p,1); assert(not R.IsGranted(p))
+end
 -- Full blood exhaustion through native bleeding is fatal even at peak.
 p=player(); now=300; assert(R.Apply(p)); assert(R.Sacrifice(p)); p.organism.bleedStep=1500; tick(p,301); eq(R.Level(p),1); p.organism.bleedStep=5000; tick(p,302); assert(not p:Alive()); eq(p.organism.blood,0)
 -- Bandaging forces a rapid fade, private mark is cleared, and cooldown is native.
@@ -128,7 +167,7 @@ hook.Run('PlayerDeath',victim2,nil,victim2); eq(o.blood,5000); eq(p.nw['BZ.Rage.
 local suicide=player(); suicide.alive=false; function suicide:GetPhysicsAttacker() return p end
 hook.Run('PlayerDeath',suicide,nil,suicide); eq(p.nw['BZ.Rage.End'],ending+30)
 o.bleedStep=100; tick(p,802); o.bleedStep=0; eq(o.blood,4900)
-local b=o.blood; damage(p,1,attacker); eq(o.blood,b-500)
+local b=o.blood; damage(p,1,attacker); eq(o.blood,b)
 -- Peak-only sprint collision. Native veto, brush models and non-sprinting players.
 local V={}; V.__index=V
 function Vector(x,y,z) return setmetatable({x=x,y=y,z=z},V) end
@@ -156,7 +195,7 @@ hook.Remove('hg_CanDestroyDoor','veto'); rush(p,mv); rush(p,mv); assert(blasts==
 -- No peak reduction or reward in CRASH.
 tick(p,ending+30+.1); eq(p.nw['BZ.Rage.Phase'],3); eq(damage(p,2,attacker).amount,100); assert(not h.SetupMove[doorID])
 local before=o.blood; hook.Run('PlayerDeath',player(),nil,p); eq(o.blood,before); R.Remove(p)
-print('RAGE: reentrant native bullet ledger, 80% external wound healing, 35% peak-only damage, kill reward cap, native bleeding, head cost and cleanup OK')
+print('RAGE: reentrant native bullet ledger, 80% external wound healing, 35% peak-only damage, kill reward cap, native bleeding, native head hits, speed and cleanup OK')
 dofile('lua/bizarre/sh_debt.lua'); dofile('lua/bizarre/sv_debt.lua')
 local D=BZ.Debt; p=player(); local hands=p:Give('weapon_hands_sh'); local gun=p:Give('weapon_test'); gun.NoHolster=true
 now=220; assert(D.Apply(p)); assert(not t['BZ.Debt']); local function damage(p) local d=hit(2); h.EntityTakeDamage['homigrad-damage'](p,d); return d end

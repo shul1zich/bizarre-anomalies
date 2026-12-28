@@ -3,7 +3,7 @@ BZ.Rage=BZ.Rage or {}
 local R=BZ.Rage
 BZ.RageConfig={Class='weapon_bz_rage',BloodForPeak=1200,Peak=25,Fade=3.5,Cooldown=40,StableAt=0.20,AwakeHeal=0.80,DoorKickAt=0.75,AwakenAt=0.02,RiseDelay=0.85,PeakRiseDelay=0.45,
     Quiet=15,MaxCharge=45,CriticalBlood=1000,RearmBlood=3000,WoundStrength=64,SacrificeCooldown=2.5,
-    HeadBlood=500,StopGrace=1,FastFade=1.5,PerfusionFloor=5000,FatalBlood=1000,EmptyBlood=1,
+    StopGrace=1,FastFade=1.5,PerfusionFloor=5000,FatalBlood=1000,EmptyBlood=1,
     Speed=1.2,Punch=5,AttackSpeed=2,Kick=4,Resistance=0.35,KillBlood=1000,KillTime=15,MaxBlood=5000}
 local C=BZ.RageConfig
 local clamp=function(v,a,b) return math.max(a,math.min(b,v)) end

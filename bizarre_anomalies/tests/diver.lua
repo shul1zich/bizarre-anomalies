@@ -112,7 +112,7 @@ local function trace(q)
 end
 util={AddNetworkString=noop,TraceLine=trace,TraceHull=trace,PointContents=function(v) return v.x>0 and contents or 0 end,
     IsInWorld=function(pos)
-        if pos.x>bound or pos.z< -200 then return false end
+        if pos.x>bound or pos.z< -16384 then return false end
         for _,b in ipairs(boxes) do if not b.prop and inside(pos,b.lo,b.hi) then return false end end
         return true
     end}
@@ -262,7 +262,7 @@ dt=1/66
 room(161,0);rejected('too thick')
 room(5);rejected('no exit floor')
 room(5,33);rejected('high exit')
-room(5,-65);rejected('pit')
+room(5,-65);do local p=player(); local q=start(p);check(q.drop>64,'high wall');stop(p) end
 room(5,0);bound=3;rejected('out of world')
 room(5,0);contents=CONTENTS_SLIME;rejected('slime')
 room(5,0).sky=true;rejected('sky')
@@ -694,7 +694,7 @@ do
         and liveDiag[5].x==0 and liveDiag[6].x==q.b.x and #packets-countBefore<=10,'diagnostic route')
     advance(p,115,IN_BACK)
     check(p.mode==MOVETYPE_WALK and not D.active[p],'diagnostic affected controls')
-    boxes[3].hi.z=-75
+    table.remove(boxes,3)
     advance(p,28)
     deniedDiag=packets[#packets-1]
     check(deniedDiag.name=='bz_diver_diag' and deniedDiag[2]:find('no floor',1,true) and deniedDiag[3]==2,'diagnostic reason')
@@ -881,6 +881,222 @@ room(18,0);boxes[3].hi.x=48;crate(V(19,-40,0),V(64,40,90));rejected('furniture o
 room(12,0);boxes[2].hi.y=3;boxes[2].lo.y=1
 passed('BSP bars not detected by eye ray')
 
+-- Simulate actual input edges, Move, FinishMove and native fall handoff.
+local downPacket,downWave,warningPacket
+local function flat(lo,hi) return box(V(-250,-250,lo),V(250,250,hi)) end
+local function storey(thickness,height)
+    boxes={};triggers={};bound=500;contents=0
+    local entry=flat(-thickness,0)
+    if height then flat(-height-24,-height) end
+    return entry
+end
+local function tap(p)
+    tick(p,IN_DUCK);tick(p,0);tick(p,IN_DUCK)
+    return D.active[p]
+end
+local function floorPlayer()
+    local p=player(); assert(D.Apply(p)); return p
+end
+local function unsafeFloor(label)
+    local p=floorPlayer()
+    local n=probes
+    check(not tap(p) and D.owners[p].hint==2 and p.mode==MOVETYPE_WALK,label)
+    check(probes-n<90,'floor denial work '..label)
+    advance(p,70,0)
+    check(not D.active[p] and D.owners[p].hint==0,'short rejection '..label)
+    stop(p)
+end
+do
+    storey(16,144)
+    local p=floorPlayer()
+    local before=probes
+    tick(p,IN_DUCK)
+    check(mv:KeyDown(IN_DUCK),'single crouch forwarded')
+    advance(p,42,IN_DUCK)
+    check(mv:KeyDown(IN_DUCK) and not D.active[p] and before==probes,'held crouch')
+    tick(p,0);tick(p,IN_DUCK);advance(p,21,0);tick(p,IN_DUCK)
+    check(not D.active[p] and probes==before,'late second press')
+    advance(p,32,0);tick(p,IN_DUCK);tick(p,0)
+    p.Crouching=yes;tick(p,IN_DUCK)
+    check(not D.active[p] and not mv:KeyDown(IN_DUCK),'wait for standing hull')
+    p.Crouching=no;tick(p,IN_DUCK)
+    check(D.active[p] and D.active[p].vertical,'admitted after standing')
+    stop(p)
+end
+for _,h in ipairs({1,4,11,24,71,112,160}) do
+    storey(h,h+124)
+    local p=floorPlayer(); local n=probes
+    local q=tap(p)
+    check(q and q.vertical and math.abs(q.depth-h)<.3,'floor '..h..' '..tostring(D.owners[p].last))
+    check(probes-n<83,'floor admission budget')
+    local started=now
+    n=probes
+    while D.active[p] and now-started<5 do
+        local last=p.pos
+        tick(p,IN_DUCK+IN_FORWARD+IN_SPEED+IN_MOVERIGHT)
+        assert(p.pos.z<last.z and p.pos.x==last.x and p.pos.y==last.y,'vertical axis drift')
+    end
+    check(probes-n<24,'floor transfer budget')
+    check(not D.active[p] and p.falling and p.vel:LengthSqr()==0 and p.mode==MOVETYPE_WALK
+        and math.abs(now-started-4)<.04 and math.abs(p.pos.z+h+75)<.05,'gravity handoff')
+    -- Simulate engine landing. Held duck may not cause a second descent.
+    p.pos=q.ground
+    flat(-h-279,-h-255)
+    advance(p,55,IN_DUCK)
+    check(not D.active[p] and p.pos==q.ground,'no auto chain')
+    tick(p,0)
+    local nextFloor=tap(p)
+    check(nextFloor and math.abs(nextFloor.ground.z+h+255)<.3,'second floor requires new double press')
+    stop(p)
+end
+do
+    storey(13,312); flat(-26,-16)
+    box(V(-17,-8,-38),V(-10,7,-21))
+    local p=floorPlayer()
+    local q=tap(p)
+    check(q and math.abs(q.depth-38)<.3 and q.drop>190,'layered slab with beam')
+    downPacket=packets[#packets-1];downWave=packets[#packets]
+    check(downPacket[1]==6 and downPacket.to==p and downWave[2].z==1,'private descent')
+    advance(p,167,0)
+    local low=p.pos.z
+    tick(p,IN_JUMP)
+    check(q.force==-1 and p.pos.z>low and not mv:KeyDown(IN_JUMP),'jump cancel')
+    advance(p,176,0)
+    check(not D.active[p] and p.pos:Distance(q.a)<.3 and not p.falling and p.warps==0,'reversed to top')
+    stop(p)
+end
+storey(12,104)
+box(V(-19,4,-114),V(-11,6,-6))
+flat(-310,-281)
+unsafeFloor('pillar cannot hide a storey')
+do
+    storey(20,99)
+    local p=floorPlayer()
+    local old=mv.GetMaxSpeed
+    mv.GetMaxSpeed=function() return 0 end
+    check(tap(p) and D.active[p].vertical,'stationary HG command with zero inertia')
+    mv.GetMaxSpeed=old
+    stop(p)
+end
+storey(12); unsafeFloor('foundation over void')
+storey(166,270); unsafeFloor('deep foundation')
+storey(16,82); unsafeFloor('low room')
+storey(16,160);flat(-48,-34);unsafeFloor('do not skip intermediate cavity')
+storey(16,160);boxes[2].sky=true;unsafeFloor('sky under floor')
+storey(16,160);boxes[2].texture='tools/toolsnodraw';unsafeFloor('technical floor')
+storey(16,160);boxes[2].hi.y=3;unsafeFloor('insufficient footing')
+storey(16,160);box(V(-24,4,-140),V(20,18,-65));unsafeFloor('shoulder in wall')
+storey(16,160);crate(V(-14,-3,-120),V(5,20,-72));unsafeFloor('crate on descent')
+storey(16,160);triggers={{pos=V(-10,0,-45),GetClass=function() return 'trigger_hurt' end}};unsafeFloor('hurt trigger')
+for _,mode in ipairs({'axis','air','unconscious','dive','shoot','use','lost ground'}) do
+    storey(16,164)
+    local p=floorPlayer()
+    if mode=='axis' then BZ.Axis.owners[p]={active=true}
+    elseif mode=='air' then p.OnGround=no
+    elseif mode=='unconscious' then p.organism.needotrub=true end
+    tick(p,IN_DUCK);tick(p,0)
+    if mode=='lost ground' then p.OnGround=no;tick(p,0);p.OnGround=yes end
+    tick(p,IN_DUCK+(mode=='dive' and IN_JUMP or mode=='shoot' and IN_ATTACK or mode=='use' and IN_USE or 0))
+    check(not D.active[p] and p.mode==MOVETYPE_WALK,'no descent '..mode)
+    BZ.Axis.owners[p]=nil;stop(p)
+end
+for _,kind in ipairs({'fake','unconscious','death','suppressed','remove','disconnect','axis','lost exit'}) do
+    storey(50,340)
+    local p=floorPlayer(); local q=tap(p); advance(p,155,0)
+    if kind=='fake' then fake(p)
+    elseif kind=='unconscious' then run('HG_OnOtrub',p)
+    elseif kind=='death' then p.live=false; fake(p);run('PlayerDeath',p)
+    elseif kind=='suppressed' then D.Suppress(p)
+    elseif kind=='remove' then D.Remove(p)
+    elseif kind=='axis' then BZ.Axis.owners[p]={active=true};run('Tick');BZ.Axis.owners[p]=nil
+    elseif kind=='disconnect' then run('PlayerDisconnected',p)
+    else table.remove(boxes,2);advance(p,390,0) end
+    check(not D.active[p] and p.mode==MOVETYPE_WALK and (kind=='disconnect' or p.pos:Distance(q.a)<.3),'clear floor '..kind)
+    if D.owners[p] then stop(p) end
+end
+do
+    storey(18,156)
+    local p,other=floorPlayer(),floorPlayer()
+    check(tap(p) and not tap(other) and D.owners[other].last=='occupied route','overlapping descents')
+    stop(p);stop(other)
+end
+local function street(h)
+    room(24)
+    return box(V(24,-350,-h-40),V(440,350,-h))
+end
+for _,h in ipairs({65,170,643,1216,4992}) do
+    street(h)
+    local p=player();p.pos=V(-21,0,.1)
+    D.Apply(p);tick(p)
+    warningPacket=packets[#packets]
+    check(warningPacket[1]==7 and warningPacket.to==p and math.abs(warningPacket[2]-h)<.4,'warning on approach')
+    p.pos=V(-10.1,0,.1)
+    local q=start(p)
+    check(q.b.z==q.a.z and math.abs(q.ground.z+h)<.4 and math.abs(q.drop-h)<.4,'street depth')
+    advance(p,266)
+    check(not D.active[p] and p.falling and p.mode==MOVETYPE_WALK and p.vel.z==0
+        and p.pos.z==q.a.z and p.warps==0,'free fall, no street warp')
+    stop(p)
+end
+street(768).sky=true;rejected('sky street')
+street(768).contents=CONTENTS_PLAYERCLIP;rejected('clip street')
+street(768).texture='tools/toolsinvisible';rejected('technical street')
+street(768);triggers={{pos=V(38,0,-336),GetClass=function() return 'trigger_teleport' end}};rejected('portal in drop')
+street(768);box(V(24,-80,-280),V(200,80,-266)).sky=true;rejected('no hunting through sky')
+street(768);ents.FindByClass=function(name)
+    assert(name=='sky_camera')
+    return {{valid=true,TestPVS=function(_,point) return point.z< -500 end}}
+end
+rejected('isolated 3D sky room')
+ents.FindByClass=nil
+do
+    street(1260)
+    local p=player();local q=start(p)
+    advance(p,149)
+    table.remove(boxes,3)
+    advance(p,417,IN_FORWARD)
+    check(not D.active[p] and p.pos:Distance(q.a)<.3 and not p.falling,'street removed after admission')
+    stop(p)
+end
+do
+    street(843)
+    local p=player();local q=start(p)
+    advance(p,178)
+    run('HG_OnOtrub',p)
+    check(not D.active[p] and p.pos:Distance(q.a)<.3,'no free landing on interruption')
+    stop(p)
+end
+
+-- Load the optional Z-City module in an isolated environment. Drive its
+-- real landing callback with sample speeds after DIVER restores movement.
+-- This does not simulate Source fall damage or integration of acceleration.
+do
+    local source=os.getenv('BZ_ZCITY_FULL_ROOT')
+    if source then
+        local landed,stunned
+        local env={
+            hook={Add=function(event,id,fn)
+                if event=='OnPlayerHitGround' and id=='fallStun' then landed=fn end
+            end},
+            concommand={Add=noop},IsValid=IsValid,vector_up=Z,
+            util={TraceHull=function() return {Entity={IsPlayer=no}} end},
+            hg={LightStunPlayer=function(p,duration) stunned={p,duration} end}
+        }
+        local file=source..'/lua/homigrad/fake/sv_input.lua'
+        assert(loadfile(file,'t',env))()
+        for _,down in ipairs({true,false}) do
+            local p=floorPlayer()
+            if down then storey(16,832);assert(tap(p)) else street(832);start(p) end
+            advance(p,265,down and 0 or IN_FORWARD)
+            check(not D.active[p] and p.falling and p.mode==MOVETYPE_WALK,'normal fall handoff')
+            p.IsBerserk=no; stunned=nil
+            landed(p,false,false,240);check(not stunned,'native short fall')
+            landed(p,false,false,815);check(stunned and stunned[1]==p and stunned[2]==2,'native high fall')
+            stop(p)
+        end
+    end
+end
+
 -- Replay the actual owner packet on the client. The observer packet
 -- contains a surface point/normal only. Verify disposal and draw bounds.
 SERVER=false;CLIENT=true
@@ -934,13 +1150,41 @@ include('bizarre/sh_diver.lua');include('bizarre/cl_diver.lua')
 D=BZ.Diver
 for _,language in ipairs({'en','ru'}) do
     local strings=include('bizarre/locale/'..language..'.lua')
-    BZ.L=function(k) return assert(strings[k]) end
+    BZ.L=function(k,...) return string.format(assert(strings[k]),...) end
     for _,res in ipairs({{640,480},{1280,720},{1920,1080},{3440,1440}}) do
         width,height=res[1],res[2]
         run('OnScreenSizeChanged')
         labels={}
         state(1);run('HUDPaint');state(2);run('HUDPaint')
         check(labels[strings['diver.ready']] and labels[strings['diver.blocked']],'hint')
+        readPacket(warningPacket)
+        run('HUDPaint')
+        check(labels[BZ.L('diver.drop',4992)],'street warning '..language)
+        readPacket(downPacket)
+        local vert=D.active[me]
+        check(vert and vert.vertical and vert.dir.z==-1,'descent packet')
+        mv.pos=vert.a;mv.keys=0
+        run('Move',me,mv)
+        check(mv.pos.z<vert.a.z and mv.pos.x==vert.a.x,'descent prediction')
+        for i=0,100 do
+            me.pos=D.Point(vert,i/100)
+            local view={origin=me.pos+Z*64+Z*4}
+            run('PostHGCalcView',me,view)
+            run('PostPostHGCalcView',me,view)
+            assert(view.origin.z>=vert.a.z+1 or view.origin.z<=vert.a.z-vert.far-1,'camera inside floor')
+            local n=copies
+            run('HUDPaintBackground');run('HUDPaint')
+            assert(copies-n<=1)
+        end
+        local tip=BZ.L('diver.drop',199)..'   /   '..BZ.L('diver.cancel')
+        check(labels[tip],'vertical hint '..language)
+        labels={}
+        state(4);run('HUDPaint')
+        check(not labels[tip] and labels[strings['diver.back']],'no warning returning')
+        mv.pos=D.Point(vert,.75)
+        run('Move',me,mv)
+        check(D.Progress(vert,mv.pos)<.75,'vertical prediction reverse')
+        state(0)
         readPacket(openPacket)
         local q=D.active[me]
         check(q and math.abs(q.far-q.near-24)<.01)
@@ -1037,6 +1281,11 @@ check(labels['DIVER DOWN    Опора на выходе  −     deny / exit / 
 readPacket({name='bz_diver_diag',0})
 check(not next(hooks.HUDPaint) and not next(hooks.PostDrawTranslucentRenderables),'debug hooks')
 copies=0;draws=0
+readPacket(downWave)
+run('PostDrawTranslucentRenderables',false,false,false)
+check(copies==1 and draws==2,'floor ripple')
+now=now+1;run('Think')
+copies=0;draws=0
 for _=1,9 do readPacket(entryWave) end
 run('PostDrawTranslucentRenderables',true,false,false)
 check(draws==0,'depth')
@@ -1057,6 +1306,8 @@ contract(z,'/lua/homigrad/fake/sv_tier_0.lua',{'hook_Run("Ragdoll_Create", ply, 
 contract(z,'/lua/homigrad/organism/tier_1/sv_organism.lua',{'hook.Run("HG_OnOtrub", owner); hook.Run("PlayerDropWeapon", owner)'})
 contract(z,'/lua/homigrad/dynamic_anims_util/animations/legkick/sv_legkick.lua',{'hook.Run( "PlayerCanLegAttack", self ) == false','self.InLegKick = CurTime()'})
 contract(z,'/lua/homigrad/movement/sh_inertia.lua',{'if (ply:GetMoveType() == MOVETYPE_NOCLIP) then','mv:SetMaxSpeed(inertia_len)','cmd:KeyDown(IN_JUMP)'})
+contract(z,'/lua/homigrad/fake/sv_input.lua',{'hook.Add("OnPlayerHitGround","fallStun"','if speed > 600 then'})
+contract(z,'/lua/homigrad/organism/tier_1/sv_input.lua',{'DMG_CRUSH + DMG_FALL'})
 contract(z,'/lua/homigrad/cl_camera.lua',{'hook_Run("PostHGCalcView", ply, view)','hook_Run("PostPostHGCalcView", ply, view)'})
 contract(z,'/lua/weapons/homigrad_base/sh_bullet.lua',{'bullet.Attacker = owner','bullet.Inflictor = self'})
 contract(z,'/lua/homigrad/phys_bullets/sh_plugin.lua',{'PLUGIN:RunHook("BulletPostSetup", bullet)','PLUGIN:RunHook("BulletThink", self) == false','function PLUGIN.Class_Bullet:Remove()'})

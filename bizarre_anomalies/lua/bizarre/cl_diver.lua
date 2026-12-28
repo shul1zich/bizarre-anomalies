@@ -1,10 +1,15 @@
 local D=BZ.Diver
 local id='BZ.Diver'
 include('bizarre/diver/cl_refraction.lua')
-local active,hint
+local active,hint,warning
 local function sample(q)
     local k=D.Progress(q,q.p:GetPos())
     local d=k*q.length
+    if q.vertical then
+        local eye=q.p:GetViewOffset().z
+        local f=math.Clamp(math.min(d/math.max(1,eye-10),(q.length-d)/math.max(1,q.length-q.far-eye-4)),0,1)
+        return k,f*f*(3-2*f)
+    end
     -- Keep a readable fade on deep walls even after the safe camera
     -- reaches its stop. Both anchors are fully covered at the handoff.
     local fade=q.length*.085
@@ -23,6 +28,18 @@ local function camera(p,view)
     if not q or p~=q.p then return end
     local k,level=sample(q)
     local d=k*q.length
+    if q.vertical then
+        -- Feet enter first. Keep the eye on the near side until the
+        -- mineral layer is opaque, then emerge below the actual slab.
+        local eye=p:GetViewOffset().z-d
+        local z=eye > -q.far*.5 and math.max(eye,6) or math.min(eye,-q.far-6)
+        local anchor=q.a+vector_up*z
+        local offset=view.origin-(p:GetPos()+p:GetViewOffset())
+        if offset:LengthSqr()>16 then offset=offset:GetNormalized()*4 end
+        view.origin=anchor+offset*(1-level)
+        view.znear=1
+        return
+    end
     local last=d>(q.near+q.far)*.5
     local origin=last and q.b or q.a
     local delta=last and math.max(d,q.far+6)-q.length or math.min(d,q.near-6)
@@ -87,7 +104,7 @@ local function close()
     if loop and not loop.release then loop.release=CurTime(); loop.tail=loop.gain end
     if active then D.Assign(active.p,nil); active=nil end
     cameraHooks(false)
-    hint=nil
+    hint=nil; warning=nil
     hook.Remove('HUDPaint',id)
 end
 local chalk,sea,clay,ink=Color(231,241,242),Color(139,224,219),Color(213,176,154),Color(11,20,28,205)
@@ -173,6 +190,16 @@ local function hud()
     local width=(q and 218 or 146)*s
     local x,y=math.floor((ScrW()-width)*.5),math.floor(ScrH()*.667)
     local color=hint==2 and clay or sea
+    local cancel=q and q.vertical and sign>=0
+    local drop=warning and sign>=0
+    if cancel or drop then
+        local msg=drop and BZ.L('diver.drop',warning) or ''
+        if cancel then msg=msg..(drop and '   /   ' or '')..BZ.L('diver.cancel') end
+        local w=math.max(width,(cancel and drop and 294 or 166)*s)
+        local left=x+(width-w)*.5
+        draw.RoundedBox(4*s,left,y-23*s,w,20*s,ink)
+        BZ.DrawLabel(w-12*s,msg,'BZD.Info',left+w*.5,y-13*s,drop and clay or chalk,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
+    end
     draw.RoundedBox(5*s,x,y,width,(q and 35 or 27)*s,ink)
     surface.SetDrawColor(color)
     local skew=sign<0 and -5 or 5
@@ -204,11 +231,15 @@ net.Receive('bz_diver_state',function()
     end
     local p=LocalPlayer()
     if not IsValid(p) then return end
-    if code==3 then
+    warning=nil
+    if code==7 then warning=math.floor(net.ReadFloat()+.5); code=1 end
+    if code==3 or code==6 then
         local a,b=vec(),vec()
-        local delta=Vector(b.x-a.x,b.y-a.y,0)
-        active={p=p,a=a,b=b,length=delta:Length(),dir=delta:GetNormalized(),
+        local delta=code==6 and (b-a) or Vector(b.x-a.x,b.y-a.y,0)
+        active={p=p,a=a,b=b,vertical=code==6,length=delta:Length(),dir=delta:GetNormalized(),
             near=net.ReadFloat(),far=net.ReadFloat()}
+        local drop=net.ReadFloat()
+        if drop>D.config.drop then warning=math.floor(drop+.5) end
         D.Assign(p,active)
         cameraHooks(true)
         enterSound()

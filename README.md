@@ -1,8 +1,10 @@
-# Bizarre Anomalies v0.21.2 — DIVER DOWN
+# Bizarre Anomalies v0.22.0 — BLOOD RAGE & DIVER DOWN
 
 Bizarre Anomalies is a multiplayer addon for **Garry’s Mod with Z-City**. Stop time, fight for control of another player's mind in a series of skill checks, or send a double ahead while you slip away. The powers interact with Z-City’s weapons, injuries and ragdolls. This build includes both forms of SCHULTZ, TIME STOP, PARALLEL PARADOX and the server-wide Door Paradox event.
 
-**[DIVER DOWN](bizarre_anomalies/DIVER_DOWN.md)** · Walk straight into a wall, a stationary door or a fence and keep moving. A small indicator tells you whether there’s room to stand on the other side. A crossing takes four seconds. Back up or turn around and walk to retrace your steps. Stop for too long and the wall pushes you back. There’s no activation key or cooldown. The route can take you past a protruding column, through a grate or clear of a crate on the far side. You’ll rise smoothly to a higher landing or drop under normal gravity to a lower one. Only you hear the passage sound.
+**[DIVER DOWN](bizarre_anomalies/DIVER_DOWN.md)** · Walk into a wall to slip through. Back up or turn around to return. Double-tap **crouch** within 0.3 seconds to sink through one floor. Press **jump** before you emerge to return upstairs. Each crossing takes about four seconds. Watch the drop indicator before stepping out of an upper floor. You can fall all the way to the street and take normal fall damage.
+
+**BLOOD RAGE** · Head hits now go through Z-City’s injury system without an extra 500 ml blood cost. Movement still scales up to ×2.2. The ×6 multiplier applies to punches.
 
 **OFF AXIS** · Press **O** to toggle GRAVITY WALK. Keep moving to run up walls, round corners and cross the ceiling. Look around freely or jump away from the surface. Switch it off at height and you’ll fall. The compass shows your key as soon as you receive the anomaly. Use `bz_axis_key h` to switch to H or `bz_axis_key o` to return to O. Your Source bindings stay intact.
 
@@ -30,7 +32,11 @@ Bizarre Anomalies is a multiplayer addon for **Garry’s Mod with Z-City**. Stop
 
 ## DIVER DOWN
 
-Выберите **17 — DIVER DOWN** в `!bzr`. Подойдите к стене прямо и продолжайте идти вперёд. Если с обеих сторон можно встать в полный рост, индикатор покажет доступность прохода. Переход занимает около четырёх секунд. Можно пятиться, развернуться и идти обратно или остановиться на 0,9 с для автоматического возврата. Отдельной кнопки, расхода энергии и перезарядки нет. У выступа или колонны ищется ближайший выход. Можно пройти сквозь решётку или мешающую выходу мебель. Подъём до 32 ед. происходит плавно, при перепаде вниз до 64 ед. после выхода действует обычная гравитация. Звук прохода слышит только владелец. После выдачи введите `bz_diver_debug 1` в консоли для диагностики, затем `bz_diver_debug 0` для отключения.
+Выберите **17 — DIVER DOWN** в `!bzr`. Идите в стену для перехода. Чтобы вернуться, пятитесь или развернитесь. После 0,9 с остановки в стене начнётся автоматический возврат.
+
+Дважды нажмите **приседание** за 0,3 с для спуска сквозь одно перекрытие. Для отмены нажмите **прыжок** до выхода. Проход занимает около четырёх секунд. Если под выходом улица, HUD покажет высоту падения в единицах Source. Действуют обычная гравитация и травмы от падения. Диагностика включается командой `bz_diver_debug 1` и выключается через `bz_diver_debug 0`.
+
+**BLOOD RAGE** · Убрано фиксированное списание 500 мл за попадание в голову. Сохраняются штатные травмы и кровотечения Z-City. Скорость по-прежнему растёт до ×2,2, сила удара кулаком — до ×6. Состояние владельцев доступно администратору через `bz_rage_status`.
 
 [Ограничения геометрии, диагностика и проверка на сервере](bizarre_anomalies/DIVER_DOWN.md)
 

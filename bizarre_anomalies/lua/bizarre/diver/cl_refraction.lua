@@ -37,8 +37,7 @@ local function contact(r,t,w,h)
     for index=1,segments do
         local v=points[index]
         local d=polar[index]
-        -- An uneven vertical crease spreads laterally as the body passes.
-        local axis=r.right*(d.x*(7+23*f))+vector_up*(d.y*(26+17*f))
+        local axis=r.right*(d.x*(7+23*f))+r.up*(d.y*(26+17*f))
         local center=r.pt+axis*(1+.045*sin(d.phase+k*6))
         local j=center:ToScreen()
         local scale=math.min(.075,14/r.distance)
@@ -113,7 +112,8 @@ net.Receive('bz_diver_wave',function()
         hook.Add('PostDrawTranslucentRenderables',id,drawWaves)
         hook.Add('Think',id,expire)
     elseif #waves>=6 then table.remove(waves,1) end
-    waves[#waves+1]={pt=pos,normal=n,right=n:Cross(vector_up),start=CurTime(),points=points}
+    local axis=math.abs(n.z)>.95 and Vector(0,1,0) or vector_up
+    waves[#waves+1]={pt=pos,normal=n,right=n:Cross(axis),up=axis,start=CurTime(),points=points}
 end)
 
 -- A shallow refracting band at the screen edges. No framebuffer feedback
@@ -173,7 +173,7 @@ function D.Matter(q,level,k)
     if level<1 then distort(w,h,k,4*level*(1-level)) end
     stone=stone or Material('bizarre_anomalies/diver/strata.png','smooth noclamp')
     local look=EyeAngles():Forward()
-    local lateral=q.dir:Cross(vector_up):Dot(look)
+    local lateral=q.vertical and look.x or q.dir:Cross(vector_up):Dot(look)
     local u=.14+.045*lateral
     local v=.14-.04*look.z
     -- Two mineral layers at different depths. The parallax reverses with
@@ -187,7 +187,7 @@ function D.Matter(q,level,k)
     if stone:IsError() then return end
     surface.SetMaterial(stone)
     surface.SetDrawColor(255,255,255,alpha)
-    strata(w,h,k,u+.08*k,v+.11*k,z,y)
+    strata(w,h,k,u+(q.vertical and 0 or .08*k),v+(q.vertical and .19 or .11)*k,z,y)
     surface.SetDrawColor(191,226,240,math.floor(78*level))
     local span=.27+.22*k
     u=.32-.20*k+.09*lateral

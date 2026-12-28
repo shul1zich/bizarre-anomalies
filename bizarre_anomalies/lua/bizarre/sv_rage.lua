@@ -171,7 +171,7 @@ local function healEnemyWounds(p,o,s)
     end
     s.enemyWounds=nil
 end
-local function advance(p,s,now)
+local function advance(p,s,now,headHit)
     local o=p.organism; local oldPhase=s.phase
     local outcome=R.Advance(s,o.blood,now,bleeding(o))
     if oldPhase==4 and s.phase==0 and BZ.AudioCue then BZ.AudioCue(p,0) end
@@ -182,15 +182,19 @@ local function advance(p,s,now)
     local ready=stable(s,o)
     if ready and not s.awakened and not s.woundTrackDepth then
         for _,k in ipairs({'larm','rarm','lleg','rleg','chest','pelvis','spine1','spine2','spine3','jaw','skull','brain'}) do
-            if not o[k..'amputated'] then
+            -- A head hit that triggers awakening must keep its native trauma.
+            local keep=headHit and (k=='jaw' or k=='skull' or k=='brain')
+            if not keep and not o[k..'amputated'] then
                 if type(o[k])=='number' then o[k]=0 end
                 if o[k..'dislocation']~=nil then o[k..'dislocation']=false end
             end
         end
         -- End a native brain-injury fencing state through its own expiry path.
-        o.posturing=false
-        if o.fencingEnd then o.fencingEnd=now end
-        if IsValid(p.FakeRagdoll) and p.FakeRagdoll.fencingEnd then p.FakeRagdoll.fencingEnd=now end
+        if not headHit then
+            o.posturing=false
+            if o.fencingEnd then o.fencingEnd=now end
+            if IsValid(p.FakeRagdoll) and p.FakeRagdoll.fencingEnd then p.FakeRagdoll.fencingEnd=now end
+        end
         healEnemyWounds(p,o,s)
         s.awakened=true
         s.riseAt=now+C.RiseDelay
@@ -216,7 +220,7 @@ local bones={'larm','rarm','lleg','rleg','chest','pelvis','spine1','spine2','spi
 local organs={'heart','liver','stomach','intestines','trachea'}
 local function eligibleInjury(o)
     local p=o and o.owner; local s=owners[p]
-    return s and valid(p) and p.organism==o and not busy(p) and stable(s,o)
+    return s and not s.nativeHead and valid(p) and p.organism==o and not busy(p) and stable(s,o)
         and o.blood>C.EmptyBlood and not o.headamputated and not o.godmode
 end
 local function snapshot(o)
@@ -366,7 +370,7 @@ local function bindMain()
     wrapper=function(p,o,t)
         if mainWrapper~=wrapper or frames[o] then return old(p,o,t) end
         local s=owners[p]
-        if not s or not valid(p) or p.organism~=o then return old(p,o,t) end
+        if not s or s.nativeHead or not valid(p) or p.organism~=o then return old(p,o,t) end
         if busy(p) then s.blood=o.blood; return old(p,o,t) end
         if hitScope[p] and stable(s,o) then preventNew(o,hitScope[p]); clearShock(o,support(s,o,CurTime())) end
         advance(p,s,CurTime()); if not valid(p) or owners[p]~=s then return end
@@ -422,32 +426,6 @@ local function unbindFakeUp()
     if R.SameHook((hook.GetTable()['Should Fake Up'] or {}).organism,fakeWrapper) and fakeNative then hook.Add('Should Fake Up','organism',fakeNative) end
     fakeNative,fakeWrapper=nil,nil
 end
--- Head hits are an alternate native-game damage path, not a body damage multiplier.
-local function headCost(p,s)
-    local o=p.organism; local f=frames[o]
-    if f and not f.closed and f.virtual then
-        f.real=math.max(0,f.real+(o.blood-f.virtual)-C.HeadBlood)
-        if f.real<=C.EmptyBlood then
-            f.empty=true; f.closed=true; o.blood=0; o.alive=false
-            if p:Alive() then p:Kill() end
-        else
-            f.virtual=f.stable and math.max(f.real,C.PerfusionFloor) or f.real; o.blood=f.virtual
-        end
-        return
-    end
-    o.blood=math.max(0,o.blood-C.HeadBlood)
-    advance(p,s,CurTime())
-    if valid(p) and owners[p]==s then
-        if stable(s,o) then clearShock(o,support(s,o,CurTime()))
-        else
-            o.painadd=math.min(150,(o.painadd or 0)+25)
-            if type(hg.LightStunPlayer)=='function' then hg.LightStunPlayer(p,0.45) end
-        end
-        p.fullsend=true
-        if hg.send_bareinfo then hg.send_bareinfo(o) end
-        if hg.send_organism then hg.send_organism(o,p) end
-    end
-end
 local function intercept(original,e,dmg)
     local p=BZ.PlayerOfBody(e); local s=owners[p]
     if not s or not valid(p) or busy(p) or dmg:GetDamage()<=0 then return original(e,dmg) end
@@ -461,20 +439,28 @@ local function intercept(original,e,dmg)
         attacker=BZ.PlayerOfBody(dmg:GetAttacker())
         if IsValid(attacker) and attacker~=p and attacker:Alive() then s.attacker=attacker; s.attackAt=CurTime() end
     end
-    if eligible and not world and dmg:IsDamageType(DMG_BULLET+DMG_BUCKSHOT+DMG_CLUB+DMG_SLASH) then
-        local isHead=g==HITGROUP_HEAD
-        if not g then
-            local ok,geometry=pcall(BZ.DamageGeometry.Capture,e,dmg,g)
-            isHead=ok and geometry and (geometry.group==HITGROUP_HEAD or string.find(string.lower(geometry.name or ''),'head',1,true))
-        end
-        if isHead then
-            PenetrationGlobal=nil; MaxPenLenGlobal=nil
-            dmg:SetDamage(0); dmg:SetDamageForce(vector_origin); headCost(p,s); return true
-        end
-    end
-    -- Peak-only resistance. Do not scale the native bleeding tick or head cost.
+    -- ScalePlayerDamage supplies a hint only. The damage router owns the
+    -- single native call, including ragdoll hits without a hitgroup hint.
     if eligible and not world and s.phase==2 and s.level>=1 and CurTime()<s.deadline then
         dmg:ScaleDamage(1-C.Resistance)
+    end
+    if eligible and not world and dmg:IsDamageType(DMG_BULLET+DMG_BUCKSHOT+DMG_CLUB+DMG_SLASH) then
+        local head=g==HITGROUP_HEAD
+        if not g then
+            local ok,geometry=pcall(BZ.DamageGeometry.Capture,e,dmg,g)
+            head=ok and geometry and (geometry.group==HITGROUP_HEAD or string.find(string.lower(geometry.name or ''),'head',1,true))
+        end
+        if head then
+            -- Let HG process the actual force, organs, wounds and lethal
+            -- callbacks. No artificial blood debit, even on nested Org Think.
+            local previous=s.nativeHead
+            s.nativeHead=true
+            local ok,result=pcall(original,e,dmg)
+            s.nativeHead=previous
+            if not ok then error(result,0) end
+            if not previous and valid(p) and p.organism==o and owners[p]==s then advance(p,s,CurTime(),true) end
+            return result
+        end
     end
     local analgesia=o.analgesia
     if not eligible or world or not stable(s,o) or type(analgesia)~='number' then
@@ -508,10 +494,9 @@ local function intercept(original,e,dmg)
     end
     return result
 end
--- Native direct head/neck kills and physiology-driven ragdoll calls bypass
--- EntityTakeDamage in Z-City. Limit the adapters to actual active owners.
+-- Leave direct HG head and neck injuries entirely to the gamemode.
 local function installActions()
-    for _,key in ipairs({'ExplodeHead','BreakNeck','Fake','StunPlayer','LightStunPlayer'}) do
+    for _,key in ipairs({'Fake','StunPlayer','LightStunPlayer'}) do
         local old=hg[key]
         if type(old)=='function' then
             local name=key
@@ -519,9 +504,7 @@ local function installActions()
                 local p=BZ.PlayerOfBody(ent); local s=owners[p]
                 if s and valid(p) and not busy(p) then
                     local o=p.organism
-                    if name=='ExplodeHead' or name=='BreakNeck' then
-                        if raging(s,o) or hitScope[p] then headCost(p,s); return end
-                    elseif stable(s,o) and not o.llegamputated and not o.rlegamputated then
+                    if not s.nativeHead and stable(s,o) and not o.llegamputated and not o.rlegamputated then
                         if name=='StunPlayer' or name=='LightStunPlayer' then return end
                         if name=='Fake' and (frames[o] or hitScope[p]) then return end
                     end

@@ -96,6 +96,17 @@ end
 local function reservation(q)
     for other,r in pairs(D.active) do
         if other~=q.p then
+            -- A vertical lane includes the clear drop below its release.
+            -- Project onto the other finite lane in XY, not along gravity.
+            if q.vertical or r.vertical or q.drop>C.drop or r.drop>C.drop then
+                local function crosses(a,b)
+                    local k=b.vertical and 0 or math.Clamp((a.b-b.a):Dot(b.dir)/b.length,0,1)
+                    local pos=D.Point(b,k)
+                    return (a.b-pos):Length2DSqr()<(a.width+b.width+2)^2
+                        and a.ground.z<pos.z+b.hi.z and (a.vertical and a.a.z or a.b.z)+a.hi.z>pos.z
+                end
+                if crosses(q,r) or crosses(r,q) then return true end
+            end
             -- Exact distance between two finite 2D segments if disjoint.
             -- Also reject crossing lanes before either body enters the BSP.
             local gap=q.width+r.width+2
@@ -117,6 +128,16 @@ local function reservation(q)
     end
 end
 
+-- Both modes use the standing hull, including after a crouch tap.
+local function body(p,a)
+    local lo,hi=p:GetHull()
+    if hi.z<40 or hi.z>110 or lo.z<-.1 then return nil,'hull dimensions' end
+    local x,y=math.max(-lo.x,hi.x),math.max(-lo.y,hi.y)
+    if x<4 or y<4 or x>32 or y>32 then return nil,'hull dimensions' end
+    return {p=p,a=a,lo=lo,hi=hi,x=x,y=y,width=math.sqrt(x*x+y*y),
+        feet={Vector(-x*.94,-y*.94,0),Vector(x*.94,-y*.94,0),Vector(x*.94,y*.94,0),Vector(-x*.94,y*.94,0)}}
+end
+
 -- Use the width of the moving body. A centre ray can go straight
 -- through the holes in a fence or miss a post touching one shoulder.
 local function sweep(a,b,lo,hi,skip)
@@ -124,10 +145,9 @@ local function sweep(a,b,lo,hi,skip)
         filter=skip,collisiongroup=COLLISION_GROUP_PLAYER_MOVEMENT})
 end
 function D.Contact(p,a,fwd)
-    local lo,hi=p:GetHull()
-    if hi.z<40 or hi.z>110 or lo.z<-.1 then return nil,'hull dimensions' end
-    local x,y=math.max(-lo.x,hi.x),math.max(-lo.y,hi.y)
-    if x<4 or y<4 or x>32 or y>32 then return nil,'hull dimensions' end
+    local q,err=body(p,a)
+    if not q then return nil,err end
+    local lo,hi,x,y=q.lo,q.hi,q.x,q.y
     local tr=sweep(a,a+fwd*(C.notice+9),lo+Vector(.35,.35,4),hi-Vector(.35,.35,3),p)
     if not tr.Hit or tr.StartSolid then return nil,'no contact' end
     local target,why=barrier(tr)
@@ -139,9 +159,9 @@ function D.Contact(p,a,fwd)
     local near=(tr.HitPos-a):Dot(dir)+radius-.35*(abs(dir.x)+abs(dir.y))
     if near>radius+C.notice then return nil,'too far' end
     near=math.max(radius,near)
-    return {p=p,a=a,hit=a+dir*near+up*(hi.z*.5),barrier=target,lo=lo,hi=hi,dir=dir,
-        near=near,radius=radius,width=math.sqrt(x*x+y*y),
-        feet={Vector(-x*.94,-y*.94,0),Vector(x*.94,-y*.94,0),Vector(x*.94,y*.94,0),Vector(-x*.94,y*.94,0)}}
+    q.hit=a+dir*near+up*(hi.z*.5)
+    q.dir=dir; q.near=near; q.radius=radius; q.barrier=target
+    return q
 end
 
 -- Don't silently bridge a room or a second floor when a wide hull hits
@@ -198,11 +218,46 @@ local function backFace(q,filter)
     return nil,'no back face'
 end
 
+-- Bound the search by the Source world, never by floor count. Stop at
+-- the FIRST surface. Do not look through a roof, sky brush or player clip.
+local function below(q,base,skip)
+    if base.z<=C.minZ then return nil,'outside map' end
+    local tr=ray(base,Vector(base.x,base.y,C.minZ),skip)
+    if not barrier(tr,true) or tr.HitNormal.z<.75 then return nil,'no floor' end
+    return D.Landing(q,tr.HitPos,nil,2,C.step,skip)
+end
+local function wallFloor(q,dst,skip)
+    local g,why=D.Landing(q,dst,nil,C.rise,C.drop,skip)
+    if g or why~='no floor' then return g,why end
+    local deep,reason=below(q,dst,skip)
+    if not deep or deep.z>=dst.z-C.drop then return nil,reason or why end
+    return deep
+end
+
+-- Reject a detached 3D sky room when the map exposes its visibility
+-- cluster. A normal street with a view of the sky remains usable.
+local function skyRoom(q,pt)
+    if not ents.FindByClass then return false end
+    q.cameras=q.cameras or ents.FindByClass('sky_camera')
+    for _,cam in ipairs(q.cameras) do
+        if IsValid(cam) and cam:TestPVS(pt+up*4) and not cam:TestPVS(q.a+up*4) then return true end
+    end
+    return false
+end
+
 -- Release above a lower landing. Source then owns the entire drop,
 -- including the fall velocity, impact and Z-City injury handling.
 local function release(q,ground,skip)
-    if ground.z>=q.a.z-.5 then return ground end
-    local pt=Vector(ground.x,ground.y,q.a.z)
+    local z=q.vertical and q.b.z or q.a.z
+    if ground.z>z+.05 and q.vertical then return nil,'low room' end
+    if not q.vertical and ground.z>=z-.5 then return ground end
+    local pt=Vector(ground.x,ground.y,z)
+    if not util.IsInWorld(pt+up) or bit.band(util.PointContents(pt+up),unsafe)~=0
+        or bit.band(util.PointContents(pt+up*(q.hi.z-1)),unsafe)~=0 then return nil,'outside map' end
+    if q.vertical or z-ground.z>C.drop then
+        if dangerous(ground+q.lo,pt+q.hi) then return nil,'trigger' end
+        if skyRoom(q,pt) or skyRoom(q,ground) then return nil,'sky room' end
+    end
     if not util.IsInWorld(pt+up*(q.hi.z-1)) or not hull(q,pt,ground,skip) then
         return nil,'drop obstructed'
     end
@@ -236,7 +291,7 @@ local function candidate(q,filter)
     end
     local dst=a+dir*(far+q.radius+4)
     q.candidate=dst
-    local floor,err=D.Landing(q,dst,nil,C.rise,C.drop,filter)
+    local floor,err=wallFloor(q,dst,filter)
     q.floor=floor~=nil or (err~='no floor' and err~='unsupported edge')
     if not floor then return false,'exit / '..err end
     local pt,reason=release(q,floor,filter)
@@ -252,7 +307,7 @@ local function candidate(q,filter)
         reach=reach+8
         local nextBase=first+dir*reach
         local nextFloor=D.Landing(q,nextBase,nil,C.step,C.step,filter)
-        if not nextFloor or nextFloor.z>a.z+C.rise+.35 or nextFloor.z<a.z-C.drop-.1 then
+        if not nextFloor or nextFloor.z>a.z+C.rise+.35 or nextFloor.z<math.min(a.z-C.drop,first.z)-.1 then
             return false,'unsafe furniture exit'
         end
         local delta=nextFloor.z-floor.z
@@ -264,7 +319,7 @@ local function candidate(q,filter)
         if not pt then return false,reason end
     end
     q.length=length+reach
-    q.b=pt; q.ground=floor
+    q.b=pt; q.ground=floor; q.drop=math.max(0,pt.z-floor.z)
     if reservation(q) then return false,'occupied route' end
     local room=floor+dir*math.max(18,q.radius*1.25)
     q.spare,why=D.Landing(q,room,nil,C.step,C.step,filter)
@@ -273,6 +328,7 @@ local function candidate(q,filter)
     if not hull(q,floor+up*math.max(0,dz),room+up*math.max(0,dz),filter) then return false,'pocket' end
     local mins=Vector(math.min(a.x,room.x),math.min(a.y,room.y),math.min(a.z,first.z,floor.z,q.spare.z))
     local maxs=Vector(math.max(a.x,room.x),math.max(a.y,room.y),math.max(a.z,first.z,floor.z,q.spare.z))
+    if q.drop>C.drop then mins.z=a.z end
     if dangerous(mins+q.lo,maxs+q.hi) then return false,'trigger' end
     if not D.Collect(q) then return false,'too many props' end
     -- Keep the camera inside the existing cover until clear of furniture.
@@ -311,16 +367,80 @@ function D.Plan(q)
 end
 D.Furniture=furniture
 
+-- Only on the second crouch press. A thin footprint swept back UP from
+-- air finds the underside, even with a projecting beam or shallow trim.
+-- Never search past a habitable void to find a better floor farther down.
+function D.FloorRoute(p,pos)
+    local q,err=body(p,pos)
+    if not q then return nil,err end
+    local entry,reason=D.Landing(q,pos)
+    if not entry or math.abs(entry.z-pos.z)>2 then return nil,reason or 'unsupported entrance',q end
+    q.vertical=true; q.dir=-up; q.near=0; q.hit=pos; q.radius=0
+    local lo=Vector(q.lo.x,q.lo.y,-.25)
+    local hi=Vector(q.hi.x,q.hi.y,0)
+    local depth=2
+    for _=1,math.ceil(C.maxDepth/4)+5 do
+        if depth>C.maxDepth+4 then break end
+        local sample=pos-up*depth
+        local tr=sweep(sample,pos,lo,hi,p)
+        if not tr.StartSolid and not tr.AllSolid then
+            if not barrier(tr,true) or tr.HitNormal.z>-.60 then return nil,'unsupported underside',q end
+            local far=pos.z-tr.HitPos.z
+            if far<.5 or far>C.maxDepth+.5 then return nil,'thickness',q end
+            -- The first object below the slab may be a second brush of
+            -- the same assembly. Accept only closely joined solid layers.
+            local gap=sweep(tr.HitPos-up*.25,tr.HitPos-up*(q.hi.z+2.75),lo,hi,p)
+            if gap.Hit and gap.HitPos.z<tr.HitPos.z-C.join then
+                return nil,'low room',q
+            elseif gap.Hit then
+                if not barrier(gap,true) then return nil,'obstructed underside',q end
+                depth=math.max(depth+1,pos.z-gap.HitPos.z+1)
+            else
+                -- A pillar along one shoulder can keep the wide footprint
+                -- solid across an entire intervening storey. Veto a clear
+                -- central span inside the supposed slab, even on brushes
+                -- without a reliable FractionLeftSolid.
+                local span=q.hi.z*.5
+                for d=3,far-span,span*.5 do
+                    local mid=ray(pos-up*d,pos-up*(d+span),p)
+                    if not mid.Hit and not mid.StartSolid and not mid.AllSolid then
+                        return nil,'intermediate room',q
+                    end
+                end
+                q.far=far; q.depth=far
+                q.length=far+q.hi.z+3
+                q.b=pos-up*q.length
+                local g,why=below(q,tr.HitPos-up*.5,p)
+                q.floor=g~=nil
+                if not g then return nil,why,q end
+                q.ground=g; q.drop=math.max(0,q.b.z-g.z)
+                local safe,blocked=release(q,g,p)
+                if not safe then return nil,blocked,q end
+                if dangerous(g+q.lo,pos+q.hi) then return nil,'trigger',q end
+                if reservation(q) then return nil,'occupied route',q end
+                return q
+            end
+        else
+            depth=depth+4
+        end
+    end
+    return nil,'no underside',q
+end
+
 -- Only for interrupted transfers. A player or a physics prop can have
 -- entered a previously validated endpoint. Do not search through walls.
 function D.Rescue(q,rag,exit)
-    local first,second=exit and q.ground or q.a,exit and q.a or q.ground
-    local pt=D.Landing(q,first,rag) or D.Landing(q,second,rag) or D.Landing(q,q.spare,rag)
+    -- An interrupt never teleports a falling player down to street level.
+    local high=q.vertical or q.drop>C.drop
+    local first,second=q.a,q.ground
+    if exit and not high then first,second=second,first end
+    local pt=D.Landing(q,first,rag)
+    if not pt and not high then pt=D.Landing(q,second,rag) or D.Landing(q,q.spare,rag) end
     if pt then return pt end
-    local side=q.dir:Cross(up)
+    local side=q.vertical and Vector(0,1,0) or q.dir:Cross(up)
     local width=q.width*2+4
-    for _,base in ipairs({first,second}) do
-        local out=base==q.a and -q.dir or q.dir
+    for _,base in ipairs(high and {first} or {first,second}) do
+        local out=q.vertical and Vector(1,0,0) or (base==q.a and -q.dir or q.dir)
         for _,delta in ipairs({out,side,-side,out+side,out-side,out*2,side*2,-side*2,out*3}) do
             local near=base+delta*width
             if hull(q,base+up*.5,near+up*.5,q.p,MASK_PLAYERSOLID_BRUSHONLY) then
@@ -329,9 +449,11 @@ function D.Rescue(q,rag,exit)
             end
         end
     end
+    if high and D.Endpoint(q,1) then return q.b end
 end
 
 function D.BodyRoom(q,pt,out,rag)
+    if q.vertical or pt==q.b then return pt end
     local outside=pt+out*18
     if hull(q,pt,outside,{q.p,rag}) then return D.Landing(q,outside,rag,3,9) or pt end
     return pt
