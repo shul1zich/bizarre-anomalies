@@ -1,12 +1,15 @@
 -- DIVER DOWN. Only the server can open a finite segment. Engine free flight
 -- is never used to integrate movement, even while the BSP shadow is off.
 if BZ.Diver and BZ.Diver.Reset then BZ.Diver.Reset() end
-local D={active={},config={seconds=4,maxDepth=160,notice=24,rise=18,drop=30,idle=.9,limit=12}}
+local D={active={},config={seconds=4,maxDepth=160,notice=24,rise=32,drop=64,step=18,offset=16,join=6,propReach=80,idle=.9,limit=12}}
 BZ.Diver=D
+include('bizarre/diver/sh_obstacles.lua')
 local id='BZ.Diver'
 local C=D.config
 function D.Point(q,k)
-    return q.a+(q.b-q.a)*k
+    local pt=q.a+(q.b-q.a)*k
+    pt.z=q.a.z+(q.b.z-q.a.z)*k*k*(3-2*k)
+    return pt
 end
 function D.Progress(q,pos)
     return math.Clamp((pos-q.a):Dot(q.dir)/q.length,0,1)
@@ -88,6 +91,7 @@ local function firstThink(b)
 end
 function D.Assign(p,q)
     local old=D.active[p]
+    if SERVER and old then D.PairEnd(old) end
     if SERVER and old and old.mode and IsValid(p) and p:GetMoveType()==MOVETYPE_NOCLIP then
         p:SetMoveType(old.mode)
     end
@@ -130,6 +134,7 @@ function D.Assign(p,q)
         q.mode=p:GetMoveType()
         q.k=0
         p:SetMoveType(MOVETYPE_NOCLIP)
+        D.PairStart(q)
     end
 end
 function D.Move(p,mv)
@@ -167,6 +172,7 @@ function D.Move(p,mv)
     end
     q.k=nextK
     q.velocity=(q.b-q.a)*(sign/C.seconds)
+    q.velocity.z=q.velocity.z*6*nextK*(1-nextK)
     place(q,mv)
     if SERVER then
         q.sign=sign

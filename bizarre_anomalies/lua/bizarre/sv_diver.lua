@@ -117,7 +117,7 @@ function D.Cross(q,k,nextK)
     elseif a>entry and b<=entry then wave(q,false) end
 end
 local function clear(s)
-    s.check=nil; s.probe=nil; s.touch=nil; s.face=nil; s.preview=nil
+    s.check=nil; s.touch=nil; s.face=nil; s.preview=nil
     hint(s,0)
 end
 local function close(q,reason)
@@ -169,16 +169,13 @@ function D.Try(s,mv,t)
         debugState(s,'idle',s.last)
         s.touch=nil; hint(s,0); return
     end
-    local q,why,face=D.Contact(p,mv:GetOrigin(),D.Forward(mv),s.probe)
+    local q,why,face=D.Contact(p,mv:GetOrigin(),D.Forward(mv))
     if not q or D.Direction(q,mv)~=1 then
         if q~=nil then
             s.last=why or 'approach direction'
             debugState(s,'deny',s.last,q or nil,face)
         end
-        if q==nil and p:GetVelocity():Length2DSqr()<25 then
-            s.probe=((s.probe or 0)+1)%4
-            if s.probe==0 then debugState(s,'idle',why) end
-        else s.probe=nil end
+        if q==nil and p:GetVelocity():Length2DSqr()<25 then debugState(s,'idle',why) end
         s.touch=nil; hint(s,q==false and 2 or 0); return
     end
     -- Preview once on approach. A stationary player inching forward
@@ -186,18 +183,24 @@ function D.Try(s,mv,t)
     -- preview to authorize entry.
     if q.near-q.radius>2 and s.hint==1 and s.face and q.dir:Dot(s.face)>.999
         and s.preview and t-s.preview<.45 then s.touch=nil; return end
+    -- On first contact take the cheap measurement only. Pay for the
+    -- body sweeps once when the next command confirms the same face.
+    if q.near-q.radius<=2 and (not s.touch or q.dir:Dot(s.face)<.999) then
+        s.touch=t; s.face=q.dir
+        debugState(s,'probe','contact',q)
+        return
+    end
     local ok,why=D.Plan(q)
     if not ok then
         s.last=why
         debugState(s,'deny',why,q)
-        s.touch=nil; s.check=t+.28; hint(s,2); return
+        s.touch=q.near-q.radius<=2 and s.touch or nil; s.check=t+.28; hint(s,2); return
     end
     -- A short deliberate press against the actual face, not a brush
     -- against a passing corner. Revalidate on the admission command.
-    if q.near-q.radius>2 or not s.touch or q.dir:Dot(s.face)<.999 then
-        s.touch=q.near-q.radius<=2 and t or nil
-        s.face=q.dir; s.preview=t
-        debugState(s,'probe',s.touch and 'contact' or 'approach',q)
+    if q.near-q.radius>2 then
+        s.touch=nil; s.face=q.dir; s.preview=t
+        debugState(s,'probe','approach',q)
         hint(s,1)
         return
     end
@@ -233,7 +236,7 @@ function D.Control(q,sign,t,k)
         local outside=(k*q.length-reach)*sign>=-q.length*engine.TickInterval()/C.seconds
         if outside and q.checkedSide~=sign and t>=(q.checkAt or 0) then
             q.checkedSide=sign; q.checkAt=t+.2
-            local pt,why=D.Landing(q,sign>0 and q.b or q.a)
+            local pt,why=D.Endpoint(q,sign)
             if not pt then
                 q.why=(sign>0 and 'exit / ' or 'entrance / ')..why
                 q.reversed=true; force(q,-sign)
@@ -308,11 +311,10 @@ function D.Interrupted(q,mv,k)
     end
 end
 function D.Finish(q,mv,sign)
-    local dest=sign>0 and q.b or q.a
-    local pt,reason=D.Landing(q,dest)
+    local pt,reason=D.Endpoint(q,sign)
     if not pt then
         q.why='release / '..reason
-        if q.reversed or not D.Landing(q,sign>0 and q.a or q.b) then
+        if q.reversed or not D.Endpoint(q,-sign) then
             rescue(q,'both landings blocked',nil,mv)
             return true
         end
@@ -325,7 +327,8 @@ function D.Finish(q,mv,sign)
     close(q,sign>0 and 'crossed' or 'returned')
     if sign<0 and q.force then s.release=pt; s.face=q.dir end
     mv:SetOrigin(pt)
-    mv:SetVelocity(q.force and vector_origin or (q.b-q.a)*(sign/C.seconds))
+    if sign>0 and pt.z>q.ground.z+.5 then q.p:SetGroundEntity(NULL) end
+    mv:SetVelocity(q.force and vector_origin or q.dir*(q.length*sign/C.seconds))
     mv:SetFinalJumpVelocity(vector_origin)
     wave(q,sign>0)
     return true
@@ -340,8 +343,9 @@ function D.Watch()
             local ok,reason=eligible(p,t)
             if not ok or t-q.last>1.5 or t-q.started>C.limit+C.seconds*2+1 then
                 rescue(q,reason or (t-q.last>1.5 and 'missing Move' or 'watchdog timeout'),p.FakeRagdoll)
-            elseif D.owners[p].diag then
-                debugState(D.owners[p],'move',q.why or (q.sign==0 and 'paused' or 'active'),q)
+            else
+                D.PairCheck(q,t)
+                if D.owners[p].diag then debugState(D.owners[p],'move',q.why or (q.sign==0 and 'paused' or 'active'),q) end
             end
         end
     end
@@ -373,6 +377,7 @@ function D.Remove(p,discard)
 end
 function D.Reset()
     for p in pairs(D.owners) do D.Remove(p) end
+    D.FlushProps()
 end
 local function body(p,rag)
     local q=D.active[p]
@@ -389,7 +394,7 @@ end)
 hook.Add('PlayerDeath',id,function(p) D.Remove(p) end)
 hook.Add('PlayerSilentDeath',id,function(p) D.Remove(p) end)
 hook.Add('PlayerSpawn',id,function(p) if not OverrideSpawn then D.Remove(p,true) end end)
-hook.Add('PlayerDisconnected',id,function(p) D.Remove(p,true) end)
+hook.Add('PlayerDisconnected',id,function(p) D.Remove(p,true); D.ForgetProps(p) end)
 
 -- On-demand server diagnostic, with no per-command logging or debug traffic.
 concommand.Add('bz_diver_status',function(admin,_,args)

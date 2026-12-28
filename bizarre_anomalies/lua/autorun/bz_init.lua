@@ -30,6 +30,7 @@ if SERVER then
     AddCSLuaFile('bizarre/axis/cl_effects.lua')
     AddCSLuaFile('bizarre/axis/cl_hud.lua')
     AddCSLuaFile('bizarre/sh_diver.lua')
+    AddCSLuaFile('bizarre/diver/sh_obstacles.lua')
     AddCSLuaFile('bizarre/cl_diver.lua')
     AddCSLuaFile('bizarre/diver/cl_refraction.lua')
     AddCSLuaFile('bizarre/sh_timestop.lua')
@@ -89,7 +90,7 @@ include('bizarre/revenant/sh_actors.lua')
 if SERVER then
     for _,root in ipairs({'materials/bizarre_anomalies/paradox/','sound/bizarre_anomalies/paradox/',
         'materials/bizarre_anomalies/timestop/','sound/bizarre_anomalies/timestop/',
-        'materials/bizarre_anomalies/diver/',
+        'materials/bizarre_anomalies/diver/','sound/bizarre_anomalies/diver/',
         'materials/bizarre_anomalies/mori/','sound/schultz/mori/',
         'materials/bizarre_anomalies/requiem/','sound/schultz/requiem/'}) do
         for _,asset in ipairs(file.Find(root..'*','GAME')) do

@@ -59,7 +59,7 @@ local function write(x) assert(x~=nil);buf[#buf+1]=x end
 local function read() idx=idx+1;assert(idx<=#buf);return buf[idx] end
 net={Start=function(k) buf={name=k} end,Receive=function(k,f) rx[k]=f end,
     WriteFloat=write,WriteUInt=write,WriteVector=write,WriteNormal=write,ReadFloat=read,ReadUInt=read,ReadVector=read,ReadNormal=read,
-    WriteString=write,ReadString=read,Send=function(who) assert(who);buf.to=who;packets[#packets+1]=buf end}
+    WriteEntity=write,ReadEntity=read,WriteString=write,ReadString=read,Send=function(who) assert(who);buf.to=who;packets[#packets+1]=buf end}
 function RecipientFilter() return {AddPVS=noop} end
 
 local boxes,contents,bound,triggers,probes={},0,500,{},0
@@ -93,7 +93,8 @@ local function trace(q)
     if not q.shadow then probes=probes+1 end
     local tr={Hit=false,HitPos=q.endpos,Fraction=1}
     for _,b in ipairs(boxes) do
-        if not b.prop or q.mask==MASK_PLAYERSOLID then
+        local filtered=b.ent and type(q.filter)=='function' and not q.filter(b.ent)
+        if not filtered and (not q.ignoreworld or b.ent) and (not b.prop or q.mask==MASK_PLAYERSOLID) then
             local lo=b.lo-(q.maxs or zero)
             local hi=b.hi-(q.mins or zero)
             local first,last,n=slab(q,lo,hi)
@@ -131,6 +132,10 @@ local mv
 local function player(y)
     local p={valid=true,pos=V(-10.1,y or 0,.1),hull=10,vel=zero,mode=MOVETYPE_WALK,live=true,
         IsWeapon=no,InVehicle=no,Crouching=no,OnGround=yes,IsBot=no,WaterLevel=function() return 0 end,GetActiveWeapon=function(self) return self.gun end,
+        SetGroundEntity=function(self,v) assert(not v);self.falling=true end,
+        GetCustomCollisionCheck=function(self) return self.custom or false end,
+        SetCustomCollisionCheck=function(self,v) self.custom=v end,
+        CollisionRulesChanged=function(self) self.changes=(self.changes or 0)+1 end,
         SetMoveType=function(self,v) self.mode=v end,GetVelocity=function(self) return self.vel end,GetMoveType=function(self) return self.mode end,GetPos=function(self) return self.pos end,
         SetPos=function(self,pos) self.pos=pos;self.warps=self.warps+1 end,warps=0,
         GetHull=function(self) return V(-self.hull,-self.hull,0),V(self.hull,self.hull,72) end,
@@ -187,11 +192,11 @@ local function start(p)
     for i=1,24 do
         tick(p)
         if D.active[p] then
-            check(probes-before<=85,'too many traces on admission '..(probes-before))
+            check(probes-before<=85,'too many traces on admission '..(probes-before)..debug.traceback())
             return D.active[p]
         end
     end
-    error('no start, hint '..D.owners[p].hint)
+    error('no start, hint '..D.owners[p].hint..' '..tostring(D.owners[p].last)..debug.traceback())
 end
 local function stop(p)
     check(D.Remove(p) and p.mode==MOVETYPE_WALK and not D.owners[p] and not D.active[p] and not p.granted)
@@ -244,10 +249,11 @@ for _,hz in ipairs({33,66,100}) do
                 local old=p.pos
                 tick(p,IN_FORWARD+IN_SPEED+IN_ATTACK+IN_ATTACK2+IN_JUMP+IN_USE)
                 assert(mv.keys==IN_FORWARD)
-                assert(p.pos.x>old.x and p.pos:Distance(old)<=q.a:Distance(q.b)*dt/4+.001)
+                assert(p.pos.x>old.x and p.pos:Distance(old)<=math.sqrt(q.length^2+(1.5*(q.b.z-q.a.z))^2)*dt/4+.001)
             end
             check(math.abs(now-t-4)<.0001 and p.pos:Distance(q.b)<.01 and p.warps==0,'duration or position')
-            check(probes-probesBefore<=12,'unbounded movement scans')
+            check((height>=0 or p.falling) and math.abs(q.ground.z-height)<.4,'floor or fall')
+            check(probes-probesBefore<=48,'unbounded movement scans '..(probes-probesBefore))
             stop(p)
         end
     end
@@ -255,23 +261,19 @@ end
 dt=1/66
 room(161,0);rejected('too thick')
 room(5);rejected('no exit floor')
-room(5,24);rejected('high exit')
-room(5,-35);rejected('pit')
+room(5,33);rejected('high exit')
+room(5,-65);rejected('pit')
 room(5,0);bound=3;rejected('out of world')
 room(5,0);contents=CONTENTS_SLIME;rejected('slime')
 room(5,0).sky=true;rejected('sky')
 room(5,0).texture='TOOLS/TOOLSNODRAW';rejected('tool face')
-room(5,0).unknown=true;do local p=player();local q=start(p);check(q.depth==5,'missing fraction');stop(p) end
+room(5,0).unknown=true;do local p=player();local q=start(p);check(math.abs(q.depth-5)<.01,'missing fraction '..q.depth);stop(p) end
 room(5,0).contents=CONTENTS_PLAYERCLIP;rejected('player clip')
 room(5,0).prop=true;rejected('entity wall')
 room(16,0);box(V(16,-50,60),V(100,50,240));rejected('low ceiling')
-room(16,0);box(V(16,6,2),V(80,20,32));rejected('shoulder obstruction')
-room(16,0);box(V(18,-50,-100),V(42,50,110));rejected('double layer')
 room(16,0);box(V(45,-50,0),V(80,50,120));rejected('sealed gap')
 room(16,0);box(V(19,-3,0),V(31,6,40),true);rejected('movable obstruction')
 room(16,0);triggers={{pos=V(23,0,4),GetClass=function() return 'trigger_hurt' end}};rejected('trigger')
-room(16,0).hi.y=7;rejected('edge of wall')
-room(16,0);boxes[3].hi.y=4;rejected('partial support')
 room(16,0);boxes[1].lo.y=-2;rejected('missing return floor')
 print('DIVER DOWN geometry and timed movement',count,probes)
 
@@ -436,7 +438,7 @@ for _,yaw in ipairs({45,90,160,180,235,270}) do
     local worldCheck=util.IsInWorld
     util.IsInWorld=function(pos) return worldCheck(localSpace(pos)) end
     local function rotated(q)
-        local t={start=localSpace(q.start),endpos=localSpace(q.endpos),mask=q.mask,shadow=q.shadow}
+        local t={start=localSpace(q.start),endpos=localSpace(q.endpos),mask=q.mask,shadow=q.shadow,filter=q.filter,ignoreworld=q.ignoreworld}
         if q.maxs then
             local radius=(math.abs(f.x)+math.abs(f.y))*q.maxs.x
             t.mins=V(-radius,-radius,q.mins.z)
@@ -595,19 +597,19 @@ end
 -- Explicit non-world hit entities. No guessed class from the material.
 local function wallEntity(b,class,moving,loose)
     b.prop=true
-    b.ent={valid=true,GetInternalVariable=function() return b.state end,GetClass=function() return class end,
+    b.ent={valid=true,IsWorld=no,GetInternalVariable=function() return b.state end,GetClass=function() return class end,
         GetVelocity=function() return moving and X*8 or zero end,
         GetPhysicsObject=function() return {valid=true,IsMotionEnabled=function() return loose end} end}
 end
 for _,class in ipairs({'prop_door_rotating','func_door','func_door_rotating','func_wall',
-    'prop_dynamic','prop_physics','func_brush'}) do
+    'prop_dynamic','prop_physics','prop_physics_multiplayer','prop_physics_override','func_brush'}) do
     local b=room(3,0)
     b.unknown=true
     b.texture='**studio**'
     wallEntity(b,class)
     local p=player()
     local q=start(p)
-    check(q.barrier==b.ent and q.depth==3,'entity pass '..class)
+    check(q.barrier==b.ent and math.abs(q.depth-3)<.01,'entity pass '..class)
     b.lo.y=20 -- door opened after admission
     advance(p,266)
     check(not D.active[p] and p.pos:Distance(q.b)<.01,'moving door invalidated route')
@@ -639,7 +641,7 @@ do
     local p=player()
     D.Apply(p)
     advance(p,36)
-    check(D.active[p] and D.active[p].depth==2,'narrow fence bar')
+    check(D.active[p] and math.abs(D.active[p].depth-2)<.01,'narrow fence bar')
     advance(p,268)
     check(p.pos.x>14 and p.mode==MOVETYPE_WALK,'bar exit')
     stop(p)
@@ -651,11 +653,11 @@ do
     local before=probes
     D.Apply(p)
     advance(p,11)
-    check(D.active[p] and D.active[p].depth==160 and probes-before<120,'bounded fallback span')
+    check(D.active[p] and math.abs(D.active[p].depth-160)<.01 and probes-before<120,'bounded fallback span')
     stop(p)
     room(10,0).unknown=true
     box(V(12,-110,0),V(24,110,107)).unknown=true
-    rejected('gap between adjacent layers')
+    local p=player();local q=start(p);check(q.depth>23,'short seam without fraction');stop(p)
 end
 -- The exit spans two stair treads. Old centre-only fit intersected the
 -- upper tread and the spare test demanded a level second landing.
@@ -692,7 +694,7 @@ do
         and liveDiag[5].x==0 and liveDiag[6].x==q.b.x and #packets-countBefore<=10,'diagnostic route')
     advance(p,115,IN_BACK)
     check(p.mode==MOVETYPE_WALK and not D.active[p],'diagnostic affected controls')
-    boxes[3].hi.z=-45
+    boxes[3].hi.z=-75
     advance(p,28)
     deniedDiag=packets[#packets-1]
     check(deniedDiag.name=='bz_diver_diag' and deniedDiag[2]:find('no floor',1,true) and deniedDiag[3]==2,'diagnostic reason')
@@ -700,6 +702,184 @@ do
     check(not D.owners[p].diag and packets[#packets][1]==0,'diagnostic off')
     stop(p)
 end
+
+-- Complex faces and fences: width matters even if all thin rays miss.
+local function passed(label,verify)
+    local p=player()
+    local q=start(p)
+    if verify then verify(q) end
+    for _=1,267 do tick(p) end
+    check(not D.active[p] and p.pos:Distance(q.b)<.3 and p.mode==MOVETYPE_WALK and p.warps==0,label)
+    stop(p)
+end
+room(16,0);box(V(16,6,2),V(80,20,32))
+passed('clear shoulder',function(q) check(q.b.y< -4 and q.b.y>=-16,'offset exit') end)
+room(16,0);box(V(18,-50,-100),V(42,50,110))
+passed('composite wall',function(q) check(q.depth>41 and q.b.x>55.9,'outer face '..q.depth..' '..q.b.x) end)
+room(16,0).hi.y=7;passed('edge of wall')
+room(16,0);boxes[3].hi.y=4
+passed('partial support',function(q) check(q.b.y+9.4<4 and q.b.y>=-16,'found footing') end)
+room(16,0);boxes[3].hi.y=-23;rejected('no reachable support')
+room(16,0);box(V(27,-110,0),V(42,110,107));rejected('separated walls')
+room(32,0);box(V(-6,3,14),V(0,7,67));box(V(31,-4,12),V(41,14,66))
+do
+    local p=player()
+    p.pos=V(-16.1,0,.1)
+    local q=start(p)
+    check(q.near<11 and q.b.x>51,'column and trim')
+    stop(p)
+end
+do
+    local b=room(1,0)
+    b.lo.y=1.5;b.hi.y=2.5;b.lo.z=44;b.hi.z=48;b.contents=CONTENTS_GRATE
+    passed('narrow mesh outside old ray samples')
+    wallEntity(b,'prop_dynamic')
+    passed('model with only a narrow colliding bar')
+end
+do
+    local b=room(28,0)
+    local function angled(t)
+        local tr=trace(t)
+        if tr.Hit and tr.HitPos.z>1 and tr.HitNormal and tr.HitNormal.x~=0 then
+            tr.HitNormal=tr.HitNormal*.8+Z*.6
+        end
+        return tr
+    end
+    util.TraceHull=angled
+    passed('angled surface')
+    util.TraceHull=trace
+end
+for _,h in ipairs({32,-64,-48,25}) do
+    room(24,h)
+    local p=player()
+    local q=start(p)
+    check(math.abs(q.ground.z-h)<.4 and math.abs(q.b.z-math.max(h,0))<.4,'release above drop')
+    advance(p,129)
+    check(math.abs(p.pos.z-math.max(h/2,0))<.8,'vertical profile')
+    advance(p,140)
+    check(p.mode==MOVETYPE_WALK and not D.active[p] and (h>0 or p.falling)
+        and p.vel.z==0 and p.organism.hp==56,'Source handles fall')
+    stop(p)
+end
+room(24,-48);box(V(24,-150,38),V(220,150,144));rejected('drop under low ceiling')
+local function crate(lo,hi)
+    local b=box(lo,hi,true);wallEntity(b,'prop_physics',false,true)
+    return b
+end
+local propPacket
+do
+    room(16,0)
+    local b=crate(V(17,-19,0),V(52,19,80))
+    local unrelated=crate(V(18,30,0),V(30,45,88))
+    local p,other=player(),player(70)
+    local q=start(p)
+    check(q.b.x>62 and q.extension>0 and p.custom,'clear furniture')
+    check(run('ShouldCollide',p,b.ent)==false and run('ShouldCollide',b.ent,p)==false
+        and run('ShouldCollide',other,b.ent)==nil and run('ShouldCollide',p,unrelated.ent)==nil,'isolated pair')
+    for _,pkt in ipairs(packets) do
+        if pkt.name=='bz_diver_props' and pkt.to==p then propPacket=pkt end
+    end
+    check(propPacket and propPacket[1]==1 and propPacket[2]==b.ent,'private pair state')
+    advance(p,160)
+    check(run('ShouldCollide',p,b.ent)==false and p.pos.x>17 and p.pos.x<52,'inside cupboard')
+    advance(p,117)
+    check(not p.custom and not D.active[p] and p.pos.x>62 and b.lo.x==17 and b.hi.x==52,'cleared prop untouched')
+    stop(p)
+end
+for _,event in ipairs({'removed','fake','death','reverse','unconscious','relocated','disconnect','exit moves','round'}) do
+    room(16,0)
+    local b=crate(V(17,-27,0),V(52,27,84))
+    local p=player();p.custom=event=='reverse'
+    local q=start(p)
+    advance(p,160)
+    if event=='removed' then D.Remove(p)
+    elseif event=='fake' then fake(p)
+    elseif event=='death' then p.live=false;fake(p);run('PlayerDeath',p)
+    elseif event=='unconscious' then run('HG_OnOtrub',p)
+    elseif event=='reverse' then advance(p,180,IN_BACK)
+    elseif event=='relocated' then b.lo.y=150;b.hi.y=190;advance(p,130)
+    elseif event=='disconnect' then run('PlayerDisconnected',p)
+    elseif event=='exit moves' then b.lo.x=45;b.hi.x=92;advance(p,416)
+    elseif event=='round' then run('ZB_EndRound') end
+    run('Tick')
+    check(not D.active[p] and p.custom==(event=='reverse') and not next(hooks.ShouldCollide)
+        and p.mode==MOVETYPE_WALK,'cleanup '..event)
+    if event~='disconnect' then
+        check(not D.Obstacle(q,p.pos,p.pos),'intersecting object on exit '..event)
+    end
+    if D.owners[p] then stop(p) end
+end
+
+-- Two owners can intersect the same large prop without changing any
+-- other pair. A queued release must wait for the real position to clear.
+do
+    room(24,0)
+    local b=crate(V(25,-96,0),V(47,96,78))
+    local one,two=player(-32),player(32)
+    local qa,qb=start(one),start(two)
+    for _=1,130 do tick(one);tick(two) end
+    check(run('ShouldCollide',one,b.ent)==false and run('ShouldCollide',two,b.ent)==false,'two owners')
+    local insidePoint=one.pos
+    D.Remove(one)
+    local safe=one.pos
+    one.pos=insidePoint
+    run('Tick')
+    check(run('ShouldCollide',one,b.ent)==false,'early pair release before SetPos commit')
+    one.pos=safe
+    run('Tick')
+    check(run('ShouldCollide',one,b.ent)==nil and run('ShouldCollide',two,b.ent)==false,'independent cleanup')
+    b.ent.valid=false
+    advance(two,15)
+    check(not two.custom and not next(hooks.ShouldCollide),'prop removed in flight')
+    stop(two)
+end
+do
+    room(40,0)
+    local p=player()
+    local o=crate(V(41,28,2),V(43,38,38))
+    local q=start(p)
+    check(not p.custom,'nearby prop excluded')
+    advance(p,147)
+    o.lo.y=-10;o.hi.y=10
+    advance(p,29)
+    check(run('ShouldCollide',p,o.ent)==false,'prop moved into route')
+    o.lo.y=22;o.hi.y=45
+    advance(p,18)
+    check(not p.custom and run('ShouldCollide',p,o.ent)==nil,'prop moved clear')
+    advance(p,82)
+    check(not D.active[p] and p.pos:Distance(q.b)<.3,'moved prop did not reset')
+    stop(p)
+end
+-- An exemption for an exit prop must not spread to the entrance if a
+-- different item moves into the vacated space behind the player.
+do
+    room(72,0)
+    local b=crate(V(73,-19,0),V(84,19,80))
+    local p=player()
+    local q=start(p)
+    local other=crate(V(-14,-18,0),V(-4,18,40))
+    advance(p,60)
+    check(run('ShouldCollide',p,b.ent)==false and run('ShouldCollide',p,other.ent)==nil,'exit corridor only')
+    advance(p,218)
+    check(not D.active[p] and not p.custom and p.pos:Distance(q.b)<.3,'independent entrance prop')
+    stop(p)
+end
+for _,class in ipairs({'prop_physics_multiplayer','prop_physics_override'}) do
+    room(24,18)
+    local b=box(V(25,-40,18),V(40,40,90),true)
+    wallEntity(b,class,false,true)
+    passed('ascending past '..class,function(q)
+        check(run('ShouldCollide',q.p,b.ent)==false and q.b.z>18,'ascending pair')
+    end)
+end
+-- Profiles at different heights, ledges behind furniture and second walls.
+room(24,0);box(V(21,-40,60),V(32,40,120));passed('rear high moulding')
+room(18,0);crate(V(19,-40,0),V(130,40,90));rejected('oversized furniture')
+room(18,0);crate(V(19,-40,0),V(64,40,90));box(V(52,-40,0),V(58,40,130))
+rejected('furniture before separate wall')
+room(18,0);boxes[3].hi.x=48;crate(V(19,-40,0),V(64,40,90));rejected('furniture over void')
+room(12,0);boxes[2].hi.y=3;boxes[2].lo.y=1
+passed('BSP bars not detected by eye ray')
 
 -- Replay the actual owner packet on the client. The observer packet
 -- contains a surface point/normal only. Verify disposal and draw bounds.
@@ -745,6 +925,11 @@ BZ.DrawLabel=function(w,text,_,x,y,_,align)
     screen(align==TEXT_ALIGN_RIGHT and x-w or x,y,w,0)
     labels[text]=true
 end
+local soundCalls={plays=0,stops=0}
+BZ.Audio={Play=function(slot,path,gain,loop)
+    assert(slot=='diver' and path=='diver/passage.wav' and gain==0 and loop)
+    soundCalls.plays=soundCalls.plays+1
+end,Volume=function(_,gain) soundCalls.volume=gain end,Stop=function() soundCalls.stops=soundCalls.stops+1 end}
 include('bizarre/sh_diver.lua');include('bizarre/cl_diver.lua')
 D=BZ.Diver
 for _,language in ipairs({'en','ru'}) do
@@ -796,6 +981,49 @@ for _,language in ipairs({'en','ru'}) do
             and not next(hooks.PostHGCalcView) and not next(hooks.PreDrawViewModel),'client release')
     end
 end
+-- Replay the actual collision message for the owner and the real
+-- BZ.Audio adapter against a BASS channel fixture.
+readPacket(propPacket)
+check(me.custom and run('ShouldCollide',me,propPacket[2])==false,'owner pair message')
+readPacket({name='bz_diver_props',0})
+check(not me.custom and not next(hooks.ShouldCollide),'owner release')
+now=now+.5; run('Think')
+check(soundCalls.stops==1 and not next(hooks.Think),'fade cleanup after menu checks')
+include('bizarre/cl_audio.lua')
+local paths,channel={},nil
+sound={PlayFile=function(path,flags,cb)
+    assert(path=='sound/bizarre_anomalies/diver/passage.wav' and flags:find('noblock'))
+    paths[#paths+1]=path
+    channel={valid=true,EnableLooping=function(self,v) self.looping=v end,
+        SetVolume=function(self,v) self.gain=v end,Play=function(self) self.started=true end,
+        Stop=function(self) self.stopped=true end}
+    cb(channel)
+end}
+readPacket(openPacket)
+check(channel.gain==0 and channel.started and channel.looping,'loop started silently')
+local function audioFrames(n,key)
+    for _=1,n do
+        mv.keys=key;mv.pos=me.pos;now=now+1/100
+        run('Move',me,mv)
+        run('Think')
+    end
+end
+audioFrames(42,IN_FORWARD)
+local full=channel.gain
+check(full>.3 and full<=.32,'fade in')
+audioFrames(20,0)
+check(channel.gain<full and channel.gain>.19,'idle volume')
+audioFrames(50,IN_BACK)
+check(math.abs(channel.gain-full)<.01 and #paths==1,'reverse continues same loop')
+state(0);now=now+.2;run('Think')
+check(channel.gain>.1 and channel.gain<.21 and not channel.stopped,'fade midway')
+readPacket(openPacket)
+audioFrames(30,IN_FORWARD)
+check(#paths==1 and not channel.stopped,'reentry during fade')
+state(0)
+now=now+.41;run('Think')
+check(channel.stopped and not next(hooks.Think),'end loop')
+
 local marks=0
 render.DrawLine=noop
 render.DrawWireframeSphere=function() marks=marks+1 end

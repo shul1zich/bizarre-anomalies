@@ -54,7 +54,37 @@ local function cameraHooks(on)
     set('HUDPaintBackground',background)
     set('PreDrawViewModel',weapon)
 end
+-- Keep a single BASS channel across direction changes and short pauses.
+-- A new entry during release catches the tail without restarting the loop.
+local loop
+local function silence()
+    if not loop then return end
+    hook.Remove('Think',id..'.Sound')
+    BZ.Audio.Stop('diver')
+    loop=nil
+end
+local function volume()
+    local t=CurTime()
+    if loop.release then
+        local k=math.min(1,(t-loop.release)/.4)
+        if k>=1 then silence();return end
+        loop.gain=loop.tail*(1-k*k*(3-2*k))
+    else
+        local target=(active.force or active.sign) == 0 and .21 or .32
+        local step=math.max(0,t-loop.last)*.95
+        loop.gain=loop.gain+math.Clamp(target-loop.gain,-step,step)
+    end
+    loop.last=t
+    BZ.Audio.Volume('diver',loop.gain)
+end
+local function enterSound()
+    if loop then loop.release=nil; loop.last=CurTime(); return end
+    loop={gain=0,last=CurTime()}
+    BZ.Audio.Play('diver','diver/passage.wav',0,true)
+    hook.Add('Think',id..'.Sound',volume)
+end
 local function close()
+    if loop and not loop.release then loop.release=CurTime(); loop.tail=loop.gain end
     if active then D.Assign(active.p,nil); active=nil end
     cameraHooks(false)
     hint=nil
@@ -117,6 +147,8 @@ net.Receive('bz_diver_diag',function()
 end)
 function D.Reset()
     close()
+    silence()
+    D.ClearProps(LocalPlayer())
     debugClear()
     D.ClearWaves()
 end
@@ -179,6 +211,7 @@ net.Receive('bz_diver_state',function()
             near=net.ReadFloat(),far=net.ReadFloat()}
         D.Assign(p,active)
         cameraHooks(true)
+        enterSound()
     end
     hint=code
     hook.Add('HUDPaint',id,hud)
@@ -188,4 +221,5 @@ for _,event in ipairs({'PreCleanupMap','ShutDown','OnReloaded','ZB_EndRound','ZB
 end
 hook.Add('EntityRemoved',id,function(e)
     if active and e==active.p then close() end
+    D.ClearProps(e)
 end)

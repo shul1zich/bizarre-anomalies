@@ -8,12 +8,19 @@ local forbidden={trigger_hurt=true,trigger_teleport=true,trigger_push=true,trigg
 local function ray(a,b,skip,mask)
     return util.TraceLine({start=a,endpos=b,filter=skip,mask=mask or MASK_PLAYERSOLID})
 end
-local fixed={func_wall=true,func_brush=true,func_breakable=true,prop_dynamic=true,
+local fixed={func_wall=true,prop_static=true,func_wall_toggle=true,func_brush=true,func_breakable=true,prop_dynamic=true,
     prop_dynamic_override=true,func_door=true,func_door_rotating=true,prop_door=true,prop_door_rotating=true}
+local function furniture(e)
+    if not IsValid(e) then return false end
+    local name=e:GetClass()
+    return (name=='prop_physics' or name=='prop_physics_multiplayer' or name=='prop_physics_override')
+        and IsValid(e:GetPhysicsObject()) and not (BZ.Doors and BZ.Doors.Manages(e))
+end
 local function barrier(tr,ground)
     if not tr.Hit or tr.StartSolid or tr.AllSolid or tr.HitSky or bit.band(tr.Contents or 0,unsafe)~=0 then return end
-    if tr.HitWorld then
+    if tr.HitWorld or (IsValid(tr.Entity) and tr.Entity:IsWorld()) then
         local name=(tr.HitTexture or ''):lower()
+        if bit.band(tr.Contents or 0,CONTENTS_GRATE)~=0 and not ground then return 'world' end
         if tr.HitNoDraw or name:find('tools/',1,true) or name:find('nodraw',1,true)
             or name:find('playerclip',1,true) or name:find('skybox',1,true) then return end
         return 'world'
@@ -23,7 +30,7 @@ local function barrier(tr,ground)
     if BZ.Doors and BZ.Doors.Manages(e) then return nil,'Door Paradox' end
     local class=e:GetClass()
     if ground and class~='func_wall' and class~='func_brush' then return end
-    if class=='prop_physics' or class=='prop_physics_multiplayer' then
+    if class=='prop_physics' or class=='prop_physics_multiplayer' or class=='prop_physics_override' then
         local obj=e:GetPhysicsObject()
         if not IsValid(obj) or obj:IsMotionEnabled() then return end
     elseif not fixed[class] then return end
@@ -56,18 +63,18 @@ end
 
 -- A standing axis-aligned hull rests on the highest tread, not necessarily
 -- on the centre ray. Check support under all feet, then fit the whole hull.
-function D.Landing(q,base,rag,rise,drop)
-    local skip=IsValid(rag) and {q.p,rag} or q.p
+function D.Landing(q,base,rag,rise,drop,filter)
+    local skip=filter or (IsValid(rag) and {q.p,rag} or q.p)
     rise,drop=rise or 2,drop or 2
-    local z=support(base,skip,rise,math.max(drop,C.rise))
+    local z=support(base,skip,rise,math.max(drop,C.step))
     if not z then return nil,'no floor' end
     local low,high=z,z
     for _,v in ipairs(q.feet) do
-        local h=support(base+v,skip,rise,math.max(drop,C.rise))
+        local h=support(base+v,skip,rise,math.max(drop,C.step))
         if not h then return nil,'unsupported edge' end
         low,high=math.min(low,h),math.max(high,h)
     end
-    if high-low>C.rise+.1 or high<base.z-drop-.12 then return nil,'step' end
+    if high-low>C.step+.1 or high<base.z-drop-.12 then return nil,'step' end
     local pt=Vector(base.x,base.y,high+.2)
     if not hull(q,pt,pt,skip) then
         -- A slope may rise a little beyond the corner samples. Sweep
@@ -75,7 +82,7 @@ function D.Landing(q,base,rag,rise,drop)
         local tr=util.TraceHull({start=pt+up*4,endpos=pt,mins=q.lo,maxs=q.hi,filter=skip,
             mask=MASK_PLAYERSOLID,collisiongroup=COLLISION_GROUP_PLAYER_MOVEMENT})
         if not barrier(tr,true) or tr.HitNormal.z<.75 or tr.HitPos.z>base.z+rise+.2
-            or tr.HitPos.z-low>C.rise then return nil,'hull obstructed' end
+            or tr.HitPos.z-low>C.step then return nil,'hull obstructed' end
         pt=tr.HitPos+up*.2
         if not hull(q,pt,pt,skip) then return nil,'hull obstructed' end
     end
@@ -86,43 +93,6 @@ function D.Landing(q,base,rag,rise,drop)
     return pt
 end
 
--- The only authoritative thickness is measured by a trace from OUTSIDE
--- back towards the entrance. FractionLeftSolid is an optional shortcut.
--- Props/studio meshes and several BSP seams don't supply that fraction.
-local function span(q)
-    local dir,face=q.dir,q.hit
-    local function back(distance)
-        local tr=ray(face+dir*distance,face-dir*2,q.p)
-        if tr.StartSolid or tr.AllSolid then return end
-        if barrier(tr)~=q.barrier or tr.HitNormal:Dot(dir)<.65 then return false end
-        return (tr.HitPos-face):Dot(dir)
-    end
-    local inner=face+dir*.2
-    local tr=ray(inner,inner+dir*(C.maxDepth+2),q.p)
-    local frac=tr.FractionLeftSolid
-    if tr.StartSolid and not tr.AllSolid and frac and frac>0 and frac<1 then
-        local approx=.2+frac*(C.maxDepth+2)
-        local depth=back(approx+1)
-        if depth and abs(depth-approx)<1 then return depth end
-    end
-    -- At most 21 probes. Stop at the first exposed back face. Never
-    -- skip a different blocker in order to find a more convenient room.
-    for d=8,C.maxDepth+8,8 do
-        local depth=back(d)
-        if depth==false then return nil,'back face' end
-        if depth then
-            if q.barrier=='world' then
-                -- If a BSP gap fitted between probes, the reverse hit
-                -- could belong to a second wall. Reject separated spans.
-                for j=1,depth-1,2 do
-                    if util.IsInWorld(face+dir*j) then return nil,'separate layers' end
-                end
-            end
-            return depth
-        end
-    end
-    return nil,'no back face'
-end
 local function reservation(q)
     for other,r in pairs(D.active) do
         if other~=q.p then
@@ -147,93 +117,204 @@ local function reservation(q)
     end
 end
 
--- One short probe per sample. If a central ray goes through a railing
--- while the hull is blocked, alternate lower and lateral samples.
-function D.Contact(p,a,fwd,probe)
+-- Use the width of the moving body. A centre ray can go straight
+-- through the holes in a fence or miss a post touching one shoulder.
+local function sweep(a,b,lo,hi,skip)
+    return util.TraceHull({start=a,endpos=b,mins=lo,maxs=hi,mask=MASK_PLAYERSOLID,
+        filter=skip,collisiongroup=COLLISION_GROUP_PLAYER_MOVEMENT})
+end
+function D.Contact(p,a,fwd)
     local lo,hi=p:GetHull()
     if hi.z<40 or hi.z>110 or lo.z<-.1 then return nil,'hull dimensions' end
     local x,y=math.max(-lo.x,hi.x),math.max(-lo.y,hi.y)
     if x<4 or y<4 or x>32 or y>32 then return nil,'hull dimensions' end
-    local middle=a+up*(hi.z*(probe==1 and .28 or .5))
-    if probe==2 or probe==3 then
-        middle=middle+fwd:Cross(up)*(math.min(x,y)*(probe==2 and .7 or -.7))
-    end
-    local reach=fwd*(x+y+34)
-    local tr=ray(middle,middle+reach,p)
+    local tr=sweep(a,a+fwd*(C.notice+9),lo+Vector(.35,.35,4),hi-Vector(.35,.35,3),p)
     if not tr.Hit or tr.StartSolid then return nil,'no contact' end
     local target,why=barrier(tr)
     if not target then return false,why or 'unsupported surface',tr.HitPos end
-    if abs(tr.HitNormal.z)>.1 then return false,'wall slope',tr.HitPos end
+    if abs(tr.HitNormal.z)>.64 then return false,'wall slope',tr.HitPos end
     local dir=Vector(-tr.HitNormal.x,-tr.HitNormal.y,0):GetNormalized()
-    local near=(tr.HitPos-a):Dot(dir)
+    if dir:Dot(fwd)<.72 then return false,'approach angle',tr.HitPos end
     local radius=x*abs(dir.x)+y*abs(dir.y)
-    if dir:Dot(fwd)<.78 then return false,'approach angle',tr.HitPos end
-    if near<radius-.3 then return false,'overlap',tr.HitPos end
+    local near=(tr.HitPos-a):Dot(dir)+radius-.35*(abs(dir.x)+abs(dir.y))
     if near>radius+C.notice then return nil,'too far' end
-    local name=(tr.HitTexture or ''):lower()
-    local mesh=bit.band(tr.Contents or 0,CONTENTS_GRATE)~=0 or name:find('fence',1,true) or name:find('grate',1,true)
-    return {p=p,a=a,hit=tr.HitPos,barrier=target,mesh=mesh,lo=lo,hi=hi,dir=dir,near=near,radius=radius,width=math.sqrt(x*x+y*y),
-        feet={Vector(-x*.94,-y*.94,0),Vector(x*.94,-y*.94,0),Vector(-x*.94,y*.94,0),Vector(x*.94,y*.94,0)}}
+    near=math.max(radius,near)
+    return {p=p,a=a,hit=a+dir*near+up*(hi.z*.5),barrier=target,lo=lo,hi=hi,dir=dir,
+        near=near,radius=radius,width=math.sqrt(x*x+y*y),
+        feet={Vector(-x*.94,-y*.94,0),Vector(x*.94,-y*.94,0),Vector(x*.94,y*.94,0),Vector(-x*.94,y*.94,0)}}
+end
+
+-- Don't silently bridge a room or a second floor when a wide hull hits
+-- the far side of several brushes. Follow up to four contiguous sections.
+local function continuous(q,filter)
+    local start=q.a+up*math.max(C.rise+2,q.hi.z*.5)
+    local stop=start+q.dir*(q.far+1)
+    local tr=ray(start,stop,filter)
+    if not tr.Hit then return true end -- a gap in an openwork model
+    for _=1,4 do
+        if not barrier(tr) or abs(tr.HitNormal.z)>.70 then return false end
+        local inside=tr.HitPos+q.dir*.15
+        local span=ray(inside,stop,filter)
+        local f=span.FractionLeftSolid
+        if not span.StartSolid or not f or f<=0 or f>=1 then
+            if tr.HitWorld and (stop-inside):Dot(q.dir)>C.join then
+                local gap=0
+                for d=1,(stop-inside):Dot(q.dir)-1,2 do
+                    gap=util.IsInWorld(inside+q.dir*d) and gap+2 or 0
+                    if gap>C.join then return false end
+                end
+            end
+            return true
+        end
+        local outside=inside+(stop-inside)*f+q.dir*.12
+        if (stop-outside):Dot(q.dir)<1 then return true end
+        tr=ray(outside,stop,filter)
+        if not tr.Hit or tr.StartSolid then return true end
+        if (tr.HitPos-outside):Dot(q.dir)>C.join then return false end
+    end
+    return false
+end
+
+-- The reverse sweep reads the OUTERMOST colliding shape across the full
+-- width of the lane, including trim, columns, grates and recessed faces.
+local function backFace(q,filter)
+    local base=q.near+q.radius
+    local lo=Vector(q.lo.x,q.lo.y,math.min(C.rise+1,q.hi.z-6))
+    local hi=Vector(q.hi.x,q.hi.y,math.min(q.hi.z-2,54))
+    for d=4,C.maxDepth+12,12 do
+        local a=q.a+q.dir*(base+d)
+        local tr=sweep(a,q.a,lo,hi,filter)
+        if not tr.Hit then tr=sweep(a,q.a,q.lo+up*4,hi,filter) end
+        if not tr.StartSolid and not tr.AllSolid then
+            if not barrier(tr) or tr.HitNormal:Dot(q.dir)<.45 then return nil,'back face' end
+            local far=(tr.HitPos-q.a):Dot(q.dir)-q.radius
+            local depth=far-q.near
+            if depth<.06 or depth>C.maxDepth+.12 then return nil,'thickness' end
+            q.depth=depth; q.far=far
+            if not continuous(q,filter) then return nil,'separate layers' end
+            return far
+        end
+    end
+    return nil,'no back face'
+end
+
+-- Release above a lower landing. Source then owns the entire drop,
+-- including the fall velocity, impact and Z-City injury handling.
+local function release(q,ground,skip)
+    if ground.z>=q.a.z-.5 then return ground end
+    local pt=Vector(ground.x,ground.y,q.a.z)
+    if not util.IsInWorld(pt+up*(q.hi.z-1)) or not hull(q,pt,ground,skip) then
+        return nil,'drop obstructed'
+    end
+    return pt
+end
+function D.Endpoint(q,sign)
+    if sign<0 then return D.Landing(q,q.a) end
+    local g,why=D.Landing(q,q.ground)
+    if not g then return nil,why end
+    if D.Obstacle(q,q.b,g) then return nil,'exit occupied' end
+    return release(q,g,q.p)
+end
+
+local function candidate(q,filter)
+    local a,dir=q.a,q.dir
+    local far,why=backFace(q,filter)
+    if not far then return false,why end
+    -- A short lintel or skirting board can extend beyond the main
+    -- section. Clear it without accepting a long low tunnel as a wall.
+    local outer=a+dir*(far+q.radius+16)
+    local rim=sweep(outer,a,q.lo+up*.5,q.hi,filter)
+    if not rim.StartSolid and barrier(rim) and rim.HitNormal:Dot(dir)>.45 then
+        local edge=(rim.HitPos-a):Dot(dir)-q.radius
+        if edge>far and edge-q.near<=C.maxDepth+.12 then
+            local gap=ray(a+dir*(far+.25)+up*math.max(C.rise+2,q.hi.z*.5),
+                a+dir*(edge+.25)+up*math.max(C.rise+2,q.hi.z*.5),filter)
+            if not gap.Hit or gap.StartSolid then
+                far=edge; q.far=edge; q.depth=edge-q.near
+            end
+        end
+    end
+    local dst=a+dir*(far+q.radius+4)
+    q.candidate=dst
+    local floor,err=D.Landing(q,dst,nil,C.rise,C.drop,filter)
+    q.floor=floor~=nil or (err~='no floor' and err~='unsupported edge')
+    if not floor then return false,'exit / '..err end
+    local pt,reason=release(q,floor,filter)
+    if not pt then return false,reason end
+
+    -- If a physical item occupies the exit, continue only as far as
+    -- needed to clear it. A second wall, a pit or a low ceiling vetoes it.
+    local length=far+q.radius+4
+    local reach=0
+    local first=floor
+    while D.Obstacle(q,pt,floor) do
+        if reach>=C.propReach then return false,'furniture too deep' end
+        reach=reach+8
+        local nextBase=first+dir*reach
+        local nextFloor=D.Landing(q,nextBase,nil,C.step,C.step,filter)
+        if not nextFloor or nextFloor.z>a.z+C.rise+.35 or nextFloor.z<a.z-C.drop-.1 then
+            return false,'unsafe furniture exit'
+        end
+        local delta=nextFloor.z-floor.z
+        if not hull(q,floor+up*math.max(delta,0),nextFloor-up*math.min(delta,0),filter) then
+            return false,'second wall'
+        end
+        floor=nextFloor
+        pt,reason=release(q,floor,filter)
+        if not pt then return false,reason end
+    end
+    q.length=length+reach
+    q.b=pt; q.ground=floor
+    if reservation(q) then return false,'occupied route' end
+    local room=floor+dir*math.max(18,q.radius*1.25)
+    q.spare,why=D.Landing(q,room,nil,C.step,C.step,filter)
+    if not q.spare then return false,'runout / '..why end
+    local dz=q.spare.z-floor.z
+    if not hull(q,floor+up*math.max(0,dz),room+up*math.max(0,dz),filter) then return false,'pocket' end
+    local mins=Vector(math.min(a.x,room.x),math.min(a.y,room.y),math.min(a.z,first.z,floor.z,q.spare.z))
+    local maxs=Vector(math.max(a.x,room.x),math.max(a.y,room.y),math.max(a.z,first.z,floor.z,q.spare.z))
+    if dangerous(mins+q.lo,maxs+q.hi) then return false,'trigger' end
+    if not D.Collect(q) then return false,'too many props' end
+    -- Keep the camera inside the existing cover until clear of furniture.
+    q.extension=reach
+    q.far=far+reach
+    return true
 end
 
 function D.Plan(q)
-    local a,dir=q.a,q.dir
-    local depth,reason=span(q)
-    if not depth then return false,reason end
-    q.depth=depth
-    if depth<.1 or depth>C.maxDepth+.12 then return false,'thickness' end
-    q.far=q.near+depth
-    q.length=q.far+q.radius+4
-    q.candidate=a+dir*q.length
-    local b,why=D.Landing(q,q.candidate,nil,C.rise,C.drop)
-    q.floor=b~=nil or (why~='no floor' and why~='unsupported edge')
-    if not b then return false,'exit / '..why end
-    q.b=b
-    local source,problem=D.Landing(q,a)
-    if not source then return false,'entrance / '..problem end
-    if reservation(q) then return false,'occupied route' end
-    -- One more standing position out of the doorway, including stairs.
-    local room=b+dir*math.max(18,q.radius*1.25)
-    q.spare,why=D.Landing(q,room,nil,C.rise,C.rise)
-    if not q.spare then return false,'runout / '..why end
-    local dz=q.spare.z-b.z
-    if not hull(q,b+up*math.max(0,dz),room+up*math.max(0,dz),q.p) then return false,'pocket' end
-    -- At least one paired cross-section per shoulder on BSP. A lower
-    -- fence may have no upper section. Entity barriers have their own
-    -- identity, permitting door relief and holes in a fence mesh.
-    if q.barrier=='world' then
-        local side=dir:Cross(up)
-        local w=abs(side.x)*q.hi.x+abs(side.y)*q.hi.y
-        local low=math.max(a.z,b.z)-a.z+7
-        local high=math.min(a.z,b.z)-a.z+q.hi.z-7
-        for _,k in ipairs({-1,1}) do
-            local hits=0
-            for _,h in ipairs({low,high}) do
-                local point=a+side*(w-1)*k+up*h
-                local front=ray(point,point+dir*(q.near+3),q.p)
-                local back=ray(point+dir*q.length,point+dir*(q.far-3),q.p)
-                if front.Hit or back.Hit then
-                    if barrier(front)~='world' or barrier(back)~='world'
-                        or abs((front.HitPos-point):Dot(dir)-q.near)>3
-                        or abs((back.HitPos-point):Dot(dir)-q.far)>3 then return false,'irregular wall' end
-                    hits=hits+1
-                end
+    local entry,reason=D.Landing(q,q.a)
+    if not entry then return false,'entrance / '..reason end
+    local function filter(e)
+        return e~=q.p and (e==q.barrier or not furniture(e))
+    end
+    local ok,why=candidate(q,filter)
+    if ok or why=='occupied route' or why=='trigger' or why=='separate layers'
+        or why=='thickness' or why=='no back face' or why=='too many props'
+        or why=='second wall' or why=='furniture too deep' then return ok,why end
+    -- Try adjacent exits only when a direct one failed. A conservative
+    -- fan limits the offset and cannot turn the passage around a corner.
+    local len=q.near+(q.depth or 0)+q.radius+4
+    local side=q.dir:Cross(up)
+    for _,shift in ipairs({C.offset*.5,-C.offset*.5,C.offset,-C.offset}) do
+        local dir=(q.dir*len+side*shift):GetNormalized()
+        local scale=q.dir:Dot(dir)
+        if scale>=.91 then
+            local r={a=q.a,hit=q.hit,barrier=q.barrier,p=q.p,lo=q.lo,hi=q.hi,feet=q.feet,width=q.width,
+                dir=dir,near=q.near/scale,radius=q.radius/scale}
+            if candidate(r,filter) and math.abs((r.b-q.a):Dot(side))<=C.offset+.1 then
+                for k,v in pairs(r) do q[k]=v end
+                return true
             end
-            if hits==0 and not q.mesh then return false,'corner' end
         end
     end
-    local before=a+dir*math.max(0,q.near-q.radius-.25)
-    if not hull(q,a+up*.2,before+up*.2,q.p) or not hull(q,b,b-dir*2,q.p) then return false,'corner' end
-    local mins=Vector(math.min(a.x,room.x),math.min(a.y,room.y),math.min(a.z,b.z))
-    local maxs=Vector(math.max(a.x,room.x),math.max(a.y,room.y),math.max(a.z,b.z))
-    if dangerous(mins+q.lo,maxs+q.hi) then return false,'trigger' end
-    return true
+    return false,why
 end
+D.Furniture=furniture
 
 -- Only for interrupted transfers. A player or a physics prop can have
 -- entered a previously validated endpoint. Do not search through walls.
 function D.Rescue(q,rag,exit)
-    local first,second=exit and q.b or q.a,exit and q.a or q.b
+    local first,second=exit and q.ground or q.a,exit and q.a or q.ground
     local pt=D.Landing(q,first,rag) or D.Landing(q,second,rag) or D.Landing(q,q.spare,rag)
     if pt then return pt end
     local side=q.dir:Cross(up)
