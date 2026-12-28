@@ -41,7 +41,8 @@ local zero=V()
 vector_origin=zero; vector_up=Z
 function Angle(p,y) return {y=y,Forward=function() return V(math.cos(math.rad(y)),math.sin(math.rad(y)),0) end} end
 IN_FORWARD=1;IN_BACK=2;IN_JUMP=4;IN_DUCK=8;IN_SPEED=16;IN_ATTACK=32;IN_ATTACK2=64;IN_USE=128;IN_MOVELEFT=256;IN_MOVERIGHT=512
-MASK_PLAYERSOLID=1;MASK_SOLID_BRUSHONLY=2;MASK_PLAYERSOLID_BRUSHONLY=3
+CONTENTS_WINDOW=32;CONTENTS_MOVEABLE=64;COLLISION_GROUP_NONE=0
+MASK_PLAYERSOLID=121;MASK_SOLID_BRUSHONLY=2;MASK_PLAYERSOLID_BRUSHONLY=3
 CONTENTS_GRATE=16;CONTENTS_SLIME=1;CONTENTS_WATER=2;CONTENTS_LADDER=4;CONTENTS_PLAYERCLIP=8
 MOVETYPE_WALK=2;MOVETYPE_NOCLIP=8;COLLISION_GROUP_PLAYER_MOVEMENT=8
 local hooks,packets,rx,cmd={},{},{},{}
@@ -94,6 +95,7 @@ local function trace(q)
     local tr={Hit=false,HitPos=q.endpos,Fraction=1}
     for _,b in ipairs(boxes) do
         local filtered=b.ent and type(q.filter)=='function' and not q.filter(b.ent)
+        if b.contents==CONTENTS_PLAYERCLIP and q.mask==bit.band(MASK_PLAYERSOLID,bit.bnot(CONTENTS_PLAYERCLIP)) then filtered=true end
         if not filtered and (not q.ignoreworld or b.ent) and (not b.prop or q.mask==MASK_PLAYERSOLID) then
             local lo=b.lo-(q.maxs or zero)
             local hi=b.hi-(q.mins or zero)
@@ -978,6 +980,39 @@ do
     mv.GetMaxSpeed=old
     stop(p)
 end
+-- HG filters the second crouch from Move. Exercise the wire path
+-- even when an extra hook also strips it from the server CUserCmd.
+do
+    storey(16,164)
+    local p=floorPlayer()
+    p.Crouching=yes
+    tick(p,IN_DUCK)
+    local n=mv.number
+    tick(p,0)
+    p.Crouching=no
+    buf={n,n+2};idx=0;rx.bz_diver_duck(64,p)
+    tick(p,0)
+    check(D.active[p] and D.active[p].vertical,'paired command filtered by HG')
+    tick(p,IN_JUMP)
+    advance(p,4,0)
+    buf={n,n+2};idx=0;rx.bz_diver_duck(64,p)
+    advance(p,4,0)
+    check(not D.active[p] and p.mode==MOVETYPE_WALK,'replayed crouch signal')
+    stop(p)
+    local raw=util.TraceHull
+    util.TraceHull=function(q)
+        local tr=raw(q)
+        if tr.HitNormal and tr.HitNormal.z<-.9 then tr.HitNoDraw=true;tr.HitTexture='tools/toolsnodraw' end
+        return tr
+    end
+    p=floorPlayer()
+    local q=tap(p)
+    check(q and q.vertical and q.drop>60,'unrendered underside of slab')
+    advance(p,266,0)
+    check(p.falling and not D.active[p],'gravity on release')
+    stop(p)
+    util.TraceHull=raw
+end
 storey(12); unsafeFloor('foundation over void')
 storey(166,270); unsafeFloor('deep foundation')
 storey(16,82); unsafeFloor('low room')
@@ -1036,6 +1071,49 @@ for _,h in ipairs({65,170,643,1216,4992}) do
     advance(p,266)
     check(not D.active[p] and p.falling and p.mode==MOVETYPE_WALK and p.vel.z==0
         and p.pos.z==q.a.z and p.warps==0,'free fall, no street warp')
+    stop(p)
+end
+do
+    for _,class in ipairs({'func_breakable_surf','func_breakable','func_window','func_physbox',
+        'func_physbox_multiplayer','prop_static','prop_dynamic_override','prop_physics_respawnable'}) do
+        street(556)
+        local b=boxes[2]
+        b.lo.z=55; b.hi.z=118; b.contents=CONTENTS_WINDOW
+        wallEntity(b,class)
+        local p=player()
+        local q=start(p)
+        check(q.drop>550 and q.barrier==b.ent,'high pane '..class)
+        advance(p,266)
+        check(p.falling and p.pos.z==q.a.z and p.mode==MOVETYPE_WALK and b.ent.valid,'pass intact '..class)
+        stop(p)
+    end
+    street(630)
+    local b=boxes[2]
+    b.contents=CONTENTS_WINDOW;b.nodraw=true;b.texture='tools/toolsnodraw'
+    box(V(24,-80,-54),V(37,80,-25))
+    local p=player()
+    local q=start(p)
+    check(q.b.x>47 and q.drop>625,'sill in shaft')
+    stop(p)
+    b=room(2,0)
+    b.hi.z=69;b.lo.z=62;b.contents=CONTENTS_GRATE;b.texture='tools/toolsnodraw'
+    b.lo.y=3;b.hi.y=5
+    passed('high grate without centre ray')
+    b=room(6,0)
+    b.lo.x=4;b.contents=CONTENTS_GRATE
+    box(V(0,-99,0),V(5,99,97)).contents=CONTENTS_PLAYERCLIP
+    passed('real mesh enclosed in a thin player clip')
+    b=room(15,0)
+    b.lo.x=13;b.contents=CONTENTS_WINDOW
+    box(V(0,-99,0),V(5,99,97)).contents=CONTENTS_PLAYERCLIP
+    rejected('glass too far behind player clip')
+    b=room(4,0)
+    wallEntity(b,'prop_physics',false,true)
+    b.ent.GetPhysicsObject=function() return {valid=true,IsMotionEnabled=yes,IsAsleep=yes} end
+    p=player();q=start(p)
+    check(run('ShouldCollide',p,b.ent)==false and run('ShouldCollide',player(),b.ent)==nil,'physical barrier pair')
+    advance(p,270)
+    check(not p.custom and b.ent.valid,'restored physical barrier pair')
     stop(p)
 end
 street(768).sky=true;rejected('sky street')
@@ -1147,6 +1225,17 @@ BZ.Audio={Play=function(slot,path,gain,loop)
     soundCalls.plays=soundCalls.plays+1
 end,Volume=function(_,gain) soundCalls.volume=gain end,Stop=function() soundCalls.stops=soundCalls.stops+1 end}
 include('bizarre/sh_diver.lua');include('bizarre/cl_diver.lua')
+do
+    local sent={}
+    function me:GetNWBool(k) return k=='BZ.Anomaly.diver_down' end
+    net.SendToServer=function() sent[#sent+1]=buf end
+    for i,keys in ipairs({IN_DUCK,IN_DUCK,0,IN_DUCK,IN_DUCK,IN_DUCK,0}) do
+        mv.number=i;mv.keys=keys
+        run('CreateMove',mv);run('CreateMove',mv)
+        check(keys==mv.keys,'mutated native duck')
+    end
+    check(#sent==1 and sent[1].name=='bz_diver_duck' and sent[1][1]==1 and sent[1][2]==4,'client duck pair')
+end
 D=BZ.Diver
 for _,language in ipairs({'en','ru'}) do
     local strings=include('bizarre/locale/'..language..'.lua')

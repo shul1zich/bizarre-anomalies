@@ -740,6 +740,8 @@ do
     cmd.bz_axis_probe(subject,nil,{})
     check(not line,'probe permission')
     subject.IsAdmin=yes
+    subject.SetCollisionBounds=function(self,lo,hi) self.mins=lo;self.maxs=hi end
+    subject.GetCollisionBounds=function(self) return self.mins,self.maxs end
     BZ.Body=function(who) return who.FakeRagdoll or who end
     LocalToWorld=function(pos,_,base) return base+pos end
     subject.GetHitBoxCount=function() return 7 end
@@ -772,12 +774,20 @@ do
         st.up=isvector(up) and up or -X
         st.turn=up=='turn' and A.Turn(Z,-X,X,now-.1) or nil
         if up=='air' then subject:RemoveFlags(FL_ONGROUND) end
+        A.Hull(st,A.Up(st,now),false)
+        -- Stale upright broad phase with an unchanged movement hull.
+        subject.mins=st.lo; subject.maxs=st.hi
         run('PlayerPostThink',subject)
+        check(subject.mins:Distance(st.boxMin)<.001 and subject.maxs:Distance(st.boxMax)<.001,'shot bounds after posture reset')
         cmd.bz_axis_probe(subject,nil,{})
         local _,count=line:gsub('=hit','')
         check(count==8 and line:find('spine/up=0.0',1,true),'probe routing '..line)
         check(run('EntityTakeDamage',subject,{})==nil,'damage interception')
     end
+    subject.render=ang(Y,Z)
+    cmd.bz_axis_probe(subject,nil,{})
+    check(line:find('axisError=90.0deg',1,true),'upside mismatch invisible to diagnostics')
+    run('PlayerPostThink',subject)
     occluded=true;cmd.bz_axis_probe(subject,nil,{})
     check(line:find('head=blocked',1,true),'cover not reported')
     occluded=false;mismatch=2;cmd.bz_axis_probe(subject,nil,{})
@@ -818,6 +828,16 @@ local turnPacket=packets.bz_axis_state
 rx.bz_axis_verify(0,p)
 local forced=packets.bz_axis_state
 packets.bz_axis_state=turnPacket
+local contactPacket=packets.bz_axis_effect
+local late,viewer=spawn(),spawn()
+late.SetNW2Bool=function(self,k,v) self.marker=v end
+late.GetNW2Bool=function(self) return self.marker end
+A.Apply(late)
+local st=place(late,-Z)
+A.Sync(st)
+check(late.marker,'missing late observer marker')
+packets.bz_axis_effect=contactPacket
+packets.bz_axis_state=turnPacket
 local server=A.owners
 A.owners={}
 SERVER=false;CLIENT=true
@@ -844,7 +864,11 @@ GetConVar=function(name)
     if v then return {GetFloat=function() return v end} end
     return cv()
 end
+FindMetaTable=function()
+    return {SetRenderAngles=function(e,a) e.cosmetic=a end,GetRenderAngles=function(e) return e.cosmetic end}
+end
 include('bizarre/axis/sh_body.lua')
+FindMetaTable=nil
 GetConVar=cv
 include('bizarre/cl_axis.lua')
 packets.grab=packets.bz_axis_state;packets.bz_axis_state=grant;play('bz_axis_state',p);packets.bz_axis_state=packets.grab
@@ -965,6 +989,39 @@ do
     now=old
 end
 do
+    local savedPacket=packets.bz_axis_state
+    run('EntityNetworkedVarChanged',late,'BZ.Axis.active',false,true)
+    check(packets.bz_axis_observe and packets.bz_axis_observe[1]==late,'no observer recovery')
+    A.owners=server
+    buf=packets.bz_axis_observe;index=0;rx.bz_axis_observe(0,viewer)
+    A.owners={[p]=client}
+    play('bz_axis_state')
+    check(A.owners[late].up:Dot(-Z)>.999,'late join lost ceiling')
+    local invalidations,drawn=0,nil
+    late.GetRenderBounds=function() return -X,Z*72 end
+    late.SetRenderBounds=function(_,lo) drawn=lo end
+    late.InvalidateBoneCache=function() invalidations=invalidations+1 end
+    FrameNumber=function() return 500 end
+    late.aim=Y;late.render=ang(Y,Z)
+    local pivot=late.pos
+    local original=ang(Y,Z)
+    late.cosmetic=original
+    run('PreRender')
+    check(late.render:Up():Dot(-Z)>.999 and late.pos==pivot and drawn.z<=-72,'HG read upright body before draw')
+    run('PrePlayerDraw',late)
+    check(invalidations==1,'replaced HG TPIK after first draw')
+    check(late.cosmetic:Up():Dot(-Z)>.999,'HG accessory pose')
+    run('PostRender')
+    check(late.cosmetic==original,'accessory override leaked beyond frame')
+    late.FakeRagdoll={valid=true}
+    run('PreRender')
+    check(invalidations==1 and drawn.x==-1,'fake rag overwritten or bounds leaked')
+    late.FakeRagdoll=nil
+    run('NotifyShouldTransmit',late,true)
+    run('EntityRemoved',late)
+    FrameNumber=nil
+    client.drawFrame=nil
+    packets.bz_axis_state=savedPacket
     local observer=spawn()
     local remote=A.New(observer)
     remote.active=true

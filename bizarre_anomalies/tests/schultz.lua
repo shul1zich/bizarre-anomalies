@@ -185,6 +185,51 @@ a.held=gun
 target=a
 check(S.Apply(p) and S.Apply(b),'two owners')
 local s=S.owners[p]
+do
+    local h=S.owners[b]
+    local g=h.gun
+    g.Drum={1,-1,1,0,1,-1}
+    S.Inventory(h,now)
+    check(h.drum=='1,-1,1,0,1,-1' and S.Rounds(g)==3,'owner I private drum')
+    function g:GetNWString(k) return self.nw[k] end
+    function g:SendDrum() self.nw.drum=table.concat(self.Drum,' ')..' ' end
+    g.nw.drum='1 1 1 0 -1 -1 '
+    S.Inventory(h,now)
+    check(g.nw.drum=='1 -1 1 0 1 -1 ','same total, stale network chamber order')
+    dofile('lua/bizarre/sv_mandom_state.lua')
+    g.Clip2=no; g.GetNextPrimaryFire=CurTime; g.GetNextSecondaryFire=CurTime
+    g.SetClip2=noop; g.SetNextSecondaryFire=noop
+    local old=BZ.MandomState.Weapon(g,now)
+    g.Drum[1]=-1
+    S.Inventory(h,now)
+    BZ.MandomState.RestoreWeapon(g,old)
+    check(g:Clip1()==3 and g.Drum[1]==1 and g.Drum~=old.drum and h.drum=='1,-1,1,0,1,-1','MANDOM restores individual chambers')
+    for i=1,40 do
+        b.FakeRagdoll={valid=true}
+        g:SetClip1(i%2==0 and 0 or 6)
+        g:SetNWInt('Clip1',6)
+        g.drawBullet=nil
+        g.reload=now+2
+        S.Inventory(h,now)
+        g.reload=nil
+        b.FakeRagdoll=nil
+        S.Inventory(h,now)
+        check(g:Clip1()==3 and g:GetNWInt('Clip1')==3 and g.drawBullet and h.drum=='1,-1,1,0,1,-1','fake/getup I '..i)
+    end
+    b.FakeRagdoll={valid=true}
+    g:Remove()
+    S.Sync(h)
+    check(h.drum=='1,-1,1,0,1,-1','state packet while detached')
+    b.FakeRagdoll=nil
+    S.Inventory(h,now)
+    check(h.gun~=g and h.gun:Clip1()==3 and table.concat(h.gun.Drum,',')==h.drum,'rebind I')
+    g=h.gun
+    g.Drum={0,0,0,0,0,0}
+    S.Inventory(h,now)
+    check(g:Clip1()==0 and not g.drawBullet and h.savedDrum[1]==0,'explicit empty cannot be refilled by stale clip')
+    g:InsertAmmo()
+    check(g:Clip1()==6 and s.gun:Clip1()==6,'independent I reload')
+end
 b.organism.analgesia=.8
 hooks.Tick()
 check(p.organism.analgesia==.3 and b.organism.analgesia==.8 and not a.organism.analgesia,'owner-only floor preserves medication')
@@ -755,7 +800,14 @@ game.GetAmmoName=function(id) return id==6 and C.sixAmmo or C.ammo end
 -- This branch tests dispatch accounting, not penetration. The separate
 -- geometry replay below runs the extracted Z-City functions end to end.
 local dispatched={}
+local testSpread=.0125
 local function dispatch(self,b)
+    -- Same access order as an external listener indexing spread before
+    -- native FireLuaBullets has normalized the scalar.
+    local spread=b.Spread
+    if type(testSpread)=='number' then
+        check(spread.x==testSpread and spread[2]==testSpread and spread.z==0,'scalar spread before external listener')
+    else check(spread==testSpread and spread.y==.025,'preserve asymmetric cone') end
     hooks.EntityFireBullets(self,b)
     self.bullet=b
     dispatched[#dispatched+1]=b
@@ -765,7 +817,7 @@ rev.FireLuaBullets=dispatch
 base.PostFireBullet=noop
 base.FireBullet=function(self)
     assert(self.Primary.Ammo==C.sixAmmo and not self.UsePhysBullets and self.NumBullet==1)
-    self:FireLuaBullets({Attacker=user,Inflictor=self,AmmoType=self.Primary.Ammo,penetrated=0})
+    self:FireLuaBullets({Attacker=user,Inflictor=self,AmmoType=self.Primary.Ammo,Spread=testSpread,penetrated=0})
     self:PostFireBullet()
 end
 u.choice=5; press(.1); press(.2)
@@ -812,6 +864,8 @@ do
 end
 rev.FireLuaBullets=dispatch
 now=now+1
+check(rev:Shoot()==false and #dispatched==0 and reports==0,'no retry while held after exception')
+hooks.StartCommand(user,{KeyDown=no,RemoveKey=noop})
 check(rev:Shoot()==false,'bypass native .357 replication')
 check(#shots==previous and #dispatched==1 and emitted==oldSounds and reports==1 and not rev.normal,'one native dispatch and one report')
 check(dispatched[1].ShockMultiplier==1 and rev.ShockMultiplier==3,'no inherited revolver shock on B32')
@@ -853,6 +907,7 @@ check(not S.Use(u,'six',now) and S.Rounds(rev)==6,'reload cannot reset cooldown'
 now=now+31
 user.FakeRagdoll=nil; S.InputTick(u,now)
 check(S.Use(u,'six',now),'standing charge after cooldown')
+testSpread=Vector(.0125,.025,.002)
 rev:Shoot()
 check(velocity==2 and stun==1 and impulse==2 and reports==2 and spread==2 and user.FakeRagdoll==prone,'standing backlash resolves new rag once')
 check(#shots==previous and #dispatched==2 and emitted==oldSounds and S.Rounds(rev)==0,'no duplicate or ordinary round')

@@ -5,12 +5,13 @@ local C=S.C
 -- the charge of a lost one. Cooldown belongs to the last charge leaving.
 function S.Reconcile(s,step)
     local w=s.gun
-    if s.six and S.Rounds(w)~=6 then s.six=false end
+    local d=S.Cylinder(s)
+    if s.six and S.Count(d)~=6 then s.six=false end
     if IsValid(w) and w:GetNWBool('BZ.S.Six',false)~=(s.six==true) then
         w:SetNWBool('BZ.S.Six',s.six==true)
     end
     local old=s.special
-    s.mask,s.special=S.Align(s.mask,IsValid(w) and w.Drum or {},step or 0)
+    s.mask,s.special=S.Align(s.mask,d,step or 0)
     if old>0 and s.special==0 then
         s.cd.ricochet=CurTime()+S.Forms[s.form].cooldown.ricochet
     end

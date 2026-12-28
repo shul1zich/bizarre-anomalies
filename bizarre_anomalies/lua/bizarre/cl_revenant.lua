@@ -117,6 +117,7 @@ net.Receive('bz_rev_state',function()
     s.shot=net.ReadUInt(3)
     s.serial=net.ReadUInt(8)
     for i=1,5 do s.drum[i]=net.ReadInt(3) end
+    if s.ends==0 then S.ReceiveDrum(C.class,s.drum) end
     local cue,shift=net.ReadUInt(3),net.ReadUInt(3)
     s.eyeEnd,s.phase=net.ReadFloat(),net.ReadUInt(2)
     s.right,s.left=net.ReadUInt(3),net.ReadUInt(3)

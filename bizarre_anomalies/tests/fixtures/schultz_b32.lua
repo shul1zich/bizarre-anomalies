@@ -150,6 +150,11 @@ return function(t)
     function hook.Run(event,w,b)
         if event=='hg_CanDestroyDoor' then return oldRun(event,w) end
         if event=='EntityFireBullets' then
+            if w==rev then
+                local spread=b.Spread
+                assert(isvector(spread) and spread[1]==spread.x and spread[2]==spread.y,
+                    'non-vector in external EntityFireBullets listener')
+            end
             if b.penetrated==0 then results.roots=results.roots+1 end
             local row=('%d@%.1f/%.4f/%.4f'):format(b.penetrated,b.Src.x,b.Damage,b.Penetration)
             results.path[#results.path+1]=row

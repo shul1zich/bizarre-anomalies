@@ -1,7 +1,8 @@
 local A=BZ.Axis
 local id='BZ.Axis'
 local pending={}
-for _,v in ipairs({'state','intent','effect','debug','verify'}) do util.AddNetworkString('bz_axis_'..v) end
+local observed=setmetatable({},{__mode='k'})
+for _,v in ipairs({'state','intent','effect','debug','verify','observe'}) do util.AddNetworkString('bz_axis_'..v) end
 include('bizarre/axis/sv_ragdoll.lua')
 include('bizarre/axis/sv_steps.lua')
 
@@ -42,6 +43,12 @@ local function snapshot(s,to,private,joining,omit)
 end
 function A.Sync(s,to)
     if not IsValid(s.p) then return end
+    -- A state packet referencing a player not created on this client yet
+    -- decodes as NULL. The PVS marker lets that client request a fresh copy.
+    if not to and s.p.SetNW2Bool and s.advertised~=(s.active==true and not s.removed) then
+        s.advertised=s.active==true and not s.removed
+        s.p:SetNW2Bool('BZ.Axis.active',s.advertised)
+    end
     -- Observers need rotation and posture only. Never broadcast trajectory
     -- coordinates across the map. The owner predicts the swept path.
     if not to and s.turn and not s.turn.free and not s.p:IsBot() then
@@ -146,6 +153,16 @@ local function busy(p)
         or BZ.Erasure.IsAffected(p) or BZ.Puppet.IsBusy(p) or BZ.Evade.IsCaptured(p)
         or BZ.Evade.IsLocked(p) or BZ.HipBusy(p) or BZ.Doors.Controls(p)
 end
+net.Receive('bz_axis_observe',function(_,viewer)
+    local p=net.ReadEntity()
+    local s=A.owners[p]
+    if not s or not s.active or viewer==p then return end
+    local seen=observed[viewer] or setmetatable({},{__mode='k'})
+    if (seen[p] or 0)>CurTime() then return end
+    observed[viewer]=seen
+    seen[p]=CurTime()+.3
+    A.Sync(s,viewer)
+end)
 -- Only an unacknowledged client prediction asks for a fresh snapshot.
 -- Never trust a client-supplied normal, position or speed.
 net.Receive('bz_axis_verify',function(_,p)

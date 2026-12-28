@@ -138,8 +138,7 @@ net.Receive('bz_axis_state',function()
         -- of rotations for the same time window, without moving the player.
         if active and not full and not paused and not s.paused and r and previous
             and not r.hold and not r.reverse and not previous.hold and not previous.reverse
-            and not r.free and not r.catch and not previous.free and not previous.catch
-            and r.angle<=32 and previous.angle<=32 and r.start>previous.start
+            and r.start>previous.start
             and previous.to:Dot(r.from)>.9999 then
             local recent=s.recent or {}
             if #recent>=6 then table.remove(recent,1) end
@@ -168,6 +167,19 @@ net.Receive('bz_axis_state',function()
     end
 end)
 net.Receive('bz_axis_debug',function() A.debug=net.ReadBool() end)
+local function observe(p)
+    if not IsValid(p) or p==LocalPlayer() or not p:IsPlayer() then return end
+    net.Start('bz_axis_observe'); net.WriteEntity(p); net.SendToServer()
+end
+hook.Add('EntityNetworkedVarChanged',id,function(p,k,_,on)
+    if k=='BZ.Axis.active' and on and not (A.owners[p] and A.owners[p].active) then observe(p) end
+end)
+hook.Add('NotifyShouldTransmit',id,function(p,on)
+    if not on then
+        local s=A.owners[p]
+        if s then A.ReleaseBounds(s) end
+    elseif p:IsPlayer() and p:GetNW2Bool('BZ.Axis.active',false) then observe(p) end
+end)
 hook.Add('EntityRemoved',id,function(p) if A.owners[p] then drop(p) end end)
 function A.Reset()
     for p in pairs(A.owners) do drop(p) end

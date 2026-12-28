@@ -87,6 +87,16 @@ local weaponFields={'reload','LastReload','ReloadNext','StaminaReloadTime','Stam
 local weaponClock={reload=true,LastReload=true,ReloadNext=true,SpoonTime=true,deploy=true,holster=true,LastPrimaryDryFire=true,hudinspect=true,cooldowndeploy=true}
 function S.Weapon(w,t)
     local s={t=t,class=w:GetClass(),clip=w:Clip1(),clip2=w:Clip2(),next1=w:GetNextPrimaryFire(),next2=w:GetNextSecondaryFire(),fields={},grenade=isstring(w.ENT) and string.StartWith(w.ENT,'ent_hg_grenade') and w.ENT or nil}
+    -- A personal revolver may have spent chambers interleaved with live
+    -- ones. A clip count alone cannot describe this point in the rewind.
+    if w.BZVirtualReserve and w.Drum and w.SendDrum then
+        s.drum={}
+        s.clip=0
+        for i=1,#w.Drum do
+            s.drum[i]=w.Drum[i]
+            if w.Drum[i]==1 then s.clip=s.clip+1 end
+        end
+    end
     for _,k in ipairs(weaponFields) do local v=w[k]; if type(v)=='number' or type(v)=='boolean' then s.fields[k]=v end end
     if w.GetNetVar then s.sg=w:GetNetVar('shootgunReload',0) end
     if w.ishgweapon and type(w.Primary)=='table' then
@@ -126,6 +136,13 @@ function S.RestoreWeapon(w,s,allowGrenade)
         if w.SetShowPin then w:SetShowPin(true); w:SetShowSpoon(true); w:SetShowGrenade(true) end
     end
     if w.SetNetVar and s.sg then w:SetNetVar('shootgunReload',s.sg>0 and s.sg+d or 0) end
+    if s.drum and w.BZVirtualReserve and w.SendDrum then
+        w.Drum=table.Copy(s.drum)
+        BZ.Schultz.CommitDrum(w)
+        local owner=w:GetOwner()
+        local state=BZ.Schultz.owners[owner] or BZ.Revenant and BZ.Revenant.owners[owner]
+        if state and state.gun==w then BZ.Schultz.AuditDrum(state) end
+    end
     return w.reload,w.LastReload,w.StaminaReloadTime,w.StaminaReloadMul
 end
 -- Store a camera pose independent of the hidden player origin and live ragdoll interpolation.

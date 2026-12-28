@@ -7,23 +7,85 @@ end
 function S.Rounds(w)
     return IsValid(w) and w.Drum and S.Count(w.Drum) or 0
 end
-local function commit(w)
+function S.CommitDrum(w)
     local n=S.Rounds(w)
     w:SetClip1(n)
     w:SetNWInt('Clip1',n)
     w.drawBullet=n>0
     w:SendDrum()
 end
+-- The live server cylinder is authoritative. HG GetInfo/SetInfo stores
+-- only Clip1. A detached or replaced SWEP must retain individual spent,
+-- empty and live chambers, not get the base InitializePost full cylinder.
+function S.Cylinder(s)
+    if IsValid(s.gun) and s.gun.Drum then return s.gun.Drum end
+    return s.savedDrum or {}
+end
+local function changed(d,last,size)
+    if not last then return true end
+    for i=1,size do if d[i]~=last[i] then return true end end
+    return false
+end
+-- Called at the same instant as the HUD packet. ShiftDrum precedes
+-- PrimaryShoot / TakePrimaryAmmo, so do not debit the clip here.
+function S.Snapshot(s,size)
+    local d=S.Cylinder(s)
+    if changed(d,s.savedDrum,size) then
+        local copy={}
+        for i=1,size do copy[i]=d[i] or 0 end
+        s.savedDrum=copy
+        s.drum=table.concat(copy,',')
+        s.drumWire=table.concat(copy,' ')..' '
+    end
+    return s.savedDrum
+end
+function S.AuditDrum(s)
+    local w=s.gun
+    if not IsValid(w) or not s.capacity or s.death or s.removed then return end
+    local d=w.Drum
+    if not d then d=table.Copy(s.savedDrum or {}); w.Drum=d end
+    local n=0
+    for i=1,s.capacity do
+        if d[i]==1 then n=n+1 elseif d[i]~=-1 and d[i]~=0 then d[i]=0 end
+    end
+    -- WFA uses five chambers even if HG supplies six defaults.
+    if s.capacity==5 then d[6]=nil end
+    local dirty=changed(d,s.savedDrum,s.capacity)
+    local mismatch=w:Clip1()~=n or w:GetNWInt('Clip1',-1)~=n
+    if not w.reload and (w.drawBullet==true)~=(n>0) then w.drawBullet=n>0 end
+    -- GetDrum reads the HG wire string again after the prediction window.
+    -- A stale order can have exactly the right Clip1. Check at most 4 Hz.
+    if not dirty and not mismatch then
+        if not w.GetNWString or CurTime()<(s.checkWire or 0) then return end
+        s.checkWire=CurTime()+.25
+        if w:GetNWString('drum','')==s.drumWire then return end
+        mismatch=true
+    end
+    S.CommitDrum(w)
+    if mismatch then s.clipFixes=(s.clipFixes or 0)+1 end
+    if s.capacity==5 then
+        BZ.Revenant.Align(s)
+        BZ.Revenant.Sync(s)
+    else S.Sync(s) end
+end
+function S.AmmoStatus(s)
+    local w=s.gun
+    if not IsValid(w) then return 'gun=absent' end
+    return ('live=%d clip=%d nw=%d draw=%s repairs=%d'):format(S.Rounds(w),w:Clip1(),
+        w:GetNWInt('Clip1',-1),tostring(w.drawBullet),s.clipFixes or 0)
+end
+
 -- Scripted shots bypass PrimaryShoot and therefore pay here, exactly once.
 function S.Spend(w)
     local owner=S.owners[w:GetOwner()]
     if owner and owner.six then return false end
+    if owner then S.AuditDrum(owner) end
     if S.Rounds(w)==0 or w:Clip1()<=0 then return false end
     for i=1,6 do
         if w.Drum[1]==1 then
             w.Drum[1]=-1
             w:ShiftDrum(1)
-            commit(w)
+            S.CommitDrum(w)
             w:SetLastShootTime(CurTime())
             return true
         end
@@ -43,8 +105,9 @@ function S.Issue(s,drum)
     -- hook. Respect the same opt-out as its native inventory pickups.
     w.DontEquipInstantly=true
     s.gun=w
+    s.capacity=6
     w.Drum=drum or {0,0,0,0,0,0}
-    commit(w)
+    S.CommitDrum(w)
     S.Reconcile(s)
     hg.RenewInv(p)
     return true
@@ -92,12 +155,10 @@ function S.Draw(s,t)
 end
 function S.Inventory(s,t)
     local p=s.p
-    if not S.Free(p,t) then
-        if IsValid(s.gun) and s.gun.Drum and table.concat(s.gun.Drum,',')~=s.drum then S.Sync(s) end
-        return
-    end
+    S.AuditDrum(s)
+    if not S.Free(p,t) then return end
     if not S.Personal(p,s.gun) then
-        local drum=IsValid(s.gun) and s.gun.Drum and table.Copy(s.gun.Drum)
+        local drum=table.Copy(S.Cylinder(s))
         S.CleanGun(s)
         if not S.Issue(s,drum) then return end
         S.Sync(s)
@@ -105,7 +166,6 @@ function S.Inventory(s,t)
     local w=s.gun
     local held=p:GetActiveWeapon()
     if forbidden(held) or held==w and s.quick then p:SelectWeapon(C.hands) end
-    if table.concat(w.Drum,',')~=s.drum then S.Sync(s) end
 end
 hook.Add('PlayerCanPickupWeapon','BZ.Schultz',function(p,w)
     local s=S.owners[p]

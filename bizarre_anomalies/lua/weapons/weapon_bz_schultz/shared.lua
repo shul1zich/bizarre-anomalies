@@ -46,9 +46,13 @@ end
 -- sh_options checks CanUse immediately before crediting the player. Keep
 -- that exchange disabled on this SWEP even for an out-of-band menu request.
 function SWEP:CanUse()
-    if SERVER and net.Receivers and net.Receivers.unload_ammo then
+    -- HG also zeroes the local clip optimistically in hg_unload_ammo.
+    -- Block both sides of that exchange for the personal reserve only.
+    local unload=SERVER and net.Receivers and net.Receivers.unload_ammo
+        or CLIENT and concommand.GetTable().hg_unload_ammo
+    if unload then
         local caller=debug.getinfo(2,'f')
-        if caller and caller.func==net.Receivers.unload_ammo then return false end
+        if caller and caller.func==unload then return false end
     end
     return weapons.GetStored('homigrad_base').CanUse(self)
 end
@@ -59,8 +63,11 @@ function SWEP:Shoot(override)
     local p=self:GetOwner()
     if CLIENT and p==LocalPlayer() and (S.sixReady or self:GetNWBool('BZ.S.Six',false)) then return false end
     local s=SERVER and S.owners[p]
-    local six=s and s.gun==self and s.six
+    local six
     if s and s.gun==self then
+        if s.releaseSix then return false end
+        S.AuditDrum(s)
+        six=s.six
         if s.six and not p:KeyDown(IN_ATTACK) then return false end
         if s.six or (S.Charged(s.mask,1) and BZ.Body(p)~=p) then
             self.BZChargedPose=S.ChargedPose(s)

@@ -107,6 +107,7 @@ end
 hook.Add('StartCommand','BZ.Schultz',function(p,cmd)
     local s=S.owners[p]
     if not s or s.giving then return end
+    if s.releaseSix and not cmd:KeyDown(IN_ATTACK) then s.releaseSix=nil end
     local w=p:GetActiveWeapon()
     if S.Kind(w) and (w~=s.gun or s.quick) then
         cmd:RemoveKey(IN_ATTACK); cmd:RemoveKey(IN_ATTACK2)

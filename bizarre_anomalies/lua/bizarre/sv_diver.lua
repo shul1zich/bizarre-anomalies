@@ -4,6 +4,7 @@ local id='BZ.Diver'
 D.owners={}
 util.AddNetworkString('bz_diver_state')
 util.AddNetworkString('bz_diver_wave')
+util.AddNetworkString('bz_diver_duck')
 include('bizarre/diver/sv_route.lua')
 
 -- Opt-in, private and bounded. No extra traces, client requests or timers.
@@ -32,6 +33,17 @@ local function debugState(s,stage,reason,q,contact)
     if q and q.started then
         detail=detail..'  '..progress(q)
     elseif q and q.depth then detail=detail..('  depth=%.2f'):format(q.depth) end
+    if q and q.traces and stage~='move' then
+        local traces=q.traces
+        local info={}
+        for _,k in ipairs({'front','back','down','feet'}) do
+            if traces[k] then info[#info+1]=traces[k] end
+        end
+        if #info>0 then
+            d.probes=table.concat(info,' | ')
+            detail=detail..'\n'..d.probes
+        end
+    end
     d.detail=detail
     net.Start('bz_diver_diag')
     net.WriteUInt(1,1)
@@ -41,7 +53,7 @@ local function debugState(s,stage,reason,q,contact)
     if entry then net.WriteVector(entry) end
     if exit then net.WriteVector(exit) end
     net.Send(s.p)
-    if changed and (stage=='end' or stage=='start' or stage=='reverse' or stage=='abort') then
+    if changed and (stage=='end' or stage=='start' or stage=='reverse' or stage=='abort' or stage=='deny' or stage=='duck') then
         s.p:PrintMessage(HUD_PRINTCONSOLE,'DIVER DOWN '..detail..'\n')
     end
 end
@@ -133,10 +145,10 @@ local function close(q,reason)
         clear(s)
     end
 end
-local function eligible(p,t)
+local function eligible(p,t,allowDuck)
     if not BZ.Schultz.Live(p) or not p.organism.alive or p.organism.needotrub then return false,'organism' end
     if (p.InLegKick or 0)>t then return false,'kick' end
-    if p:InVehicle() or p:WaterLevel()>=2 or p:Crouching() then return false,'vehicle/water/duck' end
+    if p:InVehicle() or p:WaterLevel()>=2 or (not allowDuck and p:Crouching()) then return false,'vehicle/water/duck' end
     if p:GetMoveType()~=(D.active[p] and MOVETYPE_NOCLIP or MOVETYPE_WALK) then return false,'movement mode changed' end
     if BZ.Axis and BZ.Axis.owners[p] and BZ.Axis.owners[p].active then return false,'OFF AXIS' end
     if BZ.Suppressed(p) or BZ.WOU.Forced(p,t) or BZ.WOU.Immobile(p,t) or BZ.WOU.FateLocked(p) then
@@ -154,7 +166,7 @@ local function begin(s,q,t)
     local cmd=p:GetCurrentCommand()
     q.number=cmd and cmd:CommandNumber()
     q.started=t; q.last=t
-    s.touch=nil; s.tap=nil; s.queue=nil; s.denied=nil; s.hint=3; s.last=nil
+    s.request=nil; s.touch=nil; s.tap=nil; s.queue=nil; s.denied=nil; s.hint=3; s.last=nil
     D.Assign(p,q)
     debugState(s,'start','locked',q)
     send(p,q.vertical and 6 or 3,q)
@@ -162,34 +174,65 @@ local function begin(s,q,t)
     return q
 end
 
--- Read the bound action, not a physical key. Only the second press is
--- consumed. Hold it clear while the engine finishes standing back up.
+-- HG AntiCrouchSpam removes IN_DUCK from SetupMove for .35 s. Inspect
+-- unmodified command edges here. A paired CreateMove signal recovers a
+-- filtered second edge, never supplying a position or a route.
+net.Receive('bz_diver_duck',function(_,p)
+    local s=D.owners[p]
+    if not s or s.queue or D.active[p] then return end
+    local first,last=net.ReadUInt(32),net.ReadUInt(32)
+    local dt=engine.TickInterval()
+    if first==0 or last-first<2 or last-first>math.ceil(C.doubleTap/dt)
+        or last<=(s.handled or 0) or first<=(s.invalid or 0) then return end
+    s.request={first=first,last=last,expires=CurTime()+.5}
+    debugState(s,'duck','client pair '..first..'/'..last)
+end)
 local function crouch(p,cmd)
     local s=D.owners[p]
     if not s or D.active[p] then return end
     local down=cmd:KeyDown(IN_DUCK)
     local pressed=down and not s.duck
     s.duck=down
-    if not (s.tap or pressed or s.queue) then return end
-    local t=CurTime()
+    if not (s.tap or pressed or s.queue or s.request) then return end
+    local t,num=CurTime(),cmd:CommandNumber()
+    local req=s.request
+    if req and (t>req.expires or num-req.last>math.ceil(.35/engine.TickInterval())) then
+        s.request=nil; req=nil
+        debugState(s,'duck','stale pair')
+    end
     if not p:OnGround() or p:GetMoveType()~=MOVETYPE_WALK or cmd:KeyDown(IN_JUMP)
         or cmd:KeyDown(IN_ATTACK) or cmd:KeyDown(IN_ATTACK2) or cmd:KeyDown(IN_USE)
         or IsValid(p.FakeRagdoll) then
-        s.tap=nil; s.queue=nil; return
+        s.invalid=num; s.tap=nil; s.queue=nil; s.request=nil
+        debugState(s,'duck',not p:OnGround() and 'not grounded' or 'movement or action blocked')
+        return
     end
-    if s.tap and t-s.tap>C.doubleTap then s.tap=nil end
-    if pressed and not s.queue then
-        if not s.tap then
-            if eligible(p,t) then s.tap=t end
+    local paired=req and num>=req.last
+    if s.tap and t-s.tap>C.doubleTap+.0001 and not paired then s.tap=nil end
+    if (pressed or paired) and not s.queue then
+        local ok,why=eligible(p,t,true)
+        if not ok then
+            s.tap=nil; s.request=nil; s.invalid=num
+            debugState(s,'duck',why)
             return
         end
-        s.tap=nil; s.queue=t+.5
+        if not s.tap and not paired then
+            s.tap=t
+            debugState(s,'duck','first press #'..num)
+            return
+        end
+        s.tap=nil; s.request=nil; s.queue=t+.5; s.handled=num
+        debugState(s,'duck',paired and 'paired input' or 'server pair')
     end
     if s.queue then cmd:RemoveKey(IN_DUCK) end
 end
 local function descend(s,mv,t)
     local p=s.p
-    if p:Crouching() and t<s.queue then return end
+    if mv:KeyDown(IN_DUCK) then mv:RemoveKeys(IN_DUCK) end
+    if p:Crouching() and t<s.queue then
+        debugState(s,'duck','waiting for standing hull')
+        return
+    end
     s.queue=nil
     local ok,why=eligible(p,t)
     local q,detail
@@ -234,23 +277,24 @@ function D.Try(s,mv,t)
         debugState(s,'idle',s.last)
         s.touch=nil; hint(s,0); return
     end
-    local q,why,face=D.Contact(p,mv:GetOrigin(),D.Forward(mv))
+    local q,why,face,probe=D.Contact(p,mv:GetOrigin(),D.Forward(mv))
     if not q or D.Direction(q,mv)~=1 then
         if q~=nil then
             s.last=why or 'approach direction'
-            debugState(s,'deny',s.last,q or nil,face)
+            debugState(s,'deny',s.last,q or probe,face)
         end
-        if q==nil and p:GetVelocity():Length2DSqr()<25 then debugState(s,'idle',why) end
+        if q==nil and p:GetVelocity():Length2DSqr()<25 then debugState(s,'idle',why,probe) end
         s.touch=nil; hint(s,q==false and 2 or 0); return
     end
+    local distance=q.contact or q.near-q.radius
     -- Preview once on approach. A stationary player inching forward
     -- needn't re-run a full wall section every 120 ms. Never reuse a
     -- preview to authorize entry.
-    if q.near-q.radius>2 and (s.hint==1 or s.hint==7) and s.face and q.dir:Dot(s.face)>.999
+    if distance>2 and (s.hint==1 or s.hint==7) and s.face and q.dir:Dot(s.face)>.999
         and s.preview and t-s.preview<.45 then s.touch=nil; return end
     -- On first contact take the cheap measurement only. Pay for the
     -- body sweeps once when the next command confirms the same face.
-    if q.near-q.radius<=2 and (not s.touch or q.dir:Dot(s.face)<.999) then
+    if distance<=2 and (not s.touch or q.dir:Dot(s.face)<.999) then
         s.touch=t; s.face=q.dir
         debugState(s,'probe','contact',q)
         return
@@ -259,11 +303,11 @@ function D.Try(s,mv,t)
     if not ok then
         s.last=why
         debugState(s,'deny',why,q)
-        s.touch=q.near-q.radius<=2 and s.touch or nil; s.check=t+.28; hint(s,2); return
+        s.touch=distance<=2 and s.touch or nil; s.check=t+.28; hint(s,2); return
     end
     -- A short deliberate press against the actual face, not a brush
     -- against a passing corner. Revalidate on the admission command.
-    if q.near-q.radius>2 then
+    if distance>2 then
         s.touch=nil; s.face=q.dir; s.preview=t
         debugState(s,'probe','approach',q)
         hint(s,1,q)
@@ -421,7 +465,7 @@ end
 function D.Suppress(p)
     local s=D.owners[p]
     if not s then return end
-    s.tap=nil; s.queue=nil
+    s.tap=nil; s.queue=nil; s.request=nil
     if D.active[p] then rescue(D.active[p],'suppressed',p.FakeRagdoll) else clear(s) end
 end
 function D.Remove(p,discard)
@@ -469,6 +513,7 @@ concommand.Add('bz_diver_status',function(admin,_,args)
     if s and IsValid(p) then
         status=q and (progress(q)..' '..(q.why or 'active'))
             or ('hint=%d last=%s'):format(s.hint,s.last or '-')
+        if s.diag and s.diag.probes then status=status..'\n'..s.diag.probes end
     end
     local text='DIVER DOWN '..status
     if IsValid(admin) then admin:PrintMessage(HUD_PRINTCONSOLE,text..'\n') else print(text) end

@@ -2,6 +2,38 @@ local D=BZ.Diver
 local id='BZ.Diver'
 include('bizarre/diver/cl_refraction.lua')
 local active,hint,warning
+
+-- CreateMove precedes HG's crouch filters and already reflects +duck
+-- bindings. Only send the second distinct press, never a held or replayed cmd.
+local firstDuck,heldDuck,lastCmd
+local function resetDuck()
+    firstDuck=nil; heldDuck=nil; lastCmd=nil
+end
+hook.Add('CreateMove',id..'.Duck',function(cmd)
+    local num=cmd:CommandNumber()
+    if num<=0 or num==lastCmd then return end
+    local down=cmd:KeyDown(IN_DUCK)
+    local pressed=down and not heldDuck
+    heldDuck=down; lastCmd=num
+    if active then firstDuck=nil; return end
+    if not (pressed or firstDuck) then return end
+    local p=LocalPlayer()
+    if not IsValid(p) or not p:GetNWBool('BZ.Anomaly.diver_down',false)
+        or not p:Alive() or not p:OnGround() or IsValid(p.FakeRagdoll)
+        or cmd:KeyDown(IN_JUMP) or cmd:KeyDown(IN_ATTACK) or cmd:KeyDown(IN_ATTACK2) or cmd:KeyDown(IN_USE) then
+        firstDuck=nil; return
+    end
+    if firstDuck and (num-firstDuck)*engine.TickInterval()>D.config.doubleTap+.0001 then firstDuck=nil end
+    if not pressed then return end
+    if not firstDuck then firstDuck=num; return end
+    if num-firstDuck>=2 then
+        net.Start('bz_diver_duck')
+        net.WriteUInt(firstDuck,32); net.WriteUInt(num,32)
+        net.SendToServer()
+    end
+    firstDuck=nil
+end)
+
 local function sample(q)
     local k=D.Progress(q,q.p:GetPos())
     local d=k*q.length
@@ -133,7 +165,7 @@ local function debugHUD()
         return v and ('%.1f  %.1f  %.1f'):format(v.x,v.y,v.z) or '—'
     end
     local step=18*scale
-    draw.RoundedBox(4,x,y,w,step*4+10,ink)
+    draw.RoundedBox(4,x,y,w,step*(diag.back and 6 or diag.front and 5 or 4)+10,ink)
     local floor=diag.floor==0 and '?' or diag.floor==1 and '+' or '−'
     local function line(i,t,c)
         BZ.DrawLabel(w-16,t,'BZD.Info',x+8,y+5+step*(i-.5),c,TEXT_ALIGN_LEFT,TEXT_ALIGN_CENTER)
@@ -142,6 +174,8 @@ local function debugHUD()
     line(2,diag.values,chalk)
     line(3,BZ.L('diver.entry')..'   '..coordinates(diag.entry),sea)
     line(4,BZ.L('diver.exit')..'   '..coordinates(diag.exit),clay)
+    if diag.front then line(5,diag.front,chalk) end
+    if diag.back then line(6,diag.back,chalk) end
 end
 local function debugWorld(depth,sky,sky3d)
     if depth or sky or sky3d or not diag or not diag.entry then return end
@@ -154,8 +188,14 @@ end
 net.Receive('bz_diver_diag',function()
     if net.ReadUInt(1)==0 then debugClear(); return end
     local text=net.ReadString()
+    local prefix,traces=text:match('^(.-)\n(.+)$')
+    text=prefix or text
     local i=text:find('  depth=',1,true)
     diag={title=i and text:sub(1,i-1) or text,values=i and text:sub(i+2) or '',floor=net.ReadUInt(2)}
+    if traces then
+        diag.front,diag.back=traces:match('^([^|]+)| (.+)$')
+        diag.front=diag.front or traces
+    end
     local points=net.ReadUInt(2)
     if points>=1 then diag.entry=net.ReadVector() end
     if points==2 then diag.exit=net.ReadVector() end
@@ -163,6 +203,7 @@ net.Receive('bz_diver_diag',function()
     hook.Add('PostDrawTranslucentRenderables',debugID,debugWorld)
 end)
 function D.Reset()
+    resetDuck()
     close()
     silence()
     D.ClearProps(LocalPlayer())

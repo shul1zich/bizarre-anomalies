@@ -210,7 +210,17 @@ end
 -- replicated READY flag. The server owns all eligibility checks.
 local inputID=ID..'.Input'
 local inputKey, lastInput, lastSent=0,'none',0
-local function physical(k) return k>0 and input.IsKeyDown(k) or false end
+local lastPressFrame
+local function mouseKey(k) return MOUSE_FIRST and k>=MOUSE_FIRST and k<=MOUSE_LAST end
+local function physical(k)
+    if k<=0 then return false end
+    if mouseKey(k) then return input.IsMouseDown(k) end
+    return input.IsKeyDown(k)
+end
+local function pressedThisFrame(k)
+    if mouseKey(k) then return input.WasMousePressed(k) end
+    return input.WasKeyPressed and input.WasKeyPressed(k)
+end
 local function inputBlocked()
     if gui.IsGameUIVisible() or gui.IsConsoleVisible() then return 'console/pause' end
     local zchat=hg and hg.chat
@@ -234,18 +244,30 @@ local function requestPress()
 end
 local function syncKey()
     local k=key:GetInt()
-    if k~=inputKey then inputKey=k; down=physical(k) end
+    if k~=inputKey then inputKey=k; down=false; lastPressFrame=nil end
     return k
 end
+local function press(edge)
+    if down and not edge then return end
+    down=true
+    local frame=FrameNumber()
+    if lastPressFrame==frame then return end
+    lastPressFrame=frame
+    requestPress()
+end
 local function inputPoll()
-    local pressed=physical(syncKey())
-    if pressed and not down then down=true; requestPress()
-    elseif not pressed then down=false end
+    local k=syncKey()
+    if k<=0 then return end
+    -- A new edge also recovers a missed KeyUp (focus change or a short
+    -- release between frames). Consume blocked presses until key release.
+    local held=physical(k)
+    local edge=pressedThisFrame(k)
+    if held or edge then press(edge) end
+    if not held then down=false end
 end
 local function inputEdge(p,k)
     if IsFirstTimePredicted and not IsFirstTimePredicted() then return end
-    if p~=LocalPlayer() or k~=syncKey() or k<=0 or down then return end
-    down=true; requestPress()
+    if p==LocalPlayer() and k>0 and k==syncKey() then press(false) end
 end
 local function inputUp(p,k)
     if IsFirstTimePredicted and not IsFirstTimePredicted() then return end
@@ -259,15 +281,16 @@ end
 net.Receive('bz_mandom_owner',function()
     granted=net.ReadBool(); stopInput(); inputKey=key:GetInt(); down=physical(inputKey)
     if granted then
-        -- Fast edge for taps; raw polling still works if other hooks consume the event.
-        timer.Create(inputID,0.02,0,inputPoll)
+        -- Think sees frame edges even when Z-City consumes the predicted event.
+        lastPressFrame=down and FrameNumber() or nil
+        hook.Add('Think',inputID,inputPoll)
         hook.Add('PlayerButtonDown',inputID,inputEdge); hook.Add('PlayerButtonUp',inputID,inputUp)
         hook.Add('PostRenderVGUI',ID..'.HUD',hud)
     end
 end)
 concommand.Add('bz_mandom_input_status',function()
-    print(string.format('[MANDOM input] granted=%s key=%s held=%s last=%s sent_ago=%s',
-        tostring(granted),tostring(key:GetInt()),tostring(down),lastInput,
+    print(string.format('[MANDOM input] granted=%s key=%s held=%s physical=%s last=%s sent_ago=%s',
+        tostring(granted),tostring(key:GetInt()),tostring(down),tostring(physical(key:GetInt())),lastInput,
         lastInput=='sent' and string.format('%.2fs',RealTime()-lastSent) or '-'))
 end)
 -- Echoes use elapsed time, not the current frame rate or entity index.

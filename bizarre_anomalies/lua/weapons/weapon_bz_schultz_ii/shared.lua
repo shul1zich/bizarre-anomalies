@@ -26,9 +26,13 @@ function SWEP:CanReload()
     return self:Clip1()<5 and weapons.GetStored('weapon_bz_schultz').CanReload(self)
 end
 function SWEP:CanUse()
-    if SERVER and net.Receivers and net.Receivers.unload_ammo then
+    -- HG also zeroes the local clip optimistically in hg_unload_ammo.
+    -- Block both sides of that exchange for the personal reserve only.
+    local unload=SERVER and net.Receivers and net.Receivers.unload_ammo
+        or CLIENT and concommand.GetTable().hg_unload_ammo
+    if unload then
         local caller=debug.getinfo(2,'f')
-        if caller and caller.func==net.Receivers.unload_ammo then return false end
+        if caller and caller.func==unload then return false end
     end
     return weapons.GetStored('homigrad_base').CanUse(self)
 end
@@ -62,6 +66,7 @@ function SWEP:Shoot(override)
     if SERVER then
         local s=R.owners[p]
         if not R.Personal(p,self) or s.quick or s.souls and s.souls.index or not BZ.Schultz.Control(p,CurTime()) or p.organism.rarmamputated then return false end
+        BZ.Schultz.AuditDrum(s)
         if BZ.Schultz.Charged(s.mask,1) and BZ.Body(p)~=p then
             self.BZRPose=BZ.Schultz.ChargedPose(s)
             if not self.BZRPose then return false end

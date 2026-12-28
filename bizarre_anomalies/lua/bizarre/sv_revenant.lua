@@ -26,7 +26,7 @@ function R.Sync(s,cue,shift)
         net.WriteFloat(s.manual or 0)
         net.WriteUInt(s.souls and s.souls.index or 0,3)
         net.WriteUInt(s.serial or 0,8)
-        local d=IsValid(s.gun) and s.gun.Drum or {}
+        local d=S.Snapshot(s,C.chambers)
         for i=1,C.chambers do net.WriteInt(d[i] or 0,3) end
         local x=s.clone
         net.WriteUInt(cue or 0,3)
@@ -39,32 +39,30 @@ function R.Sync(s,cue,shift)
         net.WriteFloat(s.finalEnd or 0)
         net.WriteUInt(x and x.aim or 0,2)
         net.WriteUInt(x and not x.dead and IsValid(x.entity) and math.Clamp(x.entity:Health(),0,127) or 0,7)
-        s.drum=table.concat(d,',')
     end
     net.Send(s.p)
 end
 function R.Align(s,step)
     local old=s.special
     local w=s.gun
-    s.mask,s.special=S.Align(s.mask,IsValid(w) and w.Drum or {},step or 0,C.chambers)
+    s.mask,s.special=S.Align(s.mask,S.Cylinder(s),step or 0,C.chambers)
     if old>0 and s.special==0 then s.cd.ricochet=CurTime()+C.cooldown.ricochet end
     if IsValid(w) then w:SetNWInt('BZ.R.Mask',s.mask) end
 end
 function R.Commit(s,cue)
     local w=s.gun
-    local n=S.Count(w.Drum)
-    w:SetClip1(n)
-    w:SetNWInt('Clip1',n)
-    w.drawBullet=n>0
-    w:SendDrum()
+    S.CommitDrum(w)
     R.Align(s)
     R.Sync(s,cue)
 end
-function R.Clean(s)
+function R.Clean(s,replacing)
     local w=s.gun
     s.gun=nil
     if IsValid(w) then w:Remove() end
-    R.Align(s)
+    if not replacing then
+        s.savedDrum=nil
+        R.Align(s)
+    end
     local p=s.p
     if IsValid(p) and p.inventory and p.inventory.Weapons then
         p.inventory.Weapons[C.class]=nil
@@ -85,11 +83,13 @@ function R.Issue(s,drum)
     w.PenetrationMultiplier=C.penetrationMultiplier
     w.Drum=drum or {1,1,1,1,1}
     s.gun=w
+    s.capacity=C.chambers
     R.Commit(s)
     hg.RenewInv(p)
     return true
 end
 function R.Use(s,key,t)
+    S.AuditDrum(s)
     if s.death or s.souls or BZ.Suppressed(s.p) or not R.Personal(s.p,s.gun) or not S.Control(s.p,t) or key~='souls' and t<(s.cd[key] or 0) then return false end
     local org=s.p.organism
     if key=='quick' then
@@ -190,6 +190,7 @@ local function tick()
             elseif S.Live(p) and not R.Blackout(s) then
                 if s.verify then R.VerifySpawn(s,t) end
                 if not BZ.Suppressed(p) then R.Pain(s) end
+                S.AuditDrum(s)
                 if s.souls then R.SoulsTick(s,t) end
                 if s.clone then R.Actors(s,t) end
                 if s.eyes then R.EyeTick(s,t) end
@@ -203,11 +204,10 @@ local function tick()
                 if s.kick then S.ShotTick(s,t) end
                 local w=s.gun
                 if not R.Personal(p,w) and S.Free(p,t) then
-                    local drum=IsValid(w) and w.Drum and table.Copy(w.Drum) or {0,0,0,0,0}
-                    R.Clean(s)
+                    local drum=table.Copy(S.Cylinder(s))
+                    R.Clean(s,true)
                     if not R.Issue(s,drum) then R.Remove(p) end
                 elseif IsValid(w) then
-                    if w.Drum and table.concat(w.Drum,',')~=s.drum then R.Align(s); R.Sync(s) end
                     if s.reloadRequest then
                         if t>s.reloadRequest or s.quick or not S.Free(p,t) then s.reloadRequest=nil
                         elseif S.Held(p)==w and not w.deploy then s.reloadRequest=nil; w:Reload() end
@@ -346,7 +346,7 @@ end)
 admin('status',function(p,s)
     if not s then return 'no SCHULTZ II' end
     local d=s.death
-    return ('cycle=%s remaining=%.2f slot=%s stance=%s reaction=%s drum=%s mask=%d bombs=%d pipe=%.2f ricochet=%.2f clone=%s eyes=%s souls=%s final=%.2f suppressed=%s alive=%s observer=%s organism=%s otrub=%s hands=%s requiem=%s form2=%s'):format(
+    return S.AmmoStatus(s)..' '..('cycle=%s remaining=%.2f slot=%s stance=%s reaction=%s drum=%s mask=%d bombs=%d pipe=%.2f ricochet=%.2f clone=%s eyes=%s souls=%s final=%.2f suppressed=%s alive=%s observer=%s organism=%s otrub=%s hands=%s requiem=%s form2=%s'):format(
         d and d.id or '-',d and math.max(0,d.ends-CurTime()) or 0,C.order[s.choice],tostring(s.quick),
         s.reaction or '-',s.drum,s.mask,#s.bombs,math.max(0,(s.cd.pipe or 0)-CurTime()),math.max(0,(s.cd.ricochet or 0)-CurTime()),
         tostring(s.clone~=nil),s.eyes and s.eyes.phase or '-',s.souls and s.souls.index or '-',

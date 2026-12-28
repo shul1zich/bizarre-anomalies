@@ -23,6 +23,14 @@ function IsFirstTimePredicted() return true end
 function math.Clamp(x,l,h) return math.min(h,math.max(l,x)) end
 KEY_LALT=81; MOUSE_WHEEL_UP=112; MOUSE_WHEEL_DOWN=113; TEXT_ALIGN_LEFT=0; TEXT_ALIGN_RIGHT=2
 local p={Alive=yes}
+local cylinders={}
+function p:GetWeapon(class) return cylinders[class] end
+local function gun(class)
+    local w={GetOwner=function() return p end,SetClip1=function(self,n) self.clip=n end,
+        SetDrum=function(self,d) self.chambers=d end}
+    cylinders[class]=w
+    return w
+end
 local rag
 BZ.Body=function(q) return rag or q end
 function LocalPlayer() return p end
@@ -54,7 +62,7 @@ file={Exists=function(path,where)
 end}
 sound={Play=function(path) played[#played+1]=path end}
 util={PrecacheSound=function(path) assert(path=='schultz/quickdraw_trigger.wav') end}
-concommand={Add=function(k,f) actions[k]=f end}
+concommand={Add=function(k,f) actions[k]=f end,GetTable=function() return actions end}
 local data={}
 local function read() assert(#data>0,'packet overread'); return table.remove(data,1) end
 local sent,previous
@@ -95,6 +103,7 @@ local function hud()
 end
 local sizes={{640,480},{800,600},{1024,768},{1280,720},{1366,768},{1920,1080},{2560,1440},{3440,1440},{3840,2160}}
 local f=BZ.Schultz.Forms[1]
+local formOne=gun(BZ.Schultz.C.class)
 assert(not events['BZ.Schultz.Hawk'] and not events.PostDrawTranslucentRenderables)
 local layouts=0
 local function russian(...)
@@ -110,6 +119,8 @@ for _,res in ipairs(sizes) do
     width,height=res[1],res[2]
     for i,id in ipairs(f.order) do
         packet('state',1,i,0,0,0,0,0,0,false,false,false,'',false,1,-1,1,-1,1,0)
+        assert(formOne.clip==3 and formOne.chambers[2]==-1 and formOne.chambers[6]==0)
+        formOne.chambers[1]=-1 -- simulated prediction must not change HUD count
         hud(); layouts=layouts+1
         assert(labels[f.names[id]] and labels['INACTIVE'] and labels.READY and labels['3'] and labels['∞'] and labels[f.name])
         assert(labels['SCHULTZ'] and labels[f.passive] and labels['ALT + WHEEL — SELECT'] and labels['E — USE'])
@@ -278,13 +289,31 @@ setmetatable(shot,{__index=SWEP})
 local recoil=0
 weapons={GetStored=function(name)
     if name=='weapon_ptrs' then return {Primary={Damage=320,Force=320},SprayRand={}} end
-    return {PrimarySpread=function(w)
+    return {CanUse=yes,PrimarySpread=function(w)
         assert(w.Primary.Ammo=='14.5x114mm B32' and w.RecoilMul==.8 and w.addSprayMul==1)
         recoil=recoil+1
     end}
 end}
 function table.Copy(t) local r={} for k,v in pairs(t) do r[k]=v end return r end
 assert(shot:Shoot()==false and #played==0 and shot.n==6)
+do
+    local function unload(w)
+        if w:CanUse() then w:SetClip1(0); w.drawBullet=nil end
+    end
+    actions.hg_unload_ammo=unload
+    unload(shot)
+    assert(shot.n==6 and shot:CanUse(),'blocked HG UNLOAD may not zero the local clip')
+    if os.getenv('BZ_FORM_I_ONLY')~='1' then
+        local first,ang=SWEP,Angle
+        SWEP={}; Angle=noop
+        dofile('lua/weapons/weapon_bz_schultz_ii/shared.lua')
+        local second=setmetatable({n=5,SetClip1=shot.SetClip1},{__index=SWEP})
+        unload(second)
+        assert(second.n==5 and second:CanUse(),'REQUIEM local UNLOAD')
+        SWEP=first; Angle=ang
+    end
+    actions.hg_unload_ammo=nil
+end
 packet('six',shot,{x=10})
 assert(shot.n==0 and BZ.Schultz.Count(shot.netDrum)==0 and recoil==1 and shot.RecoilMul==.4 and shot.Primary.Ammo=='.357 Magnum')
 assert(#played==1 and played[1]==BZ.Schultz.C.sixNear)
@@ -332,10 +361,12 @@ TEXT_ALIGN_CENTER=1
 Vector=Vector or function() return {} end
 include('bizarre/sh_revenant.lua')
 include('bizarre/cl_revenant.lua')
+local formTwo=gun(BZ.Revenant.C.class)
 dofile('tests/fixtures/mori.lua')
 local function revenant(slot,death,active,mask,cd)
     data={true,slot,active,death,mask,cd,cd,cd,cd,cd,cd,cd,now+4,slot==6 and now+3 or 0,0,slot,1,1,-1,0,1,0,0,0,0,0,0,0,0,100}
     receive.bz_rev_state()
+    if death==0 then assert(formTwo.clip==3 and #formTwo.chambers==5 and formTwo.chambers[3]==-1) end
     assert(#data==0)
 end
 -- Cyrillic labels use the runtime font, English labels retain the original atlas.

@@ -101,6 +101,14 @@ bind('probe',function(p,s)
         end
     end
     local log={body==p and 'player' or 'ragdoll',skeleton(p,n)}
+    -- A hit on an upright skeleton is not proof of correct orientation.
+    -- Compare actual head hitbox to the foot pivot and expected body axis.
+    local head=centers[HITGROUP_HEAD]
+    if head and body==p then
+        local delta=head-p:GetPos()
+        log[#log+1]=string.format('foot/up=%s headHeight=%.1f lateral=%.1f axisError=%.1fdeg',
+            tostring(n),delta:Dot(n),A.Plane(delta,n):Length(),A.Angle(delta:GetNormalized(),n))
+    end
     for i,g in ipairs(groups) do
         local pos=centers[g]
         log[#log+1]=names[i]..'='..(pos and probe(body,pos,dirs,g) or 'n/a')

@@ -15,7 +15,7 @@ if CLIENT then
     local delay,refresh=0,0
     bodyUp=function(s,t)
         local r=s.turn
-        if not r or s.p==LocalPlayer() or s.paused or r.free or r.catch or r.hold or r.reverse or r.angle>32 then
+        if not r or s.p==LocalPlayer() or s.paused or r.hold then
             return A.Up(s,t),t
         end
         if t>=refresh then
@@ -85,7 +85,8 @@ local function pose(s,vel,n)
     if s.gait~=gait then s.seqSpeed=nil end
     s.gait=gait; s.moving=gait~='idle'
     local blend=s.moving and 1/math.max(speed,1) or 0
-    p:SetRenderAngles(flat:AngleEx(n))
+    s.modelAngle=flat:AngleEx(n)
+    p:SetRenderAngles(s.modelAngle)
     local x,y=flat:Dot(v)*blend,-flat:Cross(n):Dot(v)*blend
     p:SetPoseParameter('move_x',x)
     p:SetPoseParameter('move_y',y)
@@ -99,7 +100,10 @@ local function orient(p,s,n)
     -- during a sprint. Preserve that sequence and rate, but still orient
     -- the movement poses if neither hook ran for this simulation time.
     if s.poseAt~=CurTime() then pose(s,p:GetVelocity(),n)
-    else p:SetRenderAngles(heading(s,p:EyeAngles():Forward(),n):AngleEx(n)) end
+    else
+        s.modelAngle=heading(s,p:EyeAngles():Forward(),n):AngleEx(n)
+        p:SetRenderAngles(s.modelAngle)
+    end
 end
 local function grounded(p,s)
     local r=s.turn
@@ -154,7 +158,16 @@ end)
 -- leaving HG's TPIK and native weapon layers intact.
 hook.Add('PlayerPostThink',id,function(p)
     local s=A.Oriented(p)
-    if s then orient(p,s,bodyUp(s,CurTime())) end
+    if not s then return end
+    orient(p,s,bodyUp(s,CurTime()))
+    -- HG can reset collision bounds independently of SetHull on getup.
+    -- Preserve the same broad phase as Move for native shots and melee.
+    if SERVER and not s.paused and s.bounds and p:GetMoveType()==MOVETYPE_WALK and p.GetCollisionBounds then
+        local lo,hi=p:GetCollisionBounds()
+        if lo:DistToSqr(s.boxMin)>.001 or hi:DistToSqr(s.boxMax)>.001 then
+            p:SetCollisionBounds(s.boxMin,s.boxMax)
+        end
+    end
 end)
 hook.Add('StartCommand',id,function(p,cmd)
     local s=A.Active(p)
@@ -164,25 +177,68 @@ hook.Add('StartCommand',id,function(p,cmd)
     view.r=aligned.r
     cmd:SetViewAngles(view)
 end)
+
 if CLIENT then
-    -- HG reads the eye attachment before the local player's draw pass.
-    -- Source resets SetRenderAngles immediately after UpdateAnimation.
-    hook.Add('PreRender',id,function()
-        local p=LocalPlayer()
-        local s=A.Oriented(p)
-        if not s then return end
-        orient(p,s,A.Up(s,CurTime()))
-    end)
-    hook.Add('PrePlayerDraw',id,function(p)
-        local s=A.Oriented(p)
-        if not s then return end
+    -- The network origin is already the interpolated foot pivot (Move writes
+    -- centre minus rotated offset). Rotating about OBB centre, adding a second
+    -- offset or lerping GetPos again would put the feet through the brush.
+    -- Player:SetRenderAngles rotates the native skeleton. Entity's
+    -- separate Lua override feeds GetAngles() to HG's accessory models.
+    local meta=FindMetaTable and FindMetaTable('Entity')
+    local function restore(p,s)
+        if not s.override then return end
+        if IsValid(p) and meta.GetRenderAngles(p)==s.override then
+            meta.SetRenderAngles(p,s.priorAngle)
+        end
+        s.override=nil; s.priorAngle=nil
+    end
+    local function present(p,s)
         local n,at=bodyUp(s,CurTime())
         if p~=LocalPlayer() then
             if s.turn and not s.turn.hold and not s.paused and at>=s.turn.start+s.turn.duration then
                 s.up=n; s.turn=nil; s.recent=nil
             end
             A.Hull(s,n,p:Crouching())
+            -- The upright culling box can be wholly behind the ceiling.
+            if not s.drawMin and p.GetRenderBounds then
+                s.drawMin,s.drawMax=p:GetRenderBounds()
+                local r=math.max(s.hi.z+s.radius,s.drawMin:Length(),s.drawMax:Length())
+                p:SetRenderBounds(Vector(-r,-r,-r),Vector(r,r,r))
+            end
         end
         orient(p,s,n)
+        -- Invalidate BEFORE RenderOverride reads bone 1 / RenderWeapons.
+        -- Never rebuild after HG has solved TPIK or scaled the head.
+        if p~=LocalPlayer() then
+            if meta and meta.GetRenderAngles and meta.SetRenderAngles then
+                if not s.override then s.priorAngle=meta.GetRenderAngles(p) end
+                s.override=s.modelAngle
+                meta.SetRenderAngles(p,s.override)
+            end
+            if p.InvalidateBoneCache then p:InvalidateBoneCache() end
+        end
+        s.drawFrame=FrameNumber and FrameNumber()
+    end
+    hook.Add('PreRender',id,function()
+        for p,s in pairs(A.owners) do
+            if s.active and IsValid(p) then
+                if A.Oriented(p) and not (p.IsDormant and p:IsDormant()) then
+                    present(p,s)
+                elseif s.drawMin then A.ReleaseBounds(s) end
+            end
+        end
     end)
+    -- Fallback for non-HG draws / a client starting transmission mid-frame.
+    hook.Add('PrePlayerDraw',id,function(p)
+        local s=A.Oriented(p)
+        if s and (not s.drawFrame or s.drawFrame~=FrameNumber()) then present(p,s) end
+    end)
+    hook.Add('PostRender',id,function()
+        for p,s in pairs(A.owners) do if s.override then restore(p,s) end end
+    end)
+    function A.ReleaseBounds(s)
+        restore(s.p,s)
+        if s.drawMin and IsValid(s.p) then s.p:SetRenderBounds(s.drawMin,s.drawMax) end
+        s.drawMin=nil; s.drawMax=nil; s.drawFrame=nil
+    end
 end

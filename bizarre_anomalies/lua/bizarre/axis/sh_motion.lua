@@ -30,7 +30,8 @@ function A.Hull(s,n,duck)
     end
     if s.bounds~=n or s.lowBounds~=duck then
         local e,c=A.Box(s,n,duck)
-        p:SetCollisionBounds(c-e,c+e)
+        s.boxMin,s.boxMax=c-e,c+e
+        p:SetCollisionBounds(s.boxMin,s.boxMax)
         s.bounds=n; s.lowBounds=duck
     end
     s.duck=duck
@@ -38,6 +39,7 @@ function A.Hull(s,n,duck)
     p:SetCurrentViewOffset(n*(duck and s.lowEye.z or s.eye.z))
 end
 function A.Restore(s,duck)
+    if CLIENT then A.ReleaseBounds(s) end
     local p=s.p
     if s.hull and IsValid(p) and IsValid(p.FakeRagdoll) then
         local lo,hi=p:GetHull()
@@ -56,6 +58,7 @@ function A.Restore(s,duck)
         if s.floor then ground(s,nil) end
     end
     s.facing=nil; s.poseAt=nil; s.moving=nil; s.gait=nil; s.seqSpeed=nil; s.recent=nil
+    s.boxMin=nil; s.boxMax=nil
     s.hull=nil; s.duck=nil; s.floor=nil; s.bounds=nil; s.minimum=nil; s.maximum=nil; s.wasGround=nil
 end
 -- Emergency exit and forced removals must not stand a world-Z hull through

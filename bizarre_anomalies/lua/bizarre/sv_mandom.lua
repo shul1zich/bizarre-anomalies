@@ -571,9 +571,13 @@ local function activate(p)
     if BZ.Evade and BZ.Evade.IsCaptured and BZ.Evade.IsCaptured(p) then return false,'stylish evade capture' end
     local o=owners[p]; if not o then return false,'not owner' end
     if session then return false,'rewind in progress' end
-    local now=CurTime(); if now<(o.nextTry or 0) then return false,'duplicate' end; o.nextTry=now+0.2
+    local now=CurTime()
     if now<o.cooldown then return false,'cooldown' end
     if now<math.max(o.given,recordStart)+C.Seconds then return false,'history' end
+    -- Reject a console bind + raw request on the same tick, never the first
+    -- valid press just after the history or cooldown boundary.
+    if o.lastAttempt==now then return false,'duplicate' end
+    o.lastAttempt=now
     local center=position(p,o); local cutoff=now-C.Seconds; local own=targetFrame(tracks[p],cutoff)
     if not center or not own or not own.alive then return false,'no living history' end
     if (BZ.Diver and BZ.Diver.active[p]) or own.blocked or own.vehicle or (epochs[p] or 0)~=own.epoch then return false,'body/epoch' end
@@ -681,8 +685,8 @@ local function activate(p)
 end
 M.Activate=activate
 local function requestActivation(p)
-    if BZ.Erasure and BZ.Erasure.IsActive(p) then return false end
     if not valid(p) or not owners[p] then return end
+    if BZ.Erasure and BZ.Erasure.IsActive(p) then rejects[p]='time erasure'; return end
     local ok,result,reason=pcall(activate,p)
     if not ok then ErrorNoHalt('[BZR MANDOM] activate: '..tostring(result)..'\n'); rejects[p]='runtime error'
     elseif not result and reason~='duplicate' then rejects[p]=reason or 'busy'

@@ -77,6 +77,7 @@ net.Receive('bz_schultz_state',function()
     elseif state then s.pulse=state.pulse end
     s.bomb=net.ReadBool()
     for i=1,6 do s.drum[i]=net.ReadInt(3) end
+    S.ReceiveDrum(C.class,s.drum)
     if state and s.choice~=state.choice then
         cue(C.cycleSound,.50)
         s.change=CurTime()

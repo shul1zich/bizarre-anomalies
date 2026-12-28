@@ -47,9 +47,8 @@ function S.Sync(s,instant,step)
         net.WriteString(s.notice or '')
         s.notice=nil
         net.WriteBool(IsValid(s.bomb))
-        local d=IsValid(s.gun) and s.gun.Drum or {}
+        local d=S.Snapshot(s,6)
         for i=1,6 do net.WriteInt(d[i] or 0,3) end
-        s.drum=table.concat(d,',')
     end
     net.Send(s.p)
 end
@@ -82,6 +81,7 @@ local function denied(s,reason)
     return false
 end
 function S.Use(s,id,t,target)
+    S.AuditDrum(s)
     if BZ.Suppressed and BZ.Suppressed(s.p) then return false end
     local f=S.Forms[s.form]
     if not f.cooldown[id] or not S.active[id] then return false end

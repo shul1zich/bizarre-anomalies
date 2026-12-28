@@ -70,6 +70,24 @@ function S.Count(drum)
     return n
 end
 
+if CLIENT then
+    -- The HUD packet carries exactly the same chamber order the server
+    -- fired. Do not let a predicted spin mutate the HUD table, or wait
+    -- for a possibly stale NWString after HG restores a weapon.
+    function S.ReceiveDrum(class,d)
+        local p=LocalPlayer()
+        if not IsValid(p) then return end
+        local w=p:GetWeapon(class)
+        if not IsValid(w) or w:GetOwner()~=p or not w.SetDrum then return end
+        local copy={}
+        for i=1,#d do copy[i]=d[i] end
+        w:SetDrum(copy)
+        local n=S.Count(copy)
+        w:SetClip1(n)
+        w.drawBullet=n>0
+    end
+end
+
 -- Bit zero follows Drum[1], the next chamber to be fired. The Z-City
 -- revolver treats a full manual spin (6 % 6) as one step too.
 function S.Charged(mask,i)

@@ -73,11 +73,13 @@ local function lane(q,first,last,filter)
 end
 function D.Collect(q)
     local set={}
+    local used=0
+    if D.Furniture(q.barrier) then set[q.barrier]=true; used=1 end
     local function valid(e)
-        return e~=q.barrier and not set[e] and D.Furniture(e)
+        return not set[e] and D.Furniture(e)
     end
     q.propFrom=math.max(0,(q.far-q.radius)/q.length)
-    for i=1,limit+1 do
+    for i=1+used,limit+1 do
         local e=lane(q,q.propFrom,1,valid)
         if not e then q.props=set; return true end
         if i>limit then return false end
@@ -137,6 +139,7 @@ function D.PairCheck(q,t)
     local first=q.propFrom
     if q.k<first-.06 and not exemptions[q.p] then return end
     local set={}
+    if q.k<=first and D.Furniture(q.barrier) then set[q.barrier]=true end
     retain(q,set)
     local n=0
     for _ in pairs(set) do n=n+1 end

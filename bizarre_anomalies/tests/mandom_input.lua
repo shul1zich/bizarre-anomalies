@@ -19,10 +19,14 @@ concommand={Add=function(n,f) commands[n]=f end}; util={PrecacheSound=noop}
 BZ={};
 dofile('tests/fixtures/locale.lua')
  dofile('lua/bizarre/sh_mandom.lua'); dofile('lua/bizarre/cl_mandom.lua')
-local id='BZ.Mandom.Input'; local function poll() t[id]() end
+local frame,edge=0,false
+function FrameNumber() return frame end
+input.WasKeyPressed=function(k) return edge and k==KEY_J end
+local id='BZ.Mandom.Input'
+local function poll() h.Think[id](); frame=frame+1; edge=false end
 local function tap() held=true; poll(); held=false; poll() end
 local function event(e,k) h[e][id](p,k) end
-assert(not t[id]); r.bz_mandom_owner(); assert(t[id])
+assert(not t[id]); r.bz_mandom_owner(); assert(h.Think[id] and not t[id])
 -- READY false and dead do not block a request; no NW/alive methods needed.
 tap(); assert(sent==1)
 held=true; event('PlayerButtonDown',KEY_J); poll(); poll(); assert(sent==2)
@@ -41,7 +45,22 @@ predicted=false; event('PlayerButtonDown',KEY_J); assert(sent==4); predicted=tru
 event('PlayerButtonDown',KEY_J); event('PlayerButtonUp',KEY_J); assert(sent==5)
 cv.bz_mandom_key.n=0; poll(); tap(); assert(sent==5)
 cv.bz_mandom_key.n=KEY_J; poll(); tap(); assert(sent==6)
-grant=false; r.bz_mandom_owner(); assert(not t[id] and not h.PlayerButtonDown[id] and not h.PlayerButtonUp[id] and not h.PostRenderVGUI['BZ.Mandom.HUD'])
+-- Remap + press before the next poll. Fast tap with both hooks consumed.
+cv.bz_mandom_key.n=0; poll(); cv.bz_mandom_key.n=KEY_J
+held=true; edge=true; event('PlayerButtonDown',KEY_J); poll(); assert(sent==7)
+for i=1,20 do poll() end; assert(sent==7)
+-- Release and re-press before the next sample, with a stale down latch.
+edge=true; event('PlayerButtonDown',KEY_J); poll(); assert(sent==8)
+held=false; poll(); edge=true; poll(); assert(sent==9)
+chatOpen=true; held=true; edge=true; poll(); chatOpen=false; poll(); assert(sent==9)
+held=false; poll(); tap(); assert(sent==10)
+-- Mouse remap and the opposite order of the raw and predicted callbacks.
+MOUSE_FIRST=107; MOUSE_LAST=113; cv.bz_mandom_key.n=110
+input.IsMouseDown=function(k) return k==110 and held end
+input.WasMousePressed=function(k) return k==110 and edge end
+held=true; edge=true; h.Think[id](); event('PlayerButtonDown',110); poll(); assert(sent==11)
+held=false; poll()
+grant=false; r.bz_mandom_owner(); assert(not h.Think[id] and not t[id] and not h.PlayerButtonDown[id] and not h.PlayerButtonUp[id] and not h.PostRenderVGUI['BZ.Mandom.HUD'])
 -- Server: same owner, timing, and diagnostics gate for network and console.
 net.Start=noop; net.WriteBool=noop; net.Send=noop; util.AddNetworkString=noop; resource=nil
 function ErrorNoHalt(e) error(e) end
@@ -83,17 +102,29 @@ assert(not BZ.Mandom.Apply(p) and not BZ.Mandom.Has(p))
 BZ.TimeStop=nil
 r.bz_mandom_request(0,p); commands.bz_mandom_status(p); assert(#lines==0)
 assert(BZ.Mandom.Apply(p)); r.bz_mandom_request(0,p); commands.bz_mandom_status(p); assert(lines[#lines]:find('last rejection=history',1,true))
--- Same throttle for console bind; diagnostic stays on original rejection.
+-- The console bind uses the same eligibility checks.
 commands.bz_mandom(p); commands.bz_mandom_status(p); assert(lines[#lines]:find('last rejection=history',1,true))
 -- The real activation function accepts valid recorded history even if the
 -- networked ready flag is deliberately stale. No player snapshots are restored
 -- in this mock; we exercise transaction start and cleanup, not Source physics.
 for i=1,69 do now=10+i/10; t['BZ.Mandom.Record']() end
 assert(starts==0 and not fields[13])
+-- A press 50ms early must not lock out the first valid activation.
+now=16.95; r.bz_mandom_request(0,p); assert(starts==0)
 now=17; p.nw['BZ.Mandom.Ready']=false; r.bz_mandom_request(0,p)
 assert(t['BZ.Mandom.Play'] and BZ.Mandom.IsProtected(p) and p.nw['BZ.Mandom.Cooldown']==37)
 assert(starts==1 and fields[3][1]==1 and fields[7][1]==71)
 assert(#fields[13]==71 and #fields[16]==71 and #fields[8]==1+71*6)
 for i,ms in ipairs(fields[13]) do assert(ms==(i-1)*100 and fields[16][i]==42) end
-assert(p.frozen and p.god); assert(BZ.Mandom.Remove(p)); assert(not t['BZ.Mandom.Record'] and not t['BZ.Mandom.Play'] and not p.frozen and not p.god); r.bz_mandom_request(0,p)
+assert(p.frozen and p.god)
+commands.bz_mandom(p); assert(starts==1)
+-- Roll back the mocked play stage. Keep the real cooldown and re-record.
+BZ.Mandom.Suppress(p)
+assert(not t['BZ.Mandom.Play'] and not p.frozen and not p.god)
+for i=1,199 do now=17+i/10; t['BZ.Mandom.Record']() end
+now=36.95; commands.bz_mandom(p); commands.bz_mandom_status(p)
+assert(starts==1 and lines[#lines]:find('last rejection=cooldown',1,true))
+now=37; r.bz_mandom_request(0,p)
+assert(starts==2 and t['BZ.Mandom.Play'] and p.nw['BZ.Mandom.Cooldown']==57)
+assert(BZ.Mandom.Remove(p)); assert(not t['BZ.Mandom.Record'] and not t['BZ.Mandom.Play'] and not p.frozen and not p.god); r.bz_mandom_request(0,p)
 print('MANDOM input / shared server gateway tests OK')

@@ -1,6 +1,10 @@
-# Bizarre Anomalies v0.22.0 — BLOOD RAGE & DIVER DOWN
+# Bizarre Anomalies v0.22.1 — Multiplayer hotfix
 
 Bizarre Anomalies is a multiplayer addon for **Garry’s Mod with Z-City**. Stop time, fight for control of another player's mind in a series of skill checks, or send a double ahead while you slip away. The powers interact with Z-City’s weapons, injuries and ragdolls. This build includes both forms of SCHULTZ, TIME STOP, PARALLEL PARADOX and the server-wide Door Paradox event.
+
+**v0.22.1** · Press **J** once when MANDOM is ready. Holding the key won’t queue another rewind. This update also fixes how observers see OFF AXIS, improves DIVER DOWN on glass, fences and upper floors, and keeps both SCHULTZ revolvers in sync with their HUD.
+
+**v0.22.1** · Для MANDOM нажмите **J** один раз после готовности. Удержание не ставит повтор в очередь. Исправлены отображение OFF AXIS у наблюдателей, проверка окон и перекрытий DIVER DOWN и синхронизация барабанов обеих форм SCHULTZ. Обновите сервер и клиенты вместе.
 
 **[DIVER DOWN](DIVER_DOWN.md)** · Walk into a wall to slip through. Back up or turn around to return. Double-tap **crouch** within 0.3 seconds to sink through one floor. Press **jump** before you emerge to return upstairs. Each crossing takes about four seconds. Watch the drop indicator before stepping out of an upper floor. You can fall all the way to the street and take normal fall damage.
 

@@ -65,6 +65,11 @@ before=function(w,b)
     if b.AmmoType~=C.sixAmmo then return end
     local x=pending[w]
     if not x or not x.s or b.Attacker~=x.s.p then return end
+    -- Z-City sh_luabullets handles a scalar only AFTER EntityFireBullets.
+    -- OOSD inspects components earlier. Convert the final cone (including
+    -- homigrad_base's x3) once, before any observer, also on continuations.
+    local spread=b.Spread
+    if type(spread)=='number' then b.Spread=Vector(spread,spread,0) end
     b.DontUsePhysBullets=true
     if x.info==b then return end
     -- A new segment created after the fall has no Inflictor by default.

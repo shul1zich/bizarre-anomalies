@@ -110,6 +110,9 @@ function S.FireSix(s,pose)
     local ok,err=native(w,pose.profile)
     if IsValid(w) and x.info and w.bullet==x.info then w.bullet=x.previous end
     if not ok then
+        -- Never repeat a failed native dispatch from the same held attack.
+        -- A confirmed trace still pays the full cost below.
+        s.releaseSix=true
         if IsValid(p) then p:LagCompensation(false) end
         ErrorNoHalt('[SCHULTZ] native B32 '..tostring(err)..'\n')
     end
@@ -126,12 +129,10 @@ function S.FireSix(s,pose)
         return S.Reject(s,'no native B32 dispatch')
     end
     for i=1,6 do w.Drum[i]=-1 end
-    w:SetClip1(0)
-    w:SetNWInt('Clip1',0)
+    S.CommitDrum(w)
     w.shooanim=w.ShootAnimMul
     s.six=false
     s.cd.six=CurTime()+S.Forms[s.form].cooldown.six
-    w:SendDrum()
     S.Sync(s)
     net.Start('bz_schultz_six')
     net.WriteEntity(w)

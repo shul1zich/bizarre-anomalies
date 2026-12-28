@@ -194,6 +194,33 @@ check(not S.Apply(p) and not R.Apply(p),'PARALLEL PARADOX excludes both Schultz 
 BZ.Paradox=nil
 check(S.Apply(f) and R.Apply(p) and R.Apply(b),'both forms and multiple owners')
 local s=R.owners[p]
+do
+    local h=R.owners[b]
+    local g=h.gun
+    g.Drum={1,0,-1,1,-1}
+    S.AuditDrum(h)
+    check(h.drum=='1,0,-1,1,-1' and g:Clip1()==2,'owner II private drum')
+    for i=1,40 do
+        b.FakeRagdoll=setmetatable({valid=true,IsRagdoll=yes,IsPlayer=no},{__index=b})
+        g.reload=CurTime()+1; g:SetClip1(0); g:SetNWInt('Clip1',5)
+        step(.02)
+        b.FakeRagdoll=nil; g.reload=nil
+        g.drawBullet=false;g:SetClip1(5)
+        step(.02)
+        check(g:Clip1()==2 and g:GetNWInt('Clip1')==2 and g.drawBullet and h.drum=='1,0,-1,1,-1','fake/getup II '..i)
+    end
+    h.mask=9; h.special=2
+    g:Remove()
+    R.Sync(h)
+    step(.02)
+    check(h.gun~=g and h.gun:Clip1()==2 and h.drum=='1,0,-1,1,-1' and h.mask==9,'rebind II preserves paid rounds')
+    g=h.gun
+    g.Drum={0,0,0,0,0}
+    step(.02)
+    check(g:Clip1()==0 and h.mask==0 and not g.drawBullet,'external unload II')
+    g:InsertAmmo()
+    check(g:Clip1()==5 and s.gun:Clip1()==5,'independent II reload')
+end
 local w=s.gun
 if t.nativeCreate then
     -- Exercise the extracted Z-City CreateBullet + Think loop. Only the map
