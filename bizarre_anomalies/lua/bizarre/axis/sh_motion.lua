@@ -55,7 +55,7 @@ function A.Restore(s,duck)
         p:SetCurrentViewOffset(p:Crouching() and s.lowEye or s.eye)
         if s.floor then ground(s,nil) end
     end
-    s.facing=nil; s.poseAt=nil; s.moving=nil; s.running=nil; s.seqSpeed=nil
+    s.facing=nil; s.poseAt=nil; s.moving=nil; s.gait=nil; s.seqSpeed=nil; s.recent=nil
     s.hull=nil; s.duck=nil; s.floor=nil; s.bounds=nil; s.minimum=nil; s.maximum=nil; s.wasGround=nil
 end
 -- Emergency exit and forced removals must not stand a world-Z hull through
@@ -125,14 +125,7 @@ local function acceleration(s,mv,n,v,on,dt)
     local forward=A.Flat(mv:GetMoveAngles():Forward(),n)
     local side=forward:Cross(n)
     local limit=math.max(0,math.min(mv:GetMaxSpeed(),mv:GetMaxClientSpeed()))
-    local fw,sw=mv:GetForwardSpeed(),mv:GetSideSpeed()
-    local wish=A.Limit(forward*fw+side*sw,limit)
-    -- HG produces inertia in world yaw. At +/-90 pitch the yaw basis
-    -- reverses even for a held W. Keep its scalar limits and debuffs.
     local u,w=buttons(mv)
-    if (u~=0 or w~=0) and n.z<.99999 then
-        wish=(forward*u+side*w):GetNormalized()*wish:Length()
-    end
     -- SetupMove already accounts for inertia, wounds, fatigue, sprint and load.
     local tangent=A.Plane(v,n)
     if on then
@@ -142,24 +135,35 @@ local function acceleration(s,mv,n,v,on,dt)
             local push=n*s.p:GetJumpPower()
             mv:SetFinalJumpVelocity(push)
             s.detach=CurTime()+A.jumpLock
+            s.arc=nil
             return tangent+push,false
+        end
+        local fw,sw=mv:GetForwardSpeed(),mv:GetSideSpeed()
+        local wish=A.Limit(forward*fw+side*sw,limit)
+        -- HG produces inertia in world yaw. At +/-90 pitch the yaw basis
+        -- reverses even for a held W. Keep its scalar limits and debuffs.
+        if (u~=0 or w~=0) and n.z<.99999 then
+            wish=(forward*u+side*w):GetNormalized()*wish:Length()
         end
         local accel=math.max(limit,tangent:Length(),80)*(wish:LengthSqr()>.01 and 12 or 16)
         tangent=tangent+A.Limit(wish-tangent,dt*accel)
         if tangent:LengthSqr()<.01 then tangent=vector_origin end
         return tangent,true
     end
-    -- HG seeds airborne inertia from world XY velocity. On a wall this
-    -- includes gravity itself. Do not feed a free fall back into strafing.
-    if wish:LengthSqr()>.1 and (u~=0 or w~=0) then
+    -- HG limits air input and seeds it from world XY. It is not a new
+    -- target velocity. Like Source AirAccelerate, add only the missing
+    -- projection along actual input. Never rescale existing momentum.
+    if limit>0 and (u~=0 or w~=0) then
+        local dir=(forward*u+side*w):GetNormalized()
         local air=math.min(limit,s.p:GetRunSpeed())
-        tangent=tangent+A.Limit(A.Limit(wish,air)-tangent,dt*air*1.6)
+        local add=math.min(30,air)-tangent:Dot(dir)
+        if add>0 then tangent=tangent+dir*math.min(add,dt*air*1.6) end
     end
     return tangent+n*math.max(-3500,v:Dot(n)-A.Gravity(s.p)*dt),false
 end
 function A.Forget(s)
     s.previous=nil; s.detach=nil; s.retry=nil; s.stride=nil; s.floor=nil
-    s.history=nil; s.reason=nil; s.depart=nil; s.untilTurn=nil; s.verify=nil
+    s.history=nil; s.arc=nil; s.reason=nil; s.depart=nil; s.untilTurn=nil; s.verify=nil
 end
 local function start(s,r)
     s.turn=r; s.reason=nil; s.retry=nil
@@ -176,7 +180,7 @@ local function interrupt(s,mv,n,reason)
     -- A blocked next swept box doesn't imply the current hull is trapped.
     -- Keep the last simulated pose and let the next Move find support.
     if r and not r.free and A.Fits(s,mv:GetOrigin(),n,r.duck) then
-        s.up=n; s.turn=nil; s.retry=CurTime()+.1; s.reason=reason
+        s.up=n; s.turn=nil; s.arc=nil; s.retry=CurTime()+.1; s.reason=reason
         A.Hull(s,n,r.duck)
         ground(s,nil)
         if SERVER then
@@ -224,7 +228,7 @@ end
 local function transfer(s,mv,t,dt)
     local r=s.turn
     if SERVER and r.anchor and not A.Stable(r.anchor) then
-        s.up=A.Up(s,t-dt); s.turn=nil; s.reason='lost support'
+        s.up=A.Up(s,t-dt); s.turn=nil; s.arc=nil; s.reason='lost support'
         ground(s,nil)
         A.Record(s,s.reason)
         A.Sync(s)
@@ -237,6 +241,11 @@ local function transfer(s,mv,t,dt)
         return
     end
     local before=A.Up(s,t-dt)
+    -- Source exposes CurTime as a float. A tick-aligned arc must not
+    -- acquire an idle tick at its end due to accumulated rounding.
+    local tolerance=math.min(dt*.2,math.max(dt*.0001,t*1.2e-7))
+    local done=t+tolerance>=r.start+r.duration
+    if done and t<r.start+r.duration then t=r.start+r.duration end
     local n=A.Up(s,t)
     local e,c=A.Box(s,before,r.duck)
     local f,d=A.Box(s,n,r.duck)
@@ -262,7 +271,6 @@ local function transfer(s,mv,t,dt)
         if s.turn==r and not s.removed then interrupt(s,mv,before,'sweep obstructed') end
         return
     end
-    local done=t>=r.start+r.duration
     local base=r.base
     if done and not r.free then
         local at,ent=support(s,nextPos,n,f,2)
@@ -283,7 +291,9 @@ local function transfer(s,mv,t,dt)
             A.Forget(s); s.active=false
             if SERVER then A.Sync(s) else A.ClearView(s) end
         else
+            s.detach=nil
             s.previous=r.reverse and r.to or r.from
+            s.arc=r.plane and not r.reverse and r or nil
             s.depart=r.reverse and -r.forward or r.exit; s.untilTurn=t+.12
             -- Spectators already know the end normal and time. No second
             -- packet per facet. The next state change resynchronises them.
@@ -301,7 +311,10 @@ local function walk(s,mv,t,dt,fromEdge)
     local v=mv:GetVelocity()
     local detached=t<(s.detach or 0)
     local at,base,blocked
-    if not detached and v:Dot(n)<=1 then at,base,blocked=support(s,x,n,e,2) end
+    -- Once airborne, the two-unit walking probe must not snap us back
+    -- before the swept hull lands. slide leaves a .04 unit contact gap.
+    local reach=s.detach and .08 or 2
+    if not detached and v:Dot(n)<=1 then at,base,blocked=support(s,x,n,e,reach) end
     if blocked then
         -- A closing door or moving solid may invalidate the current hull.
         -- Try ducking in place before the normal safe release path.
@@ -310,7 +323,7 @@ local function walk(s,mv,t,dt,fromEdge)
         A.Hull(s,n,duck)
         e,c=A.Box(s,n,duck)
         x=pos+c
-        at,base=support(s,x,n,e,2)
+        at,base=support(s,x,n,e,reach)
     end
     local was=s.floor
     local on
@@ -337,8 +350,11 @@ local function walk(s,mv,t,dt,fromEdge)
         return
     end
     local feet,ent
-    if (on or v:Dot(n)<=1) and not detached then feet,ent=support(s,x,n,e,on and s.p:GetStepSize()+1 or 1.5) end
+    if (on or v:Dot(n)<=1) and t>=(s.detach or 0) then
+        feet,ent=support(s,x,n,e,on and s.p:GetStepSize()+1 or math.min(1.5,reach))
+    end
     if feet then
+        s.detach=nil
         x=feet
         v=A.Plane(v,n)
     end
@@ -359,9 +375,9 @@ local function predict(s,t,dt)
     local i=tick%96
     local h=history[i]
     if h and h[1]==tick then
-        s.up,s.turn,s.previous,s.depart,s.untilTurn,s.detach,s.retry,s.duck=unpack(h,2,9)
+        s.up,s.turn,s.previous,s.depart,s.untilTurn,s.detach,s.retry,s.duck,s.arc=unpack(h,2,10)
     else
-        history[i]={tick,s.up,s.turn,s.previous,s.depart,s.untilTurn,s.detach,s.retry,s.duck}
+        history[i]={tick,s.up,s.turn,s.previous,s.depart,s.untilTurn,s.detach,s.retry,s.duck,s.arc}
     end
 end
 function A.Move(p,mv)

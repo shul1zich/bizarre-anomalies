@@ -86,7 +86,7 @@ local function readTurn()
     local r=A.Turn(from,to,axis,net.ReadFloat())
     r.axis=axis; r.duration=net.ReadFloat()
     r.free=net.ReadBool(); r.duck=net.ReadBool()
-    r.outer=net.ReadBool(); r.catch=net.ReadBool()
+    r.outer=net.ReadBool(); r.catch=net.ReadBool(); r.curve=net.ReadBool()
     r.reverse=net.ReadBool()
     if net.ReadBool() then r.hold=net.ReadFloat() end
     if net.ReadBool() then
@@ -95,7 +95,8 @@ local function readTurn()
         if r.outer then r.edge=vec(); r.forward=A.Flat(r.to,r.from)
         elseif not r.catch then
             r.forward=vec(); r.height=net.ReadFloat(); r.radius=net.ReadFloat()
-            r.curve=r.from:Dot(r.to)>.90
+            local depth=net.ReadFloat()
+            if r.angle<=32 then r.plane=r.origin-r.from*depth end
         end
     end
     return r
@@ -132,6 +133,20 @@ net.Receive('bz_axis_state',function()
     local r=readTurn()
     s.verify=nil
     if p==LocalPlayer() and active and s.active and not paused and not s.paused and not full and predicted(s,r) then return end
+    if p~=LocalPlayer() then
+        -- Source interpolates observer positions. Retain a short sequence
+        -- of rotations for the same time window, without moving the player.
+        if active and not full and not paused and not s.paused and r and previous
+            and not r.hold and not r.reverse and not previous.hold and not previous.reverse
+            and not r.free and not r.catch and not previous.free and not previous.catch
+            and r.angle<=32 and previous.angle<=32 and r.start>previous.start
+            and previous.to:Dot(r.from)>.9999 then
+            local recent=s.recent or {}
+            if #recent>=6 then table.remove(recent,1) end
+            recent[#recent+1]=previous
+            s.recent=recent
+        else s.recent=nil end
+    end
     -- Do not replay a rejected path over a fresh server correction.
     A.Forget(s)
     s.active=active; s.paused=paused or nil; s.duck=duck

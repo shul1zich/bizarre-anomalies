@@ -14,7 +14,15 @@ local function pt(i,j) return {x=x+i*k,y=y+j*k} end
 local function layout()
     k=math.Clamp(math.min(ScrH()/1020,ScrW()/1550),.78,1.8)
     x=math.floor(28*k)
-    y=math.floor(ScrH()*.78-125*k)
+    -- Z-City places zChatbox at 67% of screen height. Respect an
+    -- earlier top edge on a scaled layout, with room for debug text.
+    local top=ScrH()*.67
+    local panel=hg and hg.chat
+    if IsValid(panel) and panel.GetPos then
+        local _,cy=panel:GetPos()
+        if cy and cy>0 then top=math.min(top,cy) end
+    end
+    y=math.max(22,math.floor(top-148*k))
     for i,size in ipairs({14,19,32,17}) do
         surface.CreateFont(fonts[i],{font='Roboto',size=math.Round(k*size),weight=i==3 and 550 or 730,extended=true})
     end

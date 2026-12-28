@@ -36,11 +36,14 @@ function A.Step(s,mv,dt)
         return
     end
     local n=A.Up(s,CurTime())
-    local speed=A.Plane(mv:GetVelocity(),n):Length()
+    local v=A.Plane(mv:GetVelocity(),n)
+    local speed=v:Length()
     if speed<8 then s.stride=nil; return end
-    local sprint=mv:KeyDown(IN_SPEED)
-    local length=s.duck and 43 or sprint and 105 or 70
-    s.stride=(s.stride or length*.55)+speed*dt
+    local gait=A.Gait(s,speed,s.duck,mv)
+    local length=s.duck and 43 or gait=='run' and 105 or 70
+    if s.stride and s.stepLength~=length then s.stride=s.stride*length/(s.stepLength or length) end
+    s.stepLength=length
+    s.stride=(s.stride or length*.55)+A.StrideSpeed(s,v,n,speed)*dt
     if s.stride<length or (p.lastStepTime or 0)>CurTime() then return end
     local pos=mv:GetOrigin()
     local tr=util.TraceLine({start=pos+n*5,endpos=pos-n*7,filter=p,mask=MASK_PLAYERSOLID})

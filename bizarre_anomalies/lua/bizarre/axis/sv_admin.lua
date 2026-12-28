@@ -50,3 +50,62 @@ concommand.Add('bz_axis_debug',function(p,_,args)
     end
     report(p,'OFF AXIS debug='..tostring(s.debug)..' lastStop='..(s.lastStop or '-'))
 end)
+
+-- Read-only server diagnostic. Exercise the same shot mask as HG physical
+-- bullets, including cover. Never deal damage or move/rewind the subject.
+local function hitGroup(body,i,bone)
+    local g=body.GetHitBoxHitGroup and body:GetHitBoxHitGroup(i,0)
+    if g and g~=HITGROUP_GENERIC then return g end
+    return hg.bonetohitgroup and hg.bonetohitgroup[body:GetBoneName(bone)]
+end
+local function probe(body,pos,dirs,want,hull)
+    local result='miss'
+    for _,d in ipairs(dirs) do
+        local q={start=pos+d*48,endpos=pos,mask=MASK_SHOT}
+        local tr
+        if hull then
+            q.mins=Vector(-3,-3,-3); q.maxs=-q.mins; q.mask=MASK_SHOT_HULL
+            tr=util.TraceHull(q)
+        else tr=util.TraceLine(q) end
+        if tr.StartSolid then
+            if result=='miss' then result='solid' end
+        elseif tr.Entity==body then
+            if hull or tr.HitGroup==want then return 'hit' end
+            if body:IsRagdoll() and tr.PhysicsBone then
+                local b=body:TranslatePhysBoneToBone(tr.PhysicsBone)
+                if b and b>=0 and hg.bonetohitgroup and hg.bonetohitgroup[body:GetBoneName(b)]==want then return 'hit' end
+            end
+            result='group-'..tostring(tr.HitGroup)
+        elseif tr.Hit and result=='miss' then result='blocked' end
+    end
+    return result
+end
+bind('probe',function(p,s)
+    local body=BZ.Body(p)
+    local n=s and s.active and A.Up(s,CurTime()) or vector_up
+    local f=A.Flat(p:EyeAngles():Forward(),n)
+    local right=f:Cross(n)
+    local dirs={f,-f,right,-right}
+    local groups={HITGROUP_HEAD,HITGROUP_CHEST,HITGROUP_STOMACH,HITGROUP_LEFTARM,HITGROUP_RIGHTARM,HITGROUP_LEFTLEG,HITGROUP_RIGHTLEG}
+    local names={'head','chest','abdomen','leftArm','rightArm','leftLeg','rightLeg'}
+    local centers={}
+    for i=0,(body:GetHitBoxCount(0) or 0)-1 do
+        local bone=body:GetHitBoxBone(i,0)
+        if bone and bone>=0 then
+            local g=hitGroup(body,i,bone)
+            if g and not centers[g] then
+                local mat=body:GetBoneMatrix(bone)
+                local a,b=body:GetHitBoxBounds(i,0)
+                if mat and a and b then centers[g]=LocalToWorld((a+b)*.5,angle_zero,mat:GetTranslation(),mat:GetAngles()) end
+            end
+        end
+    end
+    local log={body==p and 'player' or 'ragdoll',skeleton(p,n)}
+    for i,g in ipairs(groups) do
+        local pos=centers[g]
+        log[#log+1]=names[i]..'='..(pos and probe(body,pos,dirs,g) or 'n/a')
+    end
+    local chest=centers[HITGROUP_CHEST]
+    log[#log+1]='hull='..(chest and probe(body,chest,dirs,nil,true) or 'n/a')
+    return table.concat(log,' ')
+end)

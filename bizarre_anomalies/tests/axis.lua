@@ -63,7 +63,7 @@ local function cv() return {GetFloat=function() return 600 end,GetInt=function()
 GetConVar=cv; CreateClientConVar=cv
 engine={TickInterval=function() return dt end}
 local world={valid=true}
-IN_SPEED=512;KEY_H=18;KEY_O=25;KEY_LAST=159
+IN_SPEED=512;IN_WALK=1024;KEY_H=18;KEY_O=25;KEY_LAST=159
 game={GetWorld=function() return world end}
 physenv={GetGravity=function() return -Z*600 end}
 hg={GetUpPos=function() return 123 end}
@@ -112,7 +112,10 @@ local P={IsPlayer=yes,InVehicle=no,IsFrozen=no,GetGravity=function() return 1 en
     GetWalkSpeed=function() return 130 end,GetMaxSpeed=function() return 175 end,GetRunSpeed=function() return 230 end,
     SetGroundEntity=noop,GetJumpPower=function() return 200 end,GetStepSize=function() return 18 end,EmitSound=noop,
     SetCollisionBounds=noop,SetPoseParameter=noop,SetPlaybackRate=noop,IsBot=no}
-function P:KeyDown() return false end
+function P:KeyDown(k) return self.keys and self.keys[k] or false end
+function P:GetNW2Var() return self.forced end
+function P:GetNWString(k,d) return self.custom or d end
+function hg.KeyDown(p,k) return p.keydown and p.keydown[k] end
 function P:Alive() return self.live end
 function P:GetHull() return self.lo,self.hi end
 function P:GetHullDuck() return self.dl,self.dh end
@@ -226,6 +229,7 @@ local function loop(label,key,speed,faces,sign)
     intent(p);check(s.active and not s.turn)
     moving(key,speed)
     local angle,prev,count,peak=0,Z,0,0
+    local samples,sum,sum2,travel,travel2=0,0,0,0,0
     for i=1,math.ceil(1400/speed/dt) do
         local lastCount=traces
         local old=p.pos
@@ -233,6 +237,13 @@ local function loop(label,key,speed,faces,sign)
         peak=math.max(peak,traces-lastCount)
         local n=A.Up(s,now)
         local delta=math.deg(math.atan2(sign*prev:Cross(n).y,prev:Dot(n)))
+        if label=='tube 66 24' and i>32 then
+            local d=p.pos:Distance(old)
+            samples=samples+1
+            sum=sum+delta;sum2=sum2+delta*delta
+            travel=travel+d;travel2=travel2+d*d
+            assert(math.abs(p.vel:Length()-speed)<.01,'momentum lost in continuous arc')
+        end
         if not s.active or delta<-.02 or delta>32 or p.vel:Length()>speed+.01 or old:Distance(p.pos)>26 then
             error(('%s tick %d speed %.2f angle %.1f progress %.1f step %.1f reason %s'):format(
                 label,i,p.vel:Length(),delta,angle,old:Distance(p.pos),s.reason or '-'))
@@ -241,6 +252,10 @@ local function loop(label,key,speed,faces,sign)
         angle=angle+delta;prev=n
     end
     check(count>0,label..' unfinished at '..angle..' transitions '..tostring(s.transitions)..' reason '..tostring(s.reason))
+    if label=='tube 66 24' then
+        check(samples>150 and sum2/samples-(sum/samples)^2<.2^2,'uneven angular speed')
+        check(travel2/samples-(travel/samples)^2<.2^2,'uneven distance between steps')
+    end
     check(peak<=32 and (traces-log)/count<10,label..' trace budget '..peak..' / '..(traces-log)/count)
     check(s.transitions>=faces*.50 and p:OnGround() and p.vel:Length()>speed*.8,label..' contact '..s.transitions..' '..p.vel:Length()..' '..tostring(p:OnGround()))
     check(A.Fits(s,p.pos,A.Up(s,now),false),label..' hull')
@@ -330,7 +345,13 @@ function P:SetRenderAngles(a) self.render=a end
 p.aim=Z
 check(run('CalcMainActivity',p,zero)==ACT_MP_STAND_IDLE)
 check(run('CalcMainActivity',p,Z*95)==ACT_MP_WALK and close(pose.move_x,1),'wall walk pose')
-check(run('CalcMainActivity',p,Z*190)==ACT_MP_RUN and p.render:Up():Dot(-X)>.99)
+check(run('CalcMainActivity',p,Z*190)==ACT_MP_WALK and p.render:Up():Dot(-X)>.99,'ordinary vertical walk')
+check(run('TranslateActivity',p,ACT_MP_RUN)==ACT_MP_WALK,'native false run')
+check(run('TranslateActivity',p,ACT_MP_STAND_IDLE)==ACT_MP_WALK,'native vertical idle')
+check(run('TranslateActivity',p,ACT_MP_WALK)==nil,'unchanged walk translation')
+p.keys={[IN_SPEED]=true,[IN_FORWARD]=true}
+check(run('CalcMainActivity',p,Z*190)==ACT_MP_RUN,'real sprint')
+check(run('TranslateActivity',p,ACT_MP_WALK)==ACT_MP_RUN,'native sprint translation')
 run('UpdateAnimation',p,Z*190,160)
 check(close(p.playback,190/160),'wall run cycle')
 p.vel=Z*190
@@ -340,6 +361,26 @@ p.vel=zero
 check(run('CalcMainActivity',p,Z*136)==ACT_MP_RUN,'run hysteresis')
 check(run('CalcMainActivity',p,Z*125)==ACT_MP_WALK,'stop running')
 check(run('CalcMainActivity',p,Z*136)==ACT_MP_WALK,'walk hysteresis')
+p.keys={[IN_WALK]=true,[IN_FORWARD]=true}
+check(run('CalcMainActivity',p,Z*60)==ACT_MP_WALK and s.gait=='slow','slow walk')
+run('UpdateAnimation',p,Z*60,120)
+check(close(p.playback,.5),'slow walk playback')
+do
+    local bend=A.Turn(Z,-X,X,now)
+    bend.curve=true;bend.angle=15;bend.duration=.2
+    local st={turn=bend,hi=V(10,10,72)}
+    check(close(A.StrideSpeed(st,X*150,Z,150),150+36*math.rad(15)/.2),'inside stride')
+    bend.hold=now
+    check(A.StrideSpeed(st,zero,Z,0)==0,'steps while stopped on arc')
+end
+p.keys={[IN_SPEED]=true,[IN_BACK]=true}
+check(run('CalcMainActivity',p,-Z*190)==ACT_MP_WALK,'backwards sprint')
+p.keys=nil;p.custom='hg_gesture'
+check(not run('CalcMainActivity',p,Z*170) and not run('UpdateAnimation',p,Z*170,130),'HG custom sequence')
+p.custom=nil;p.forced=62
+check(not run('CalcMainActivity',p,Z*170),'native forced sequence')
+check(run('TranslateActivity',p,ACT_MP_RUN)==nil,'forced translation')
+p.forced=nil
 check(close(p.hi.x,0) and close(p.lo.x,-72) and close(p.eye.x,-64))
 mv.face=Z;mv.forward=120
 local z0=p.pos.z
@@ -353,6 +394,7 @@ check(not p:Crouching())
 mv[IN_JUMP]=true;tick(p);mv[IN_JUMP]=false
 check(not p:OnGround() and mv.jump.x==-200 and p.vel.x<0)
 check(run('CalcMainActivity',p,p.vel)==ACT_MP_JUMP)
+check(run('TranslateActivity',p,ACT_MP_RUN)==ACT_MP_JUMP,'jump translation')
 local takeoff=p.vel.z
 mv.speed=600;mv.forward=600;tick(p)
 check(close(takeoff,p.vel.z),'world XY inertia accelerated the falling player')
@@ -367,9 +409,13 @@ local momentum=p.vel.y;moving()
 mv[IN_JUMP]=true;tick(p);mv[IN_JUMP]=false
 local oldsteps=s.steps
 check(not p:OnGround() and p.vel.y>99 and p.vel.x<0 and close(p.vel.y,momentum))
-moving()
+-- Z-City can reduce the command limit mid-jump even with W held.
+moving(IN_FORWARD,20)
 for i=1,12 do tick(p) end
+check(close(p.vel.y,momentum),'air command slowed an existing jump')
+moving()
 check(not p:OnGround() and s.steps==oldsteps,'step in midair')
+check(close(p.vel.y,momentum),'wall jump lost momentum')
 for i=1,44 do tick(p) end
 intent(p);check(s.turn and s.turn.free);finish(p)
 check(not s.active and p.vel.z<0 and A.Fits(s,p.pos,Z,false),'reset did not fall')
@@ -382,6 +428,32 @@ mv[IN_JUMP]=true;tick(p);mv[IN_JUMP]=false
 for _=1,65 do tick(p) end
 check(s.active and s.up.x>.999 and p:OnGround() and close(p.pos.x,-47.75),'wall catch')
 A.Remove(p)
+-- No input, strafe, or held W with a lower cap. No early ground snap.
+do
+    for _,n in ipairs({Z,-X,-Z,(X+Z):GetNormalized()}) do
+        local walker=spawn()
+        room();A.Apply(walker);intent(walker)
+        local st=A.owners[walker]
+        planes={{n,0}}
+        walker.pos=n*.25;walker.vel=Y*150;walker.aim=Y
+        st.up=n;st.turn=nil;mv.face=Y
+        moving(IN_FORWARD,30)
+        mv[IN_JUMP]=true;tick(walker);mv[IN_JUMP]=false
+        check(close(walker.vel:Dot(n),200) and close(walker.vel.y,150),'takeoff')
+        moving(IN_MOVERIGHT,100)
+        for _=1,7 do tick(walker) end
+        check(close(walker.vel.y,150) and walker.vel:Dot(Y:Cross(n))>0,'air strafe')
+        moving()
+        for _=1,12 do tick(walker) end
+        check(close(walker.vel.y,150) and not walker:OnGround(),'coast')
+        walker.pos=n*1.4;walker.vel=Y*150-n*10
+        tick(walker)
+        check(not walker:OnGround() and walker.pos:Dot(n)>1,'latched before sweep')
+        for _=1,6 do tick(walker) end
+        check(walker:OnGround() and not st.detach,'missing support after landing')
+        A.Remove(walker)
+    end
+end
 -- A vanishing platform doesn't reset the gravity vector.
 room();p=spawn();A.Apply(p);s=place(p,-X);planes[3]={-X,-400}
 for _=1,5 do tick(p) end
@@ -649,6 +721,97 @@ end
 A.Remove(p)
 check(A.Apply(p) and not A.owners[p].active and not A.owners[p].lastStop,'grant leaked old state')
 A.Remove(p)
+-- Exercise the diagnostic's masks, orientation, hit group reporting and
+-- ownership only. These synthetic boxes are not Source studio hitboxes.
+do
+    HITGROUP_GENERIC,HITGROUP_HEAD,HITGROUP_CHEST,HITGROUP_STOMACH=0,1,2,3
+    HITGROUP_LEFTARM,HITGROUP_RIGHTARM,HITGROUP_LEFTLEG,HITGROUP_RIGHTLEG=4,5,6,7
+    MASK_SHOT=117;MASK_SHOT_HULL=118
+    local oldLine,oldHull=util.TraceLine,util.TraceHull
+    local subject=spawn()
+    A.Apply(subject)
+    local st=A.owners[subject]
+    st.active=true
+    subject.aim=Y
+    local heights={68,50,40,45,46,18,19}
+    local line,occluded,rag,mismatch
+    subject.PrintMessage=function(_,_,msg) line=msg end
+    subject.IsAdmin=no
+    cmd.bz_axis_probe(subject,nil,{})
+    check(not line,'probe permission')
+    subject.IsAdmin=yes
+    BZ.Body=function(who) return who.FakeRagdoll or who end
+    LocalToWorld=function(pos,_,base) return base+pos end
+    subject.GetHitBoxCount=function() return 7 end
+    subject.GetHitBoxBone=function(_,i) return i+1 end
+    subject.GetHitBoxHitGroup=subject.GetHitBoxBone
+    subject.GetHitBoxBounds=function() return -X,X end
+    subject.LookupBone=function(_,name) return name:find('Head1') and 1 or 3 end
+    subject.IsRagdoll=function(self) return self==rag end
+    subject.GetBoneMatrix=function(self,k)
+        local center=self.pos+self.render:Up()*heights[k]
+        return {GetAngles=Angle,GetTranslation=function() return center end}
+    end
+    util.TraceLine=function(q)
+        assert(q.mask==MASK_SHOT)
+        if occluded then return {Entity=world,Hit=true} end
+        local body=BZ.Body(subject)
+        local n=body==subject and A.Up(st,now) or X
+        for g,h in ipairs(heights) do
+            if (q.endpos-body.pos):Distance(n*h)<.01 then
+                return {Hit=true,Entity=body,HitGroup=mismatch or g}
+            end
+        end
+        return {Hit=false}
+    end
+    util.TraceHull=function(q)
+        assert(q.mask==MASK_SHOT_HULL and q.maxs.x==3)
+        return {Entity=BZ.Body(subject),Hit=true}
+    end
+    for _,up in ipairs({Z,-X,-Z,(X+Z):GetNormalized(),'turn','air'}) do
+        st.up=isvector(up) and up or -X
+        st.turn=up=='turn' and A.Turn(Z,-X,X,now-.1) or nil
+        if up=='air' then subject:RemoveFlags(FL_ONGROUND) end
+        run('PlayerPostThink',subject)
+        cmd.bz_axis_probe(subject,nil,{})
+        local _,count=line:gsub('=hit','')
+        check(count==8 and line:find('spine/up=0.0',1,true),'probe routing '..line)
+        check(run('EntityTakeDamage',subject,{})==nil,'damage interception')
+    end
+    occluded=true;cmd.bz_axis_probe(subject,nil,{})
+    check(line:find('head=blocked',1,true),'cover not reported')
+    occluded=false;mismatch=2;cmd.bz_axis_probe(subject,nil,{})
+    check(line:find('head=group-2',1,true),'wrong hit group not reported')
+    mismatch=nil
+    rag=setmetatable({valid=true,pos=X*100,render=ang(Y,X)},{__index=subject})
+    subject.FakeRagdoll=rag
+    cmd.bz_axis_probe(subject,nil,{})
+    check(line:find('ragdoll') and line:find('head=hit'),'fake probe')
+    rag.GetHitBoxCount=function() return 0 end
+    cmd.bz_axis_probe(subject,nil,{})
+    check(line:find('head=n/a',1,true),'absent boxes')
+    subject.FakeRagdoll=nil
+    util.TraceLine,util.TraceHull=oldLine,oldHull
+    A.Remove(subject)
+    BZ.Body=nil;LocalToWorld=nil
+end
+-- Capture real public packets for a chain of adjacent curved rotations.
+local series={startTime=now}
+do
+    local walker=spawn()
+    local st=A.New(walker)
+    st.active=true
+    for i=1,10 do
+        local to=A.Rotate(st.up,-Y,math.rad(15))
+        local r=A.Turn(st.up,to,X,now+(i-1)*.08)
+        r.curve=true;r.duration=.08;r.origin=zero;r.contact=zero;r.carry=X*150
+        r.drift=zero;r.exit=Y;r.forward=X;r.height=36;r.radius=45
+        st.turn=r
+        A.Sync(st)
+        series[i]=packets.other
+        st.up=to
+    end
+end
 p,s=firstTurn()
 check(#packets.other<#packets.bz_axis_state,'private path leaked')
 local turnPacket=packets.bz_axis_state
@@ -676,7 +839,13 @@ function Color(r,g,b,a) return {r=r,g=g,b=b,a=a or 255} end
 BZ.L=function(k) return k end
 LocalPlayer=function() return p end;GetViewEntity=LocalPlayer
 function EyeAngles() return p:EyeAngles() end
+GetConVar=function(name)
+    local v=({cl_interp=.1,cl_interp_ratio=2,cl_updaterate=66})[name]
+    if v then return {GetFloat=function() return v end} end
+    return cv()
+end
 include('bizarre/axis/sh_body.lua')
+GetConVar=cv
 include('bizarre/cl_axis.lua')
 packets.grab=packets.bz_axis_state;packets.bz_axis_state=grant;play('bz_axis_state',p);packets.bz_axis_state=packets.grab
 play('bz_axis_state',p)
@@ -770,6 +939,32 @@ do
     p.KeyDown=nil;p.pos=oldpos;p.eye=oldeye;client.up=normal
 end
 do
+    local backup=packets.bz_axis_state
+    local walker=series[1][1]
+    walker.aim=Y
+    local old=now
+    for i,packet in ipairs(series) do
+        packets.bz_axis_state=packet
+        play('bz_axis_state')
+        now=series.startTime+(i-1)*.08+.06
+        run('PrePlayerDraw',walker)
+        local expected=A.Rotate(Z,-Y,math.rad(15)*math.max(0,i-1-.5))
+        check(walker.render:Up():Dot(expected)>.99999 and walker.pos==zero,'remote interpolation '..i)
+    end
+    local remote=A.owners[walker]
+    check(#remote.recent==6,'unbounded remote rotations')
+    walker.keydown={[IN_FORWARD]=true}
+    check(run('CalcMainActivity',walker,Y*180)==ACT_MP_WALK,'remote walk')
+    walker.keydown[IN_SPEED]=true
+    check(run('CalcMainActivity',walker,Y*180)==ACT_MP_RUN,'remote sprint')
+    now=now+.2
+    run('PrePlayerDraw',walker)
+    check(not remote.turn and not remote.recent and walker.render:Up():Dot(A.Rotate(Z,-Y,math.rad(150)))>.999,'remote completion')
+    run('EntityRemoved',walker)
+    packets.bz_axis_state=backup
+    now=old
+end
+do
     local observer=spawn()
     local remote=A.New(observer)
     remote.active=true
@@ -832,6 +1027,10 @@ local width,height,captions=0,0,{}
 ScrH=function() return height end;ScrW=function() return width end
 local function point(x,y) assert(x>=0 and x<=width and y>=0 and y<=height,'HUD outside screen') end
 surface={GetAlphaMultiplier=function() return 1 end,SetAlphaMultiplier=noop,CreateFont=noop,SetDrawColor=noop,DrawPoly=function(verts)
+    if #verts==6 then
+        local top=IsValid(hg.chat) and select(2,hg.chat:GetPos()) or height*.67
+        assert(verts[4].y<top-5,'HUD overlaps zChatbox')
+    end
     for _,v in ipairs(verts) do
         point(v.x,v.y)
         if v.u then
@@ -849,7 +1048,9 @@ for _,lang in ipairs({'en','ru'}) do
     local words=include('bizarre/locale/'..lang..'.lua')
     BZ.L=function(key) return assert(words[key]) end
     for _,res in ipairs({{800,600},{1280,720},{1920,1080},{3440,1440}}) do
-        width,height=res[1],res[2];run('OnScreenSizeChanged')
+        width,height=res[1],res[2]
+        hg.chat=width==1280 and {valid=true,GetPos=function() return 30,height*.58 end} or nil
+        run('OnScreenSizeChanged')
         client.active=false;client.up=Z
         run('HUDPaint')
         check(captions[words['axis.standby']] and captions['H  '..words['axis.activate']],'missing standby hint')
@@ -922,6 +1123,13 @@ local function contract(env,path,anchors)
     end
 end
 local z='BZ_ZCITY_FULL_ROOT'
+contract(z,'/lua/homigrad/phys_bullets/sh_plugin.lua',{'PLUGIN.Bullet_StandartMask = MASK_SHOT','trace.Entity:DispatchTraceAttack(dmg, trace, dir)'})
+contract(z,'/lua/homigrad/organism/tier_0/sh_hitboxorgans.lua',{'ent:GetBoneMatrix(ent:GetHitBoxBone(i, 0))'})
+contract(z,'/lua/homigrad/organism/tier_1/sv_input.lua',{'homigrad-damage','ent.FakeRagdoll:TakeDamageInfo(dmgInfo)','hg.organism.AddWound(ent, tr, bone, dmgInfo, dmgPos, hook_info.bleed','DMG_BLAST'})
+contract(z,'/lua/homigrad/dynamic_anims_util/animations/legkick/sv_legkick.lua',{'util.TraceHull','DMG_CLUB','ent:TakeDamageInfo(dmginfo)'})
+contract(z,'/lua/homigrad/explosives/sv_explosives.lua',{'util.BlastDamage(Ent, Owner, SelfPos'})
+contract(z,'/lua/weapons/weapon_melee.lua',{'util.TraceLine(tr)','ent:TakeDamageInfo(dmginfo)'})
+contract(z,'/lua/homigrad/sh_utility.lua',{'function hg.KeyDown(owner,key)','owner.keydown[key]'})
 contract(z,'/lua/homigrad/fake/sv_tier_0.lua',{'function hg.GetUpPos(', 'hg.GetUpPos(ply, posit',
     'hook_Run("Fake Up", ply, ragdoll)','hook_Run("Fake", ply, ragdoll','hook_Run("Ragdoll_Create", ply, ragdoll)',
     'OverrideSpawn = true','vector_up * 36'})

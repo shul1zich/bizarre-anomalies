@@ -88,7 +88,9 @@ function A.Path(s,r,t)
             -- A cylinder can touch the leading corner of the AABB before
             -- the centre crosses the seam. Refine clearance against the
             -- actual hull, including adjacent narrow facets.
-            local tr=A.Trace(s,x+n*9,x-n*9,e)
+            -- A longer arc needs more clearance at its far end.
+            local lift=math.Clamp(4+r.radius*(1-r.from:Dot(r.to))+s.radius*math.sin(math.rad(r.angle)),9,36)
+            local tr=A.Trace(s,x+n*lift,x-n*lift,e)
             if tr.Hit and not tr.StartSolid and tr.HitNormal:Dot(n)>.78 then
                 x=tr.HitPos+n*A.skin
             end
@@ -113,6 +115,27 @@ local function ready(s,r)
         or not A.Sweep(s,mid,finish,half,e) then return nil,'path' end
     return r
 end
+-- Recover facet width from the intersections of three contact planes.
+-- End near the centre of the next facet even if the AABB touched a seam
+-- early. Only store one plane from the prior turn, never a linked history.
+local function curveTime(s,r,cross,dt)
+    local prev=s.arc
+    if not prev or not prev.plane or r.angle>32 or prev.duck~=r.duck or r.start-prev.start>prev.duration+.5
+        or prev.to:Dot(r.from)<.999 or prev.axis:Dot(r.axis)<.995
+        or math.abs(prev.angle-r.angle)>math.max(1,r.angle*.15) then return end
+    local plane=prev.contact
+    local front=(r.contact-plane):Dot(r.to)/r.forward:Dot(r.to)
+    local back=(prev.plane-plane):Dot(prev.from)/r.forward:Dot(prev.from)
+    local width=front-back
+    local seam=plane+r.forward*front-r.origin
+    if width<4 or width>160 or math.abs(r.from:Dot(plane-r.origin)+r.height)>5 then return end
+    r.plane=plane
+    local radians=math.rad(r.angle)
+    local length=(seam:Dot(r.exit)+width*.5)*radians/math.sin(radians)
+    if length<cross*dt*2 or length>cross*.6 then return end
+    local ticks=math.floor(length/(cross*dt)+.5)
+    return ticks*dt
+end
 local function turn(s,x,n,v,tr,t,dt,outer)
     if not A.Stable(tr) then return end
     local h=tr.HitNormal:GetNormalized()
@@ -128,6 +151,7 @@ local function turn(s,x,n,v,tr,t,dt,outer)
     local d=(x-tr.HitPos):Dot(h)
     local e=A.Box(s,n,s.duck)
     r.height=height(e,n)
+    if not outer and r.angle<=32 then r.plane=x-n*r.height end
     r.exit=A.Rotate(forward,r.axis,angle)
     r.origin=x; r.contact=tr.HitPos; r.duck=s.duck
     if not tr.HitWorld then r.anchor=tr end
@@ -146,12 +170,21 @@ local function turn(s,x,n,v,tr,t,dt,outer)
         local distance=(d-endHeight)/sine
         local radius=cross*r.duration/angle
         local lead=radius*math.tan(angle*.5)
-        if r.curve then
+        local span=curveTime(s,r,cross,dt)
+        if r.curve or span then
             local gap=(d-height(e,h))/sine
+            if span then
+                local original=r.duration
+                r.curve=true; r.duration=span; r.radius=cross*span/angle
+                if ready(s,r) then return r end
+                r.duration=original; r.curve=dot>.90
+            end
             if gap>lead+cross*dt then return end
-            r.duration=math.Clamp(85*angle/cross,.065,.22)
-            r.radius=cross*r.duration/angle
-            return ready(s,r)
+            if r.curve then
+                r.duration=math.Clamp(85*angle/cross,.065,.22)
+                r.radius=cross*r.duration/angle
+                return ready(s,r)
+            end
         end
         if distance>lead+.35 then return end
         -- The trace may start a tick early or the player may be standing

@@ -42,18 +42,20 @@ end
 function A.Phase(r,t)
     local k=A.Elapsed(r,t)/r.duration
     if r.free or r.catch then return A.Smooth(k) end
+    if r.curve then return k end
     -- Facets share angular speed at the seam. Ease larger turns, without
     -- changing the tangential speed stored in CMoveData.
     return k+(A.Smooth(k)-k)*math.Clamp((r.angle-25)/100,0,.68)
 end
-function A.Up(s,t)
-    local r=s.turn
-    if s.paused and type(s.paused)=='number' then t=s.paused end
-    if not r then return s.up end
+function A.TurnUp(r,t)
     local k=A.Phase(r,t)
     if k>=1 then return r.to end
     if k<=0 then return r.from end
     return A.Rotate(r.from,r.axis,math.rad(r.angle)*k)
+end
+function A.Up(s,t)
+    if not s.turn then return s.up end
+    return A.TurnUp(s.turn,type(s.paused)=='number' and s.paused or t)
 end
 function A.Oriented(p)
     local s=A.owners[p]

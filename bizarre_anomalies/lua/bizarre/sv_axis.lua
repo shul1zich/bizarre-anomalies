@@ -25,14 +25,16 @@ local function snapshot(s,to,private,joining,omit)
             vec(r.from); vec(r.to); vec(r.axis)
             net.WriteFloat(r.start); net.WriteFloat(r.duration)
             net.WriteBool(r.free==true); net.WriteBool(r.duck==true)
-            net.WriteBool(r.outer==true); net.WriteBool(r.catch==true)
+            net.WriteBool(r.outer==true); net.WriteBool(r.catch==true); net.WriteBool(r.curve==true)
             net.WriteBool(r.reverse==true); net.WriteBool(r.hold~=nil)
             if r.hold then net.WriteFloat(r.hold) end
             net.WriteBool(private and not r.free)
             if private and not r.free then
                 vec(r.origin); vec(r.contact); vec(r.carry); vec(r.drift); vec(r.exit)
                 if r.outer then vec(r.edge)
-                elseif not r.catch then vec(r.forward); net.WriteFloat(r.height); net.WriteFloat(r.radius) end
+                elseif not r.catch then vec(r.forward); net.WriteFloat(r.height); net.WriteFloat(r.radius)
+                    -- Signed distance suffices to reconstruct the plane.
+                    net.WriteFloat(r.plane and (r.origin-r.plane):Dot(r.from) or r.height) end
             end
         end
     end
