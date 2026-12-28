@@ -1,0 +1,629 @@
+-- Real shared, server and client modules over a synthetic world of BSP
+-- slabs. This does not emulate the Source BSP tree, PVS or damage model.
+if os.getenv('BZ_FORM_I_ONLY') then return end
+SERVER=true; CLIENT=false
+bit=bit32
+local function yes() return true end
+local function no() return false end
+local function noop() end
+local now,dt,count=2,1/66,0
+local function check(v,label) count=count+1; assert(v,label or debug.traceback()) end
+function CurTime() return now end
+function FrameTime() return dt end
+function IsValid(x) return type(x)=='table' and x.valid end
+function include(name) return dofile('lua/'..name) end
+function math.Clamp(x,l,h) return math.min(h,math.max(l,x)) end
+function math.Round(x) return math.floor(x+.5) end
+function IsFirstTimePredicted() return true end
+engine={TickInterval=FrameTime}
+local mt={}
+mt.__index=function(v,k) if k==1 then return v.x elseif k==2 then return v.y elseif k==3 then return v.z end return mt[k] end
+function Vector(x,y,z) return setmetatable({x=x or 0,y=y or 0,z=z or 0},mt) end
+function isvector(v) return getmetatable(v)==mt end
+function mt.__add(a,b) return Vector(a.x+b.x,a.y+b.y,a.z+b.z) end
+function mt.__sub(a,b) return Vector(a.x-b.x,a.y-b.y,a.z-b.z) end
+function mt.__unm(a) return Vector(-a.x,-a.y,-a.z) end
+function mt.__mul(a,n) if type(a)=="number" then a,n=n,a end return Vector(a.x*n,a.y*n,a.z*n) end
+function mt.__div(a,n) return a*(1/n) end
+function mt:Cross(v) return Vector(self.y*v.z-self.z*v.y,self.z*v.x-self.x*v.z,self.x*v.y-self.y*v.x) end
+function mt:Dot(b) return self.x*b.x+self.y*b.y+self.z*b.z end
+mt.DotProduct=mt.Dot
+function mt:LengthSqr() return self:Dot(self) end
+function mt:Length() return math.sqrt(self:LengthSqr()) end
+function mt:Length2D() return math.sqrt(self.x^2+self.y^2) end
+function mt:GetNormalized() return self*(1/math.max(self:Length(),1e-8)) end
+function mt:DistToSqr(b) return (self-b):LengthSqr() end
+function mt:Distance(b) return (self-b):Length() end
+local V=Vector
+local X,Y,Z=V(1,0,0),V(0,1,0),V(0,0,1)
+local zero=V()
+vector_origin=zero; vector_up=Z
+function Angle(p,y) return {y=y,Forward=function() return V(math.cos(math.rad(y)),math.sin(math.rad(y)),0) end} end
+IN_FORWARD=1;IN_BACK=2;IN_JUMP=4;IN_DUCK=8;IN_SPEED=16;IN_ATTACK=32;IN_ATTACK2=64;IN_USE=128;IN_MOVELEFT=256;IN_MOVERIGHT=512
+MASK_PLAYERSOLID=1;MASK_SOLID_BRUSHONLY=2;MASK_PLAYERSOLID_BRUSHONLY=3
+CONTENTS_SLIME=1;CONTENTS_WATER=2;CONTENTS_LADDER=4;CONTENTS_PLAYERCLIP=8
+MOVETYPE_WALK=2;MOVETYPE_NOCLIP=8;COLLISION_GROUP_PLAYER_MOVEMENT=8
+local hooks,packets,rx,cmd={},{},{},{}
+hook={Add=function(e,id,f) hooks[e]=hooks[e] or {};hooks[e][id]=f end,Remove=function(e,id) hooks[e][id]=nil end}
+local function run(e,...)
+    local handlers=hooks[e]
+    for _,fn in pairs(handlers or {}) do
+        local result=fn(...)
+        if result~=nil then return result end
+    end
+end
+concommand={Add=function(n,f) cmd[n]=f end}
+local buf,idx
+local function write(x) assert(x~=nil);buf[#buf+1]=x end
+local function read() idx=idx+1;assert(idx<=#buf);return buf[idx] end
+net={Start=function(k) buf={name=k} end,Receive=function(k,f) rx[k]=f end,
+    WriteFloat=write,WriteUInt=write,WriteVector=write,WriteNormal=write,ReadFloat=read,ReadUInt=read,ReadVector=read,ReadNormal=read,
+    Send=function(who) assert(who);buf.to=who;packets[#packets+1]=buf end}
+function RecipientFilter() return {AddPVS=noop} end
+
+local boxes,contents,bound,triggers,probes={},0,500,{},0
+local function box(lo,hi,ent)
+    local b={lo=lo,hi=hi,prop=ent}
+    boxes[#boxes+1]=b
+    return b
+end
+local function inside(v,lo,hi)
+    return v.x>lo.x and v.x<hi.x and v.y>lo.y and v.y<hi.y and v.z>lo.z and v.z<hi.z
+end
+local function slab(q,lo,hi)
+    local first,last,normal=-math.huge,math.huge
+    for i,k in ipairs({X,Y,Z}) do
+        local x=q.start[i]
+        local d=q.endpos[i]-x
+        if math.abs(d)<.0000001 then
+            if x<=lo[i] or x>=hi[i] then return end
+        else
+            local a,b=(lo[i]-x)/d,(hi[i]-x)/d
+            local n=-k
+            if a>b then a,b=b,a;n=k end
+            if a>first then first=a;normal=n end
+            last=math.min(last,b)
+        end
+    end
+    if first>last or last<=0 or first>1 then return end
+    return first,last,normal
+end
+local function trace(q)
+    probes=probes+1
+    local tr={Hit=false,HitPos=q.endpos,Fraction=1}
+    for _,b in ipairs(boxes) do
+        if not b.prop or q.mask==MASK_PLAYERSOLID then
+            local lo=b.lo-(q.maxs or zero)
+            local hi=b.hi-(q.mins or zero)
+            local first,last,n=slab(q,lo,hi)
+            if first and first<tr.Fraction then
+                local start=first<0
+                tr={Hit=true,HitWorld=not b.prop,StartSolid=start,HitNormal=n,HitSky=b.sky,
+                    HitTexture=b.texture or 'brick/stone',HitNoDraw=b.nodraw,Contents=b.contents,
+                    HitPos=q.start+(q.endpos-q.start)*math.max(0,first),Fraction=math.max(0,first),
+                    FractionLeftSolid=start and (b.unknown and 0 or math.min(1,last)) or 0,
+                    AllSolid=start and last>=1}
+            end
+        end
+    end
+    return tr
+end
+util={AddNetworkString=noop,TraceLine=trace,TraceHull=trace,PointContents=function(v) return v.x>0 and contents or 0 end,
+    IsInWorld=function(pos)
+        if pos.x>bound or pos.z< -200 then return false end
+        for _,b in ipairs(boxes) do if not b.prop and inside(pos,b.lo,b.hi) then return false end end
+        return true
+    end}
+ents={FindInBox=function(lo,hi)
+    local a={}
+    for _,e in ipairs(triggers) do if inside(e.pos,lo,hi) then a[#a+1]=e end end
+    return a
+end}
+local function room(depth,height)
+    boxes={};contents=0;bound=500;triggers={}
+    box(V(-500,-500,-120),V(0,500,0))
+    local wall=box(V(0,-500,-110),V(depth,500,240))
+    if height then box(V(depth,-500,-120),V(500,500,height)) end
+    return wall
+end
+local function player(y)
+    local p={valid=true,pos=V(-10.1,y or 0,.1),hull=10,vel=zero,mode=MOVETYPE_WALK,live=true,
+        IsWeapon=no,InVehicle=no,Crouching=no,OnGround=yes,IsBot=no,WaterLevel=function() return 0 end,GetActiveWeapon=function(self) return self.gun end,
+        GetMoveType=function(self) return self.mode end,GetPos=function(self) return self.pos end,
+        SetPos=function(self,pos) self.pos=pos;self.warps=self.warps+1 end,warps=0,
+        GetHull=function(self) return V(-self.hull,-self.hull,0),V(self.hull,self.hull,72) end,
+        Alive=function(self) return self.live end,SetLocalVelocity=function(self,v) self.vel=v end}
+    p.organism={owner=p,alive=true,hp=56,blood=3010}
+    return p
+end
+local mv={angle=0,keys=IN_FORWARD,GetOrigin=function(self) return self.pos end,SetOrigin=function(self,v) self.pos=v end,
+    SetVelocity=function(self,v) self.vel=v end,SetFinalJumpVelocity=noop,GetMaxSpeed=function() return 160 end,GetForwardSpeed=function(self) return self.speed or 160 end,
+    GetMoveAngles=function(self) return Angle(0,self.angle) end,
+    KeyDown=function(self,k) return bit.band(self.keys,k)~=0 end,
+    RemoveKey=function(self,k) self.keys=bit.band(self.keys,bit.bnot(k)) end}
+BZ={Axis={owners={}},Schultz={Live=function(p) return p.valid and p.live and p.organism.owner==p end},
+    Suppressed=function(p) return p.suppressed end,WOU={Forced=function(p) return p.frozen end,
+    Immobile=function(p) return p.organism.otrub or p.FakeRagdoll end,FateLocked=no},
+    SetAnomalyActive=function(p,id,v) assert(id=='diver_down');p.granted=v end}
+include('bizarre/sh_diver.lua')
+include('bizarre/sv_diver.lua')
+local D=BZ.Diver
+local function tick(p,keys,angle)
+    now=now+dt
+    mv.keys=keys or IN_FORWARD;mv.angle=angle or 0;mv.pos=p.pos;mv.vel=p.vel
+    run('Tick')
+    mv.pos=p.pos
+    run('StartCommand',p,mv)
+    if run('Move',p,mv) then p.pos=mv.pos;p.vel=mv.vel end
+    assert(p.mode==MOVETYPE_WALK and p.organism.hp==56 and p.organism.blood==3010)
+end
+local function start(p)
+    if not D.owners[p] then check(D.Apply(p) and p.granted) end
+    local before=probes
+    for i=1,24 do
+        tick(p)
+        if D.active[p] then
+            check(probes-before<=85,'too many traces on admission '..(probes-before))
+            return D.active[p]
+        end
+    end
+    error('no start, hint '..D.owners[p].hint)
+end
+local function stop(p)
+    check(D.Remove(p) and not D.owners[p] and not D.active[p] and not p.granted)
+end
+local function rejected(label,p)
+    p=p or player()
+    assert(D.Apply(p))
+    local old=p.pos
+    for _=1,36 do tick(p) end
+    check(not D.active[p] and old==p.pos and D.owners[p].hint==2,label)
+    stop(p)
+end
+do
+    local p=player()
+    room(10,0)
+    for _=1,200 do tick(p) end
+    check(probes==0,'unowned')
+    D.Apply(p)
+    for _=1,200 do tick(p,0) end
+    check(probes==0 and not D.Apply(p),'idle')
+    BZ.Axis.owners[p]={active=true}
+    for _=1,15 do tick(p) end
+    check(probes==0,'axis')
+    BZ.Axis.owners[p]=nil;p.gun={valid=true,SpoonTime=12}
+    for _=1,15 do tick(p) end
+    check(probes==0,'primed grenade')
+    p.gun=nil;p.InLegKick=now+1
+    for _=1,15 do tick(p) end
+    check(probes==0,'kick in progress')
+    p.InLegKick=nil;mv.speed=0
+    for _=1,15 do tick(p) end
+    check(probes==0,'suppressed movement')
+    mv.speed=nil
+    for _=1,15 do tick(p,IN_FORWARD+IN_ATTACK) end
+    check(probes==0,'attack')
+    stop(p)
+end
+local openPacket,entryWave
+for _,hz in ipairs({33,66,100}) do
+    dt=1/hz
+    for _,depth in ipairs({1,4,24,96,160}) do
+        for _,height in ipairs({-28,0,16}) do
+            room(depth,height)
+            local p=player()
+            local q=start(p)
+            if depth==24 and height==0 then openPacket=packets[#packets-1];entryWave=packets[#packets] end
+            local t=now-dt
+            local probesBefore=probes
+            while D.active[p] and now<t+5 do
+                local old=p.pos
+                tick(p,IN_FORWARD+IN_SPEED+IN_ATTACK+IN_ATTACK2+IN_JUMP+IN_USE)
+                assert(mv.keys==IN_FORWARD)
+                assert(p.pos.x>old.x and p.pos:Distance(old)<=q.a:Distance(q.b)*dt/4+.001)
+            end
+            check(math.abs(now-t-4)<.0001 and p.pos:Distance(q.b)<.01 and p.warps==0,'duration or position')
+            check(probes-probesBefore<=12,'unbounded movement scans')
+            stop(p)
+        end
+    end
+end
+dt=1/66
+room(161,0);rejected('too thick')
+room(5);rejected('no exit floor')
+room(5,24);rejected('high exit')
+room(5,-35);rejected('pit')
+room(5,0);bound=3;rejected('out of world')
+room(5,0);contents=CONTENTS_SLIME;rejected('slime')
+room(5,0).sky=true;rejected('sky')
+room(5,0).texture='TOOLS/TOOLSNODRAW';rejected('tool face')
+room(5,0).unknown=true;rejected('unknown solid interval')
+room(5,0).contents=CONTENTS_PLAYERCLIP;rejected('player clip')
+room(5,0).prop=true;rejected('entity wall')
+room(16,0);box(V(16,-50,60),V(100,50,240));rejected('low ceiling')
+room(16,0);box(V(16,6,2),V(80,20,32));rejected('shoulder obstruction')
+room(16,0);box(V(18,-50,-100),V(42,50,110));rejected('double layer')
+room(16,0);box(V(45,-50,0),V(80,50,120));rejected('sealed gap')
+room(16,0);box(V(19,-3,0),V(31,6,40),true);rejected('movable obstruction')
+room(16,0);triggers={{pos=V(23,0,4),GetClass=function() return 'trigger_hurt' end}};rejected('trigger')
+room(16,0).hi.y=7;rejected('edge of wall')
+room(16,0);boxes[3].hi.y=4;rejected('partial support')
+room(16,0);boxes[1].lo.y=-2;rejected('missing return floor')
+print('DIVER DOWN geometry and timed movement',count,probes)
+
+local function advance(p,ticks,keys,yaw)
+    for i=1,ticks do tick(p,keys,yaw) end
+end
+do
+    room(68,0)
+    local p=player()
+    local q=start(p)
+    advance(p,101)
+    local pos=p.pos
+    advance(p,24,0)
+    check(D.active[p] and p.pos:Distance(pos)<.001,'short stop')
+    advance(p,16,IN_BACK)
+    check(p.pos.x<pos.x,'reverse progress')
+    advance(p,16)
+    check(p.pos:Distance(pos)<.001,'resume')
+    advance(p,110,IN_FORWARD,180)
+    check(not D.active[p] and p.pos:Distance(q.a)<.3 and p.warps==0 and p.granted,'turn around')
+    q=start(p)
+    advance(p,66)
+    advance(p,150,0)
+    check(not D.active[p] and p.pos:Distance(q.a)<.3 and p.warps==0 and p.granted,'idle return')
+    q=start(p)
+    advance(p,65)
+    for i=1,1150 do
+        tick(p,math.floor(i/50)%2==0 and IN_FORWARD or IN_BACK)
+        if not D.active[p] then break end
+    end
+    check(not D.active[p] and now-q.started>=12 and now-q.started<16.1,'stall deadline')
+    stop(p)
+end
+do
+    room(48,0)
+    local p=player()
+    local q=start(p)
+    advance(p,80)
+    box(V(49,-25,1),V(82,25,58),true)
+    advance(p,190)
+    check(D.active[p] and q.force==-1 and p.pos.x<q.b.x,'exit blocked')
+    advance(p,265)
+    check(not D.active[p] and p.pos:Distance(q.a)<.3 and p.warps==0,'smooth reversal')
+    stop(p)
+    room(48,0)
+    p=player();q=start(p)
+    advance(p,101)
+    box(V(-25,-20,3),V(-1,20,68),true)
+    advance(p,110,IN_BACK)
+    check(q.force==1,'blocked entrance')
+    advance(p,270,IN_BACK)
+    check(not D.active[p] and p.pos:Distance(q.b)<.3,'exit on blocked return')
+    stop(p)
+    room(48,0)
+    p=player();q=start(p)
+    advance(p,170)
+    box(V(-24,-18,4),V(-1,18,50),true)
+    box(V(49,-18,4),V(76,18,50),true)
+    advance(p,355)
+    check(not D.active[p] and D.Landing(q,p.pos),'both ends occupied')
+    stop(p)
+end
+do
+    room(48,0)
+    local a,b,c=player(),player(55),player(2)
+    local q=start(a)
+    start(b)
+    D.Apply(c);advance(c,20)
+    check(not D.active[c] and D.owners[c].hint==2,'crossing lane reservation')
+    for _=1,50 do tick(a);tick(b) end
+    check(D.active[b] and D.active[a])
+    check(run('PlayerCanLegAttack',a)==false and run('PlayerCanLegAttack',c)==nil,'kick while crossing')
+    check(run('PlayerUse',a)==false and run('PlayerUse',c)==nil,'use while crossing')
+    local viewOrigin
+    function AddOriginToPVS(pt) viewOrigin=pt end
+    run('SetupPlayerVisibility',c)
+    check(not viewOrigin,'bystander PVS')
+    run('SetupPlayerVisibility',a)
+    check(viewOrigin and viewOrigin.x==q.a.x,'entry PVS')
+    for _=1,110 do tick(a);tick(b) end
+    run('SetupPlayerVisibility',a)
+    check(viewOrigin and viewOrigin.x==q.b.x,'exit PVS')
+    local gun={valid=true,IsWeapon=yes,GetOwner=function() return a end}
+    local incoming={valid=true,IsWeapon=yes,GetOwner=function() return c end}
+    check(run('EntityFireBullets',a)==false and run('EntityFireBullets',gun)==false)
+    check(run('EntityFireBullets',incoming)==nil and run('EntityTakeDamage',a,{})==nil)
+    local function blockTest(p,w)
+        local bullet={Shooter=p,Inflictor=w,Remove=function(self) self.Removed=true end}
+        run('HG.Plugin.List[PhysBullet].Hooks[BulletPostSetup]',bullet)
+        local blocked=run('HG.Plugin.List[PhysBullet].Hooks[BulletThink]',bullet)
+        return bullet.Removed and bullet.NoNetwork and blocked==false
+    end
+    check(blockTest(a,gun) and not blockTest(c,incoming) and not blockTest(a,{valid=true,IsWeapon=no}),'selective HG round suppression')
+    check(run('HG.Plugin.List[PhysBullet].Hooks[BulletThink]',{Shooter=a,Inflictor=gun})==nil,'earlier bullet')
+    stop(a)
+    check(D.active[b] and run('EntityFireBullets',a)==nil,'independent release')
+    check(run('PlayerCanLegAttack',a)==nil and run('PlayerCanLegAttack',b)==false,'independent kick release')
+    start(c)
+    run('PlayerDisconnected',c)
+    check(not D.owners[c] and D.active[b] and c.warps==0,'disconnect')
+    run('ZB_EndRound')
+    check(not next(D.active) and not next(D.owners) and not b.granted,'round')
+    check(not next(hooks.SetupPlayerVisibility) and not next(hooks.PlayerUse) and not next(hooks.PlayerCanLegAttack),'extra hooks cleared')
+end
+local function fake(p)
+    local parts={}
+    local rag={valid=true,GetPhysicsObjectNum=function(_,i) return parts[i+1] end,
+        GetPhysicsObjectCount=function() return #parts end}
+    for _,offset in ipairs({Z*36,Y*5+Z*60,X*8+Z*25}) do
+        parts[#parts+1]={valid=true,origin=p.pos+offset,offset=offset,GetPos=function(self) return self.origin end,
+            SetPos=function(self,x) self.origin=x end,Wake=function(self) self.awake=true end}
+    end
+    run('Ragdoll_Create',p,rag)
+    p.FakeRagdoll=rag
+    run('Fake',p,rag)
+    for _,part in ipairs(parts) do
+        check(part.awake and (part.origin-p.pos):Distance(part.offset)<.01 and util.IsInWorld(part.origin),'rag pose')
+    end
+end
+for _,event in ipairs({'PlayerDeath','PlayerSilentDeath','Fake','unconscious','otrubEvent','removed','suppression','spawn','nocmd','map','frozen','reload'}) do
+    room(72,0)
+    local p=player()
+    local q=start(p)
+    advance(p,115)
+    check(not util.IsInWorld(p.pos),'fixture enters geometry')
+    if event=='PlayerDeath' then
+        p.live=false;fake(p);run(event,p)
+    elseif event=='PlayerSilentDeath' then
+        p.live=false;run(event,p)
+    elseif event=='Fake' then
+        fake(p)
+        OverrideSpawn=true;run('PlayerSpawn',p);OverrideSpawn=nil
+        check(p.granted and p.warps==1,'technical fake spawn')
+    elseif event=='removed' then check(D.Remove(p,player()))
+    elseif event=='suppression' then
+        p.suppressed=true;D.Suppress(p);advance(p,14)
+        check(p.granted and not D.active[p],'suppressed')
+    elseif event=='otrubEvent' then run('HG_OnOtrub',p)
+    elseif event=='unconscious' then p.organism.otrub=true;tick(p)
+    elseif event=='spawn' then
+        p.pos=V(200,50,.2);run('PlayerSpawn',p);check(p.warps==0,'old route pulled new spawn')
+    elseif event=='nocmd' then now=now+3;run('Tick')
+    elseif event=='map' then run('PreCleanupMap');run('PostCleanupMap')
+    elseif event=='frozen' then p.frozen=true;tick(p)
+    elseif event=='reload' then run('OnReloaded') end
+    check(not D.active[p] and D.Landing(q,p.pos,p.FakeRagdoll),'evacuation '..event)
+    if D.owners[p] then stop(p) end
+    check(not next(D.owners) and not next(hooks.Tick) and not next(hooks.StartCommand),'cleanup '..event)
+end
+print('DIVER DOWN server checks',count)
+
+-- Project the brush fixture into a different compass frame, including a
+-- diagonal. The player's real movement hull stays world-axis aligned.
+for _,yaw in ipairs({45,90,160,180,235,270}) do
+    room(32,0)
+    local f=Angle(0,yaw):Forward()
+    local right=f:Cross(Z)
+    local function localSpace(a) return V(f:Dot(a),right:Dot(a),a.z) end
+    local function worldSpace(a) return f*a.x+right*a.y+Z*a.z end
+    local worldCheck=util.IsInWorld
+    util.IsInWorld=function(pos) return worldCheck(localSpace(pos)) end
+    local function rotated(q)
+        local t={start=localSpace(q.start),endpos=localSpace(q.endpos),mask=q.mask}
+        if q.maxs then
+            local radius=(math.abs(f.x)+math.abs(f.y))*q.maxs.x
+            t.mins=V(-radius,-radius,q.mins.z)
+            t.maxs=V(radius,radius,q.maxs.z)
+        end
+        local h=trace(t)
+        h.HitPos=worldSpace(h.HitPos)
+        if h.HitNormal then h.HitNormal=worldSpace(h.HitNormal) end
+        return h
+    end
+    util.TraceLine=rotated;util.TraceHull=rotated
+    local p=player()
+    p.pos=-f*((math.abs(f.x)+math.abs(f.y))*p.hull+.1)+Z*.1
+    D.Apply(p)
+    advance(p,20,IN_FORWARD,yaw)
+    check(D.active[p] and D.active[p].dir:Dot(f)>.999,'yaw '..yaw)
+    advance(p,270,IN_FORWARD,yaw)
+    check(not D.active[p] and p.pos:Dot(f)>42 and p.warps==0,'diagonal exit')
+    stop(p)
+    util.TraceLine=trace;util.TraceHull=trace;util.IsInWorld=worldCheck
+end
+room(16,0)
+do
+    local p=player()
+    p.pos=V(-150,0,.1)
+    D.Apply(p)
+    local old=probes
+    advance(p,660)
+    check(probes-old<=84 and D.owners[p].hint==0,'distant scan budget')
+    p.pos=V(-25,0,.1);advance(p,24)
+    check(D.owners[p].hint==1 and not D.active[p],'availability without contact')
+    tick(p,0)
+    check(D.owners[p].hint==0,'hint cleared')
+    stop(p)
+end
+
+-- Thirty-two independent lanes, one admission and one release per owner.
+-- Keep simultaneous owners on the same server clock (Tick, then Move).
+do
+    room(66,0)
+    boxes[1].lo.y=-1000;boxes[1].hi.y=1000
+    boxes[2].lo.y=-1000;boxes[2].hi.y=1000
+    boxes[3].lo.y=-1000;boxes[3].hi.y=1000
+    local players={}
+    for i=1,32 do
+        local p=player((i-16)*38);D.Apply(p);players[i]=p
+    end
+    local n,events,peak=probes,#packets,0
+    for i=1,300 do
+        now=now+dt
+        run('Tick')
+        local base=probes
+        for _,p in ipairs(players) do
+            mv.keys=IN_FORWARD;mv.angle=0;mv.pos=p.pos;mv.vel=p.vel
+            run('StartCommand',p,mv)
+            if run('Move',p,mv) then p.pos=mv.pos;p.vel=mv.vel end
+        end
+        peak=math.max(peak,probes-base)
+    end
+    check(not next(D.active) and not next(hooks.Tick),'stale route')
+    for _,p in ipairs(players) do
+        check(p.pos.x>=80 and p.warps==0 and D.owners[p].last=='crossed')
+    end
+    check(#packets-events<=32*6,'owner snapshots every tick')
+    check(peak<=32*42 and probes-n<32*110,'trace budget')
+    print(('32 routes: peak %d synthetic traces, %d packets sent in 300 ticks'):format(peak,#packets-events))
+    D.Reset()
+end
+-- Entry health gates, malformed routes and aborts must not grant noclip.
+do
+    room(32,0)
+    local p=player()
+    D.Apply(p)
+    p.OnGround=no
+    advance(p,20)
+    p.OnGround=yes
+    advance(p,20,IN_FORWARD+IN_DUCK)
+    advance(p,20,IN_FORWARD+IN_JUMP)
+    advance(p,20,IN_FORWARD,65)
+    check(not D.active[p] and p.warps==0,'air, duck, jump or grazing angle')
+    local q=start(p)
+    check(q and p.granted)
+    local log
+    p.IsAdmin=no;p.PrintMessage=function(_,_,x) log=x end
+    cmd.bz_diver_status(p,nil,{})
+    check(not log,'admin only')
+    p.IsAdmin=yes
+    cmd.bz_diver_status(p,nil,{})
+    check(log:find('depth=32.0',1,true),'status')
+    p.pos=V(-200,0,.2)
+    tick(p)
+    check(not D.active[p] and p.pos.x==-200 and p.warps==0,'external teleport')
+    stop(p)
+end
+
+-- Replay the actual owner packet on the client. The observer packet
+-- contains a surface point/normal only. Verify disposal and draw bounds.
+SERVER=false;CLIENT=true
+local me=player()
+function me:GetViewOffset() return Z*64 end
+function me:GetVelocity() return self.vel end
+function LocalPlayer() return me end
+GetViewEntity=LocalPlayer
+local width,height=1920,1080
+function ScrW() return width end
+function ScrH() return height end
+function EyePos() return V(-135,0,48) end
+function EyeAngles() return Angle(0,mv.angle) end
+function mt:ToScreen() return {visible=true,x=width/2+self.y*2,y=height/2-self.z*2} end
+local function readPacket(packet)
+    buf=packet;idx=0;rx[packet.name]()
+    assert(idx==#buf,'wire mismatch')
+end
+local function state(code) readPacket({name='bz_diver_state',code}) end
+function Color(r,g,b,a) return {r=r,g=g,b=b,a=a} end
+CHAN_VOICE=2;TEXT_ALIGN_CENTER=1;TEXT_ALIGN_LEFT=0;TEXT_ALIGN_RIGHT=2
+local function unit(u,v) assert(u>=0 and u<=1.00001 and v>=0 and v<=1.00001,'bad UV') end
+local function screen(x,y,w,h)
+    assert(x>=0 and y>=0 and w>=0 and h>=0 and x+w<=width and y+h<=height,'HUD bounds')
+end
+local mat={IsError=no,GetName=function() return 'screen' end}
+function Material() return mat end
+function CreateMaterial() return mat end
+local copies,verts,draws,labels=0,0,0,{}
+render={SetMaterial=noop,UpdateScreenEffectTexture=function() copies=copies+1 end,GetScreenEffectTexture=function() return mat end}
+MATERIAL_QUADS=7
+mesh={Begin=function(mode,n) assert(verts==0 and mode==MATERIAL_QUADS);verts=n*4 end,
+    Position=function(pt) assert(isvector(pt)) end,Color=noop,TexCoord=function(_,u,v) unit(u,v) end,
+    AdvanceVertex=function() verts=verts-1 end,End=function() assert(verts==0);draws=draws+1 end}
+surface={CreateFont=noop,SetMaterial=noop,SetDrawColor=noop,DrawLine=noop,DrawRect=screen,
+    DrawPoly=function(quad)
+        for _,a in ipairs(quad) do screen(a.x,a.y,0,0);unit(a.u,a.v) end
+    end,
+    DrawTexturedRectUV=function(x,y,w,h,u,v,u2,v2) screen(x,y,w,h);unit(u,v);unit(u2,v2) end}
+draw={RoundedBox=function(_,x,y,w,h) screen(x,y,w,h) end}
+BZ.DrawLabel=function(w,text,_,x,y,_,align)
+    screen(align==TEXT_ALIGN_RIGHT and x-w or x,y,w,0)
+    labels[text]=true
+end
+include('bizarre/sh_diver.lua');include('bizarre/cl_diver.lua')
+D=BZ.Diver
+for _,language in ipairs({'en','ru'}) do
+    local strings=include('bizarre/locale/'..language..'.lua')
+    BZ.L=function(k) return assert(strings[k]) end
+    for _,res in ipairs({{640,480},{1280,720},{1920,1080},{3440,1440}}) do
+        width,height=res[1],res[2]
+        run('OnScreenSizeChanged')
+        labels={}
+        state(1);run('HUDPaint');state(2);run('HUDPaint')
+        check(labels[strings['diver.ready']] and labels[strings['diver.blocked']],'hint')
+        readPacket(openPacket)
+        local q=D.active[me]
+        check(q and math.abs(q.far-q.near-24)<.01)
+        local elsewhere=V(333,-100,24)
+        mv.pos=elsewhere;mv.keys=IN_FORWARD
+        check(not run('Move',me,mv) and mv.pos==elsewhere,'stale segment after relocation')
+        mv.pos=q.a;mv.angle=0;mv.keys=IN_FORWARD
+        local first=mv.pos
+        run('Move',me,mv)
+        local predicted=mv.pos
+        mv.pos=first
+        run('Move',me,mv)
+        check(mv.pos:Distance(predicted)<.001,'prediction replay advanced twice')
+        mv.pos=D.Point(q,.5);mv.keys=IN_BACK
+        run('Move',me,mv)
+        check(D.Progress(q,mv.pos)<.5,'client reverse')
+        for i=0,100 do
+            me.pos=D.Point(q,i/100)
+            local view={origin=me.pos+Z*64+Y*6}
+            run('PostHGCalcView',me,view)
+            assert(view.origin.x<=-4.99 or view.origin.x>=28.99,'camera in wall')
+            local copy=copies
+            run('HUDPaintBackground')
+            assert(copies-copy<=1 and (i~=50 or copies==copy),'screen copies')
+            run('HUDPaint')
+        end
+        me.pos=D.Point(q,.5)
+        local sound={Volume=.65,SoundLevel=70}
+        run('EntityEmitSound',sound)
+        check(sound.Volume<.65 and sound.Volume>.2 and run('PreDrawViewModel')==true)
+        check(not run('EntityEmitSound',{Channel=CHAN_VOICE,Volume=1,SoundLevel=70}))
+        mv.keys=0;run('Move',me,mv);run('HUDPaint')
+        state(5);run('HUDPaint')
+        state(4);run('HUDPaint')
+        check(labels[strings['diver.pause']] and labels[strings['diver.back']] and labels[strings['diver.forward']])
+        state(0)
+        check(not D.active[me] and not next(hooks.HUDPaint) and not next(hooks.EntityEmitSound)
+            and not next(hooks.PostHGCalcView) and not next(hooks.PreDrawViewModel),'client release')
+    end
+end
+copies=0;draws=0
+for _=1,9 do readPacket(entryWave) end
+run('PostDrawTranslucentRenderables',true,false,false)
+check(draws==0,'depth')
+run('PostDrawTranslucentRenderables',false,false,false)
+check(copies==1 and draws==12,'wave budget')
+now=now+1;run('Think')
+check(not next(hooks.Think) and not next(hooks.PostDrawTranslucentRenderables),'wave expiry')
+readPacket(openPacket);readPacket(entryWave);run('PreCleanupMap')
+check(not next(D.active) and not next(hooks.Think) and not next(hooks.HUDPaint),'map cleanup')
+local function contract(var,path,needles)
+    local root=os.getenv(var)
+    if not root then return end
+    local f=assert(io.open(root..path));local src=f:read('*a');f:close()
+    for _,needle in ipairs(needles) do check(src:find(needle,1,true),path..' missing '..needle) end
+end
+local z='BZ_ZCITY_FULL_ROOT'
+contract(z,'/lua/homigrad/fake/sv_tier_0.lua',{'hook_Run("Ragdoll_Create", ply, ragdoll)','hook_Run("Fake", ply, ragdoll','ply:GetPos() - ply:GetBoneMatrix(0):GetTranslation() + vector_up * 36','hook.Add("DoPlayerDeath", "Fake"'})
+contract(z,'/lua/homigrad/organism/tier_1/sv_organism.lua',{'hook.Run("HG_OnOtrub", owner); hook.Run("PlayerDropWeapon", owner)'})
+contract(z,'/lua/homigrad/dynamic_anims_util/animations/legkick/sv_legkick.lua',{'hook.Run( "PlayerCanLegAttack", self ) == false','self.InLegKick = CurTime()'})
+contract(z,'/lua/homigrad/movement/sh_inertia.lua',{'mv:SetMaxSpeed(inertia_len)','cmd:KeyDown(IN_JUMP)'})
+contract(z,'/lua/homigrad/cl_camera.lua',{'hook_Run("PostHGCalcView", ply, view)','hook_Run("PostPostHGCalcView", ply, view)'})
+contract(z,'/lua/weapons/homigrad_base/sh_bullet.lua',{'bullet.Attacker = owner','bullet.Inflictor = self'})
+contract(z,'/lua/homigrad/phys_bullets/sh_plugin.lua',{'PLUGIN:RunHook("BulletPostSetup", bullet)','PLUGIN:RunHook("BulletThink", self) == false','function PLUGIN.Class_Bullet:Remove()'})
+contract('BZ_WFA_ROOT','/weapons/weapon_aa12.lua',{'SWEP.Base = "homigrad_base"'})
+print(('DIVER DOWN: %d checks, %d synthetic traces. No Source server.'):format(count,probes))

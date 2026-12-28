@@ -202,8 +202,7 @@ local function open(catalog)
                     local row=scroll:Add('DButton'); row:Dock(TOP); row:DockMargin(0,0,0,5); row:SetTall(52); row:SetText('')
                     local help=kind==1 and ('help.'..id) or ('weapon.'..id:sub(11))
                     if BZ.L(help)~=help then BZ.BindText(row,'SetTooltip',help) end
-                    local beta=kind==1 and (id=='parallel_paradox' or id=='schultz_ii')
-                    local badge=beta and 'BETA' or kind==1 and id=='off_axis' and 'EXPERIMENTAL'
+                    local badge=kind==1 and id=='schultz_ii' and 'BETA'
                     local titleWidth,badgeWidth
                     if badge then
                         surface.SetFont('DermaDefaultBold')

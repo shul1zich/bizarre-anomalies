@@ -146,7 +146,7 @@ function S.Player(p,t,epoch)
     local b=S.Body(p); if not IsValid(b) then return end
     local s={t=t,epoch=epoch,alive=p:Alive(),rag=b~=p,body=b,pos=b:GetPos(),center=b:WorldSpaceCenter(),ang=b:GetAngles(),
         eye=p:EyeAngles(),vel=p:GetVelocity(),phys=b~=p and S.Physics(b) or nil,vehicle=p:InVehicle(),
-        blocked=p:GetMaterial()=='NULL' or b:GetMaterial()=='NULL',hp=p:Health(),armor=p:Armor(),model=p:GetModel()}
+        blocked=(BZ.Diver and BZ.Diver.active[p]~=nil) or p:GetMaterial()=='NULL' or b:GetMaterial()=='NULL',hp=p:Health(),armor=p:Armor(),model=p:GetModel()}
     s.camPos,s.camAng=S.Camera(p,b)
     if not s.alive then return s end
     if type(p.organism)~='table' then return end

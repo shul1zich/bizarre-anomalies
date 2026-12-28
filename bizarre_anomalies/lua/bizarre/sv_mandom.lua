@@ -576,7 +576,7 @@ local function activate(p)
     if now<math.max(o.given,recordStart)+C.Seconds then return false,'history' end
     local center=position(p,o); local cutoff=now-C.Seconds; local own=targetFrame(tracks[p],cutoff)
     if not center or not own or not own.alive then return false,'no living history' end
-    if own.blocked or own.vehicle or (epochs[p] or 0)~=own.epoch then return false,'body/epoch' end
+    if (BZ.Diver and BZ.Diver.active[p]) or own.blocked or own.vehicle or (epochs[p] or 0)~=own.epoch then return false,'body/epoch' end
     local q={owner=p,center=center,now=now,start=now,entries={},players={},protected={},restoring={},weaponTargets={},groundTargets={}}
     for e,tr in pairs(tracks) do
         local target=targetFrame(tr,cutoff); local live=tr.last; local kind=tr.kind
@@ -584,7 +584,7 @@ local function activate(p)
         if valid(e) then if kind=='player' then b=S.Body(e) else b=e end end
         local pos=valid(b) and b:WorldSpaceCenter() or (kind=='player' and lastBody[e]) or live.center
         -- A living entity outside the recording area must not be selected by a stale pose.
-        if valid(e) and kind=='player' and not valid(b) and e:Alive() then pos=nil end
+        if valid(e) and kind=='player' and ((not valid(b) and e:Alive()) or (BZ.Diver and BZ.Diver.active[e])) then pos=nil end
         if (e==p or near(pos,{center},C.Radius)) then
             if kind=='player' then
                 if valid(e) and not e:Alive() and target and not target.alive and target.epoch==(epochs[e] or 0) and valid(b) and b==target.body then

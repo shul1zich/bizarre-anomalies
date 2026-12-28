@@ -4,6 +4,7 @@ S.owners={}
 S.active={}
 for _,id in ipairs({'state','turn','cycle','activate','aspect','hawk','blood','assist','six'}) do util.AddNetworkString('bz_schultz_'..id) end
 function S.Free(p,t)
+    if BZ.Diver and BZ.Diver.active[p] then return false end
     if not S.Live(p) or p:InVehicle() or BZ.Body(p)~=p then return false end
     local W=BZ.WOU
     return not W.Forced(p,t) and not W.Immobile(p,t) and not W.FateLocked(p)

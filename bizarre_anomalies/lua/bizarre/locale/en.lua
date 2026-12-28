@@ -1,6 +1,12 @@
 -- Client-facing BZR copy. Keep IDs and format arguments aligned across languages.
 local text={
     ['help.off_axis']="GRAVITY WALK · Press the key shown on your compass (default O) to switch personal gravity on or off. Keep moving to follow walls, ceilings and corners. Jump away from the surface to switch walls.",
+    ['help.diver_down']="Walk straight into a solid wall and keep moving to slip through in four seconds. Back up or turn around to return. Stand still too long and the wall pushes you back. You need clear footing on both sides.",
+    ['diver.ready']="Passage clear",
+    ['diver.blocked']="No safe passage",
+    ['diver.pause']="Paused",
+    ['diver.back']="Returning",
+    ['diver.forward']="Crossing",
     ['settings.bz_axis_key']="GRAVITY WALK key (letter or KEY_ code).",
     ['axis.ground']="Ground",
     ['axis.wall']="Wall",

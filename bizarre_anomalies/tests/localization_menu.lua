@@ -69,7 +69,7 @@ local function find(kind,attr,val)
     error(kind..' not found: '..tostring(val))
 end
 dofile('lua/bizarre/cl_admin.lua')
-receive('bz_admin_open',1,'weapon_bz_wou','11 — WONDER OF U',4,'off_axis','16 — OFF AXIS','parallel_paradox','15 — PARALLEL PARADOX',false,'schultz_ii','13 — SCHULTZ II · THE REVENANT','schultz','SCHULTZ',
+receive('bz_admin_open',1,'weapon_bz_wou','11 — WONDER OF U',5,'diver_down','17 — DIVER DOWN','off_axis','16 — OFF AXIS','parallel_paradox','15 — PARALLEL PARADOX',false,'schultz_ii','13 — SCHULTZ II · THE REVENANT','schultz','SCHULTZ',
     1,'door_paradox','Door Paradox','admin.doors',2,'mode','admin.scale',2,'rare','admin.rare','all','admin.all',
     'revenge','admin.breaking',2,'off','admin.unbreakable','on','admin.breakable')
 receive('bz_admin_reply','doors.started',true,4,10)
@@ -84,7 +84,7 @@ local function check(lang)
     find('column','Name',BZ.L('menu.player'))
     find('DTab','Text',BZ.L('menu.events'))
     find('DButton','Tooltip',BZ.L('weapon.wou'))
-    for _,key in ipairs({'help.off_axis','help.parallel_paradox','help.schultz_ii','help.schultz','weapon.wou'}) do
+    for _,key in ipairs({'help.diver_down','help.off_axis','help.parallel_paradox','help.schultz_ii','help.schultz','weapon.wou'}) do
         local row=find('DButton','Tooltip',BZ.L(key))
         row.IsHovered=yes
         local count,experimental=0,0
@@ -98,8 +98,8 @@ local function check(lang)
             end
         end}
         row:Paint(420,52)
-        assert(experimental==(key=='help.off_axis' and 1 or 0))
-        assert(count==((key=='help.parallel_paradox' or key=='help.schultz_ii') and 1 or 0))
+        assert(experimental==0)
+        assert(count==(key=='help.schultz_ii' and 1 or 0))
     end
     find('DLabel','Text',BZ.L('doors.started',4,10))
     find('DLabel','Text',BZ.L('admin.scale'))
