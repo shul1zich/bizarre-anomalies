@@ -1,5 +1,9 @@
 # Bizarre Anomalies v0.23.1 — INVERSE
 
+> **[POCKET DIMENSION · experimental branch](bizarre_anomalies/POCKET_DIMENSION.md)**
+> Private Z-City test. Two players and two free server slots per room. Run `bz_dimension_give <userid>` as admin.
+> Экспериментальная сборка для приватного теста. На комнату нужны два игрока и два свободных слота. Команды и сценарии проверки приведены в [инструкции](bizarre_anomalies/POCKET_DIMENSION.md).
+
 Bizarre Anomalies is a multiplayer addon for **Garry’s Mod with Z-City**. Stop time, fight for control of another player's mind in a series of skill checks, or send a double ahead while you slip away. The powers interact with Z-City’s weapons, injuries and ragdolls. This build includes both forms of SCHULTZ, TIME STOP, PARALLEL PARADOX and the server-wide Door Paradox event.
 
 **[18 — INVERSE](bizarre_anomalies/INVERSE.md)** · Pick one threat to shrug off. Everything else hits harder the farther it sits from your immunity. Start with fists, equip INVERSE and hold primary fire to climb one tier every 3 seconds. Secondary fire takes you down a tier in 1.5 seconds. The green bar fills as you charge. The red bar drains as you step down or lose a tier every 9 seconds. Switch weapons freely. Beware of a punch when you're set to block grenades.

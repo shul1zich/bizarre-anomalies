@@ -190,6 +190,7 @@ end
 -- followed by native death. Observe the committed edge on the owner tick,
 -- outside the physiology callback, including direct unconsciousness writes.
 function R.Blackout(s)
+    if s.p.BZPocketLink==true then s.unconscious=true; return false end
     local o=s.p.organism
     if not o.otrub then s.unconscious=false; return false end
     if s.unconscious or not o.alive then return false end
@@ -202,7 +203,7 @@ net.Receive('bz_rev_return',function(_,p)
 end)
 function R.Died(p,_,killer)
     R.ForgetLocks(p)
-    local denied=BZ.Suppressed(p)
+    local denied=BZ.Suppressed(p) or p.BZPocketLink==true
     R.DropTarget(p,'death')
     local s=R.owners[p]
     if not s or s.death then return end

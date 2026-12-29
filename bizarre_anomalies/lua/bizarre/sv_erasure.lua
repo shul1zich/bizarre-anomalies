@@ -6,7 +6,7 @@ local skipReady,skipTimers,previews={},{},{}
 local clearSkip
 local serial=0
 local finish,bind,unbind,bindLife,unbindLife
-local function alive(p) return IsValid(p) and p:IsPlayer() and p:Alive() end
+local function alive(p) return IsValid(p) and p:IsPlayer() and not p.BZPocket and not p.BZPocketLink and p:Alive() end
 local function playerOf(e)
     local p=BZ.PlayerOfBody(e)
     if IsValid(p) then return p end

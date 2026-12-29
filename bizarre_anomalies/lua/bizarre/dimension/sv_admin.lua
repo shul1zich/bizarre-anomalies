@@ -1,0 +1,73 @@
+local D=BZ.Dimension
+local function user(arg)
+    local n=tonumber(arg)
+    if not n then return end
+    for _,p in ipairs(player.GetHumans()) do if p:UserID()==n then return p end end
+end
+local function command(name,fn)
+    concommand.Add('bz_dimension_'..name,function(admin,_,args)
+        if IsValid(admin) and not admin:IsAdmin() then BZ.Console(admin,'admin.denied');return end
+        fn(admin,args)
+    end)
+end
+command('give',function(admin,args)
+    local p=user(args[1])
+    if not IsValid(p) or not p:Alive() or D.members[p] then BZ.Console(admin,'pd.user');return end
+    if not p:HasWeapon(D.class) then p:Give(D.class,true) end
+    BZ.Console(admin,p:HasWeapon(D.class) and 'pd.given' or 'pd.giveFailed')
+end)
+command('force',function(admin,args)
+    local a,b=user(args[1]),user(args[2])
+    if not IsValid(a) or not IsValid(b) then BZ.Console(admin,'pd.user');return end
+    local ok,reason=D.Start(a,b,true,admin)
+    BZ.Console(admin,ok and 'pd.prepare' or reason)
+end)
+command('end',function(admin,args)
+    local m=D.members[user(args[1])]
+    if not m then BZ.Console(admin,'pd.user');return end
+    D.End(m.session,'admin')
+    BZ.Console(admin,'pd.end')
+end)
+command('cleanup',function(admin)
+    D.Cleanup('admin_cleanup')
+    BZ.Console(admin,'pd.empty')
+end)
+command('debug',function(admin,args)
+    if args[1]=='0' or args[1]=='1' then D.debug=args[1]=='1' end
+    BZ.Console(admin,'pd.debug',D.debug and 1 or 0)
+end)
+command('anchor',function(admin,args)
+    local x,y,z=tonumber(args[1]),tonumber(args[2]),tonumber(args[3])
+    if args[1]=='auto' then D.anchor=nil
+    elseif args[1]=='here' and IsValid(admin) then D.anchor=admin:GetPos()
+    elseif x and y and z and math.max(math.abs(x),math.abs(y),math.abs(z))<16380 then
+        D.anchor=Vector(x,y,z)
+    else BZ.Console(admin,'pd.usage');return end
+    BZ.Console(admin,'pd.anchor',tostring(D.anchor or 'auto'))
+end)
+local function report(admin,line)
+    if IsValid(admin) then admin:PrintMessage(HUD_PRINTCONSOLE,line..'\n') else print(line) end
+end
+local function org(o)
+    if not o then return '-' end
+    return ('alive=%s out=%s blood=%.0f bleed=%.1f pulse=%.0f brain=%.2f stamina=%.0f'):format(
+        tostring(o.alive),tostring(o.otrub),o.blood or 0,o.bleed or 0,o.pulse or 0,o.brain or 0,
+        o.stamina and o.stamina[1] or 0)
+end
+command('status',function(admin)
+    report(admin,('[POCKET] debug=%s anchor=%s freeSlots=%d last=%s'):format(tostring(D.debug),
+        tostring(D.anchor or 'auto'),game.MaxPlayers()-player.GetCount(),D.last or '-'))
+    if not next(D.sessions) then BZ.Console(admin,'pd.empty') end
+    for _,s in pairs(D.sessions) do
+        report(admin,('#%d %s floor=%s size=%d reason=%s'):format(s.id,s.phase,tostring(s.center),s.size,s.reason or '-'))
+        for _,m in ipairs(s.pair) do
+            local r,b=m.rag,m.bot
+            report(admin,(' user=%d active=%s camera=%s ack_age=%.2f input_age=%.2f'):format(
+                m.uid,m.link and 'proxy' or 'real',tostring(m.camera or '-'),
+                m.ready and CurTime()-m.ready or -1,m.input.at and CurTime()-m.input.at or -1))
+            report(admin,(' real %s rag=%s pos=%s'):format(org(m.real),tostring(r),IsValid(r) and tostring(r:GetPos()) or '-'))
+            report(admin,(' temp %s bot=%s body=%s pos=%s'):format(org(m.temporary),tostring(b),
+                tostring(BZ.Body(b)),IsValid(b) and tostring(BZ.Body(b):GetPos()) or '-'))
+        end
+    end
+end)

@@ -1,6 +1,6 @@
 local W,C=BZ.WOU,BZ.WOUConfig
 function W.Live(p)
-    return IsValid(p) and p:IsPlayer() and p:Alive() and type(p.organism)=='table' and p.organism.owner==p
+    return IsValid(p) and p:IsPlayer() and not p.BZPocket and p:Alive() and type(p.organism)=='table' and p.organism.owner==p
 end
 
 function W.Forced(p,now)

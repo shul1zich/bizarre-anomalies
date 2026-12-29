@@ -105,11 +105,11 @@ local function record()
     -- Owners always get a slot, even on a crowded server.
     local ordered={}
     for p in pairs(owners) do if valid(p) then ordered[#ordered+1]=p end end
-    for _,p in ipairs(all) do if not owners[p] then ordered[#ordered+1]=p end end
+    for _,p in ipairs(all) do if not owners[p] and not p.BZPocket then ordered[#ordered+1]=p end end
     for _,p in ipairs(ordered) do
         local b=S.Body(p); local pos=valid(b) and b:WorldSpaceCenter() or lastBody[p]
         if valid(b) then lastBody[p]=pos end
-        if owners[p] or (n<C.MaxPlayers and near(pos,centers,C.Radius+C.Margin)) then
+        if not p.BZPocketLink and (owners[p] or (n<C.MaxPlayers and near(pos,centers,C.Radius+C.Margin))) then
             local ok,s=guard('player snapshot',S.Player,p,now,epochs[p] or 0)
             if ok and s then
                 push(p,s,'player'); n=n+1
@@ -120,7 +120,7 @@ local function record()
     local candidates={}; local visited={}
     for _,center in ipairs(centers) do
         for _,e in ipairs(ents.FindInSphere(center,C.Radius+C.Margin)) do
-            if not visited[e] and not bodies[e] then
+            if not visited[e] and not bodies[e] and not e.BZPocket then
                 visited[e]=true; local kind=S.Kind(e)
                 if kind then candidates[#candidates+1]={e=e,kind=kind,d=e:WorldSpaceCenter():DistToSqr(center)} end
             end
@@ -566,6 +566,7 @@ function M.Suppress(p)
 end
 function M.TemporalBusy() return session~=nil end
 local function activate(p)
+    if p.BZPocketLink then return false,'pocket dimension' end
     if BZ.TimeStop and BZ.TimeStop.Busy() then return false end
     if BZ.Suppressed and BZ.Suppressed(p) then return false end
     if BZ.Evade and BZ.Evade.IsCaptured and BZ.Evade.IsCaptured(p) then return false,'stylish evade capture' end
@@ -588,7 +589,7 @@ local function activate(p)
         if valid(e) then if kind=='player' then b=S.Body(e) else b=e end end
         local pos=valid(b) and b:WorldSpaceCenter() or (kind=='player' and lastBody[e]) or live.center
         -- A living entity outside the recording area must not be selected by a stale pose.
-        if valid(e) and kind=='player' and ((not valid(b) and e:Alive()) or (BZ.Diver and BZ.Diver.active[e])) then pos=nil end
+        if valid(e) and kind=='player' and (e.BZPocketLink or (not valid(b) and e:Alive()) or (BZ.Diver and BZ.Diver.active[e])) then pos=nil end
         if (e==p or near(pos,{center},C.Radius)) then
             if kind=='player' then
                 if valid(e) and not e:Alive() and target and not target.alive and target.epoch==(epochs[e] or 0) and valid(b) and b==target.body then

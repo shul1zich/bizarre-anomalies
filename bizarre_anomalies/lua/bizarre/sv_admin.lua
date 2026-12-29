@@ -45,6 +45,7 @@ BZ.RegisterEvent('door_paradox','Door Paradox','admin.doors',{
 -- Reset each module independently: a failure in one must not block others.
 function BZ.ResetAllAnomalies()
     local success=true
+    if BZ.Dimension then BZ.Dimension.Cleanup('reset') end
     for id,entry in pairs(A.anomaly) do
         local ok,err=pcall(function()
             if isfunction(entry.reset) then entry.reset()
@@ -114,7 +115,7 @@ net.Receive('bz_admin_action',function(_,p)
     local kind,id,target=net.ReadUInt(2),net.ReadString(),net.ReadEntity()
     if #id>128 then return end
     if kind==3 then local success=BZ.ResetAllAnomalies(); reply(p,success and 'admin.cleared' or 'admin.partial',success); return end
-    if kind~=2 and (not IsValid(target) or not target:IsPlayer() or (not target:Alive() and not (kind==1 and (id=='mandom' or id=='schultz_ii') and BZ.AnomalyActive(target,id)))) then reply(p,'admin.living'); return end
+    if kind~=2 and (not IsValid(target) or not target:IsPlayer() or target.BZPocket or (not target:Alive() and not (kind==1 and (id=='mandom' or id=='schultz_ii') and BZ.AnomalyActive(target,id)))) then reply(p,'admin.living'); return end
     local ok,result,msg,n,total
     if kind==0 then
         if not A.weapon[id] then reply(p,'admin.badWeapon'); return end

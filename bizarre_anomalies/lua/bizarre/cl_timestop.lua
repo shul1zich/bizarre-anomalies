@@ -86,6 +86,7 @@ net.Receive('bz_ts_state',function()
 end)
 
 local function locked(p)
+    if BZ.Dimension and BZ.Dimension.view then return false end
     return q and not q.prep and not q.release and IsValid(p) and p:Alive() and (q.mobile[p:EntIndex()] or 0)<=CurTime()
 end
 local function unbind()

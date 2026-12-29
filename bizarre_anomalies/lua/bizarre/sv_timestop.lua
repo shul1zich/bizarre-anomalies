@@ -10,7 +10,7 @@ function T.Live(p) return BZ.Schultz.Live(p) and p.organism.alive end
 function T.Busy() return T.world~=nil or T.prep~=nil or T.releasing==true end
 function T.Frozen(p)
     local q=T.world
-    return q~=nil and IsValid(p) and p:IsPlayer() and p:Alive() and not q.mobile[p]
+    return q~=nil and IsValid(p) and p:IsPlayer() and p:Alive() and not p.BZPocket and not q.mobile[p]
 end
 local function eligible(p,t)
     return T.Live(p) and not BZ.Suppressed(p) and BZ.Schultz.Control(p,t)

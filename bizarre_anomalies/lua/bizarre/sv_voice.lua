@@ -6,7 +6,7 @@ local running=false
 local serial=0
 for _,n in ipairs({'bz_voice_state','bz_voice_level'}) do util.AddNetworkString(n) end
 local function validPlayer(p)
-    return IsValid(p) and p:IsPlayer() and p:Alive() and type(p.organism)=='table'
+    return IsValid(p) and p:IsPlayer() and not p.BZPocket and p:Alive() and type(p.organism)=='table'
         and isnumber(p.organism.blood)
 end
 local function canSpeak(p)

@@ -1,0 +1,25 @@
+if BZ.Dimension and BZ.Dimension.Cleanup then BZ.Dimension.Cleanup('reload') end
+local D={
+    class='weapon_bz_dimension', hands='weapon_hands_sh', panel='bz_dimension_panel',
+    range=400, thickness=16, sizes={1000,704}, height=400, spacing=500,
+    fade=.32, mask=bit.bor(IN_ATTACK,IN_ATTACK2,IN_RELOAD,IN_USE,IN_DUCK,IN_JUMP,
+        IN_FORWARD,IN_BACK,IN_MOVELEFT,IN_MOVERIGHT,IN_SPEED,IN_WALK)
+}
+BZ.Dimension=D
+-- Floor centre is the single reference for collision, rendering and spawns.
+function D.Panels(c,size)
+    local r,t,h=size/2,D.thickness/2,D.height/2
+    return {
+        {c-Vector(0,0,t),Vector(r+2*t,r+2*t,t)},
+        {c+Vector(0,0,2*h+t),Vector(r+2*t,r+2*t,t)},
+        {c+Vector(r+t,0,h),Vector(t,r+2*t,h)},
+        {c+Vector(-r-t,0,h),Vector(t,r+2*t,h)},
+        {c+Vector(0,r+t,h),Vector(r,t,h)},
+        {c+Vector(0,-r-t,h),Vector(r,t,h)}
+    }
+end
+function D.Inside(s,pos,margin)
+    local r=s.size/2+margin
+    local v=pos-s.center
+    return math.abs(v.x)<=r and math.abs(v.y)<=r and v.z>=-margin and v.z<=D.height+margin
+end

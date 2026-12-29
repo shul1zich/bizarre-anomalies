@@ -39,7 +39,7 @@ local function releaseObject(q,e,s)
     end
 end
 local function pauseObject(q,e)
-    if not IsValid(e) or e:IsPlayer() or e:IsWorld() or q.objects[e] or q.free[e] then return end
+    if not IsValid(e) or e:IsPlayer() or e:IsWorld() or e.BZPocket or q.objects[e] or q.free[e] then return end
     local mt=e:GetMoveType()
     local npc=e:IsNPC() or e:IsNextBot()
     local rag=e:IsRagdoll()

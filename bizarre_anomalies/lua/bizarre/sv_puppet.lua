@@ -4,7 +4,7 @@ local ID='BZ.Puppet.Active'
 local sessions,byPlayer,pending={},{},{}
 local serial,active=0,false
 local pulsePatch
-local function valid(p) return IsValid(p) and p:IsPlayer() and p:Alive() end
+local function valid(p) return IsValid(p) and p:IsPlayer() and not p.BZPocket and p:Alive() end
 local function human(p) return IsValid(p) and p:IsPlayer() and not p:IsBot() end
 local function send(p,n,writer,unreliable)
     if not human(p) then return end

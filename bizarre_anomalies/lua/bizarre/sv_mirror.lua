@@ -10,7 +10,7 @@ local virtualBullets={}
 local exitGuardActive=false
 local ExitID='BZ.Mirror.VirtualExit'
 local function valid(p)
-    return IsValid(p) and p:IsPlayer() and p:Alive() and type(p.organism)=='table' and p.organism.owner==p
+    return IsValid(p) and p:IsPlayer() and not p.BZPocket and p:Alive() and type(p.organism)=='table' and p.organism.owner==p
 end
 local function msg(p,s,...)
     if IsValid(p) and p:IsPlayer() and not p:IsBot() then BZ.Notify(p,s,...) end

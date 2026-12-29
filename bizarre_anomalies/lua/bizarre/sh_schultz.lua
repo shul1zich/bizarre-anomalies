@@ -25,7 +25,7 @@ S.Forms={
         cooldown={quick=0,pipe=40,ricochet=40,disarm=20,six=30}}
 }
 function S.Live(p)
-    return IsValid(p) and p:IsPlayer() and p:Alive() and p.organism and p.organism.owner==p
+    return IsValid(p) and p:IsPlayer() and type(p.BZPocket)~='number' and p:Alive() and p.organism and p.organism.owner==p
 end
 local guns={pistol=true,ar2=true,shotgun=true,smg=true,crossbow=true,rpg=true,revolver=true,duel=true}
 local melee={melee=true,melee2=true,knife=true}

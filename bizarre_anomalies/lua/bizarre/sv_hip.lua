@@ -10,7 +10,7 @@ local function guarded(label,fn,...)
     return ok,result
 end
 for _,n in ipairs({'bz_hip_state','bz_duel_round','bz_duel_check','bz_duel_score'}) do util.AddNetworkString(n) end
-local function valid(p) return IsValid(p) and p:IsPlayer() and p:Alive() end
+local function valid(p) return IsValid(p) and p:IsPlayer() and not p.BZPocket and not p.BZPocketLink and p:Alive() end
 function BZ.HipBusy(p) return duels[p]~=nil or locks[p]~=nil end
 local function puppetBusy(p) return BZ.Puppet and BZ.Puppet.IsBusy and BZ.Puppet.IsBusy(p) end
 local function unavailable(p) return BZ.Suppressed and BZ.Suppressed(p) or puppetBusy(p) end

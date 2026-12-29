@@ -5,7 +5,7 @@ BZ.Debt=D
 local ID='BZ.Debt'; local owners={}; local proxy; local refreshTimer
 util.AddNetworkString('bz_debt_owner')
 local function valid(p)
-    return IsValid(p) and p:IsPlayer() and p:Alive() and type(p.organism)=='table' and p.organism.owner==p
+    return IsValid(p) and p:IsPlayer() and not p.BZPocket and p:Alive() and type(p.organism)=='table' and p.organism.owner==p
 end
 local function bodyOf(p)
     if not valid(p) then return end

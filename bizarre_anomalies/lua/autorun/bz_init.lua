@@ -21,6 +21,8 @@ if SERVER then
     AddCSLuaFile('bizarre/schultz/cl_response.lua')
     AddCSLuaFile('bizarre/cl_schultz_hawk.lua')
     AddCSLuaFile('bizarre/sh_config.lua')
+    AddCSLuaFile('bizarre/dimension/sh_config.lua')
+    AddCSLuaFile('bizarre/dimension/cl_view.lua')
     AddCSLuaFile('bizarre/sh_axis.lua')
     AddCSLuaFile('bizarre/axis/sh_geometry.lua')
     AddCSLuaFile('bizarre/axis/sh_motion.lua')
@@ -82,6 +84,7 @@ if SERVER then
     AddCSLuaFile('bizarre/cl_doors.lua')
 end
 include('bizarre/sh_config.lua')
+include('bizarre/dimension/sh_config.lua')
 if SERVER then include('bizarre/locale/sv_messages.lua') else include('bizarre/locale/cl_main.lua') end
 include('bizarre/sh_timestop.lua')
 include('bizarre/sh_wou.lua')
@@ -146,6 +149,7 @@ if SERVER then
     include('bizarre/sv_diver.lua')
     include('bizarre/inverse/sv_inverse.lua')
     include('bizarre/sv_admin.lua')
+    include('bizarre/dimension/sv_session.lua')
 else
     include('bizarre/cl_feedback.lua')
     include('bizarre/cl_evade_motion.lua')
@@ -172,4 +176,5 @@ else
     include('bizarre/cl_neural_trials.lua')
     include('bizarre/cl_puppet.lua')
     include('bizarre/cl_admin.lua')
+    include('bizarre/dimension/cl_view.lua')
 end
