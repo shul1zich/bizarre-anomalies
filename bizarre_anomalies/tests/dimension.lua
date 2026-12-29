@@ -19,7 +19,7 @@ math.Approach=function(x,t,d) return x+math.Clamp(t-x,-d,d) end
 bit={bor=function(...) local n=0;for _,k in ipairs({...}) do n=n|k end; return n end,band=function(a,b) return a&b end}
 for i,k in ipairs({'IN_ATTACK','IN_ATTACK2','IN_RELOAD','IN_USE','IN_DUCK','IN_JUMP','IN_FORWARD','IN_BACK','IN_MOVELEFT',
     'IN_MOVERIGHT','IN_SPEED','IN_WALK','MASK_PLAYERSOLID','MASK_SOLID','MASK_WATER','CONTENTS_LADDER','MASK_SHOT','DMG_FALL','DMG_CRUSH',
-    'MASK_SOLID_BRUSHONLY','MOVETYPE_WALK','COLLISION_GROUP_PLAYER','TEAM_SPECTATOR','DMG_CLUB'}) do _G[k]=1<<i end
+    'MASK_SOLID_BRUSHONLY','MOVETYPE_WALK','COLLISION_GROUP_PLAYER','TEAM_SPECTATOR','DMG_CLUB','MOVETYPE_NOCLIP'}) do _G[k]=1<<i end
 local V={};V.__index=V
 function Vector(x,y,z) return setmetatable({x=x or 0,y=y or 0,z=z or 0},V) end
 function V.__add(a,b) return Vector(a.x+b.x,a.y+b.y,a.z+b.z) end
@@ -104,11 +104,12 @@ function E:GetWeapon(k) for _,v in ipairs(self.items) do if v.class==k then retu
 function E:HasWeapon(k) return self:GetWeapon(k)~=nil end
 function E:Give(k)
     local w=ent(k,self.pos)
+    if k=='weapon_bat' then assert(hook.Run('PlayerCanPickupWeapon',self,w)~=false) end
     w.owner=self;self.items[#self.items+1]=w;hook.Run('WeaponEquip',w,self)
     return w
 end
 function E:StripWeapon(k)
-    assert(self.bot and k~='weapon_hands_sh')
+    assert(self.bot and k~='weapon_bat')
     for i,w in ipairs(self.items) do
         if w:GetClass()==k then w:Remove();table.remove(self.items,i);return end
     end
@@ -130,11 +131,21 @@ function E:KillSilent() self:Kill(true) end
 function E:Kick() assert(self.bot and not self.alive);hook.Run('PlayerDisconnected',self);self:Remove() end
 function E:Spawn() assert(self.bot);self.alive=true;hook.Run('PlayerSpawn',self) end
 function E:GetVelocity() return vector_origin end
-function E:Health() return 100 end
+function E:Health() return self.hp or 100 end
+function E:SetHealth(v) self.hp=v end
+function E:GetMaxHealth() return self.maxhp or 100 end
+function E:SetMaxHealth(v) self.maxhp=v end
+function E:GetNWBool(k,def) if self[k]==nil then return def end;return self[k] end
+function E:SetNWBool(k,v) self[k]=v end
+function E:Team() return self.team end
+function E:SetTeam(v) self.team=v end
+function E:HasGodMode() return self.god or false end
+function E:GodDisable() self.god=false end
+function E:SetPlayerClass(v) assert(self.bot);self.PlayerClassName=v or 'none' end
 function E:IsAdmin() return self.admin or false end
-for _,k in ipairs({'PrintMessage','SetTeam','Activate','SetLocalVelocity','UnSpectate','SetNetVar','SetMaxHealth',
-    'Freeze','GodDisable','RemoveAllAmmo','SyncArmor','SetCollisionGroup'}) do E[k]=noop end
-for _,k in ipairs({'IsMotionEnabled','IsNPC','IsNextBot','InVehicle','HasGodMode','IsFrozen'}) do E[k]=no end
+for _,k in ipairs({'PrintMessage','Activate','SetLocalVelocity','UnSpectate','SetNetVar',
+    'Freeze','RemoveAllAmmo','SyncArmor','SetCollisionGroup'}) do E[k]=noop end
+for _,k in ipairs({'IsMotionEnabled','IsNPC','IsNextBot','InVehicle','IsFrozen'}) do E[k]=no end
 local nativeSteps=0
 local function metabolism() nativeSteps=nativeSteps+1 end
 hg={organism={list={},module={metabolism={noop,metabolism}},fake_spine1=.5,fake_spine2=.5,fake_spine3=.5},
@@ -168,7 +179,7 @@ local function patient(bot,name,pos)
     if not bot then humans[#humans+1]=p end
     return p
 end
-local failsAt,count
+local failsAt,count,seedBot
 player={GetHumans=function() return humans end,GetCount=function() return #humans end}
 function player.CreateNextBot(name)
     count=(count or 0)+1
@@ -178,6 +189,7 @@ function player.CreateNextBot(name)
     if b.initialspawn then b:KillSilent() end
     if count%2==0 then b.given=b:Give('weapon_hands_sh') end
     b:Give('extra_item')
+    if seedBot then seedBot(b) end
     return b
 end
 local D
@@ -364,6 +376,7 @@ end
 local function hypoxia(o,dt)
     o.brain=math.min(o.brain+dt/(o.brain<.3 and 300 or 120),1)
 end
+local nativeBat
 local z=os.getenv('BZ_ZCITY_FULL_ROOT')
 if z then
     local function file(name)
@@ -375,7 +388,7 @@ if z then
         return text:sub(i,assert(text:find(b,i,true),b)-1)
     end
     local function glua(script,env)
-        local lua=script:gsub('//','--'):gsub('!=','~='):gsub('!','not ')
+        local lua=script:gsub('//','--'):gsub('!=','~='):gsub('!','not '):gsub('&&',' and '):gsub('||',' or ')
         return assert(load(lua,'Z-City','t',setmetatable(env or {},{__index=_G})))()
     end
     local m=hg.organism.module
@@ -391,36 +404,41 @@ if z then
     local damage=slice(file(root..'modules/sv_lungs'),'org.brain = min(org.brain + timeValue / (org.brain <','\n')
     hypoxia=glua('return function(org,timeValue) local min=math.min; '..damage..' end')
     glua(driver,{module=m,send_organism=noop,send_bareinfo=noop})
-    -- Source hit traces are unavailable here. Exercise the
-    -- native fists state machine down to the server's AttackFront call
-    -- and the kick's real admission checks up to scheduling animation.
-    local hands=slice(file('../weapons/weapon_hands_sh'),'function SWEP:PrimaryAttack(forcespecial)','local concrete = {')
-    util.SharedRandom=function() return 1 end
-    E.GetNetVar=function(_,_,fallback) return fallback end
-    E.SetNextPrimaryFire=function(w,t) w.nextPrimary=t end
-    E.SetNextDown=function(w,t) w.down=t end
-    E.GetNextDown=function(w) return w.down or 0 end
-    E.SetFists=function(w,v) w.fists=v end
-    E.GetFists=function(w) return w.fists end
-    E.GetBlocking=no; E.KeyDown=no; E.Crouching=no
-    E.SetNextSecondaryFire=noop;E.UpdateNextIdle=noop;E.SetLastShootTime=noop
-    E.DoBFSAnimation=function(w,anim) w.animation=anim end
-    E.AttackFront=function(w) w.attacks=(w.attacks or 0)+1 end
-    glua(hands,{SWEP=E,clawClasses={},sound={Play=noop},IsFirstTimePredicted=function() return true end})
-    local kick=slice(file('dynamic_anims_util/animations/legkick/sv_legkick'),'function PLAYER:LegAttack()', 'self:PlayCustomAnims(anim, true')
-    E.GetNWBool=no;E.IsSprinting=no;E.IsBerserk=no;E.EmitSound=noop
-    E.GetNWFloat=function() return 0 end
-    E.IsOnGround=function() return true end
-    E.PlayCustomAnims=function(p,anim)
-        p.kicks=(p.kicks or 0)+1
-        p.animation=anim
+    -- Execute the actual bat configuration, swing, first stamina charge
+    -- and block decision. Physics traces and animation playback require GMod.
+    nativeBat={}
+    local env={SWEP=nativeBat,AddCSLuaFile=noop,IsFirstTimePredicted=function() return true end}
+    glua(file('../weapons/weapon_bat'):gsub('^\239\187\191',''),env)
+    check(D.bat=='weapon_bat' and nativeBat.Base=='weapon_melee' and nativeBat.TwoHanded)
+    check(nativeBat.DamageType==DMG_CLUB and nativeBat.DamagePrimary==25)
+    local melee=file('../weapons/weapon_melee')
+    for _,k in ipairs({'CanPrimaryAttack','CanBlock','KeyDown','InUse','PrimaryAttack'}) do
+        glua(assert(melee:match('function SWEP:'..k..'%([^\n]*.-\nend')),env)
     end
+    glua(slice(melee,'function SWEP:Attack(owner','    self.HitEnts = self.HitEnts or {owner, ent}')..'end',env)
+    glua('function SWEP:CheckBlock(owner)\n'..slice(melee,'local oldblocking = self:GetBlocking()',
+        'if self:GetBlocking() then\n')..'end',env)
+    for _,k in ipairs({'LastBlocked','StartedBlocking','InAttack','AttackTime','Blocking','AttackType',
+        'LastAttack','AttackWait','AttackLength'}) do
+        local key='net'..k
+        nativeBat['Get'..k]=function(w)
+            if w[key]~=nil then return w[key] end
+            if key=='netBlocking' or key=='netInAttack' then return false end
+            return 0
+        end
+        nativeBat['Set'..k]=function(w,v) w[key]=v end
+    end
+    nativeBat.PlayAnim=function(w,anim) w.animation=anim;w.plays=(w.plays or 0)+1 end
+    E.EmitSound=noop
+    E.GetNWFloat=function(_,_,def) return def or 0 end
     hg.GetCurrentCharacter=BZ.Body
-    glua(kick..'self:PlayCustomAnims(anim) end',{PLAYER=E})
+    hg.KeyDown=function(p,k) return bit.band(p.keys or 0,k)~=0 end
+    hg.RagdollCombatInUse=no
     nativeTick=hooks['Org Think'].Main
     check(file('organism/tier_0/sv_tier_0'):find('ragdoll.organism = ply.organism',1,true))
     check(file('fake/sv_tier_0'):find('hg.OverrideSpawn(ply)',1,true))
-    check(file('dynamic_anims_util/animations/legkick/sv_legkick'):find('function PLAYER:LegAttack()',1,true))
+    check(file('dynamic_anims_util/animations/legkick/sv_legkick'):find('weapon_hands_sh',1,true))
+    check(file('../weapons/homigrad_base/sv_drop'):find('or wep.NoDrop then return',1,true))
     check(file('cl_camera'):find('hook.Add("RenderScene", "jopa"',1,true))
     print('Z-City Org Think driver + native blood knockout and brain death branches loaded (other modules stubbed)')
 end
@@ -468,7 +486,12 @@ local function enter(p,q)
     check(s.phase=='fight' and x.link and y.link,s.phase..' '..tostring(s.reason))
     check(x.bot:GetPos():DistToSqr(y.bot:GetPos())==math.min(500,s.size-128)^2)
     local given=x.bot.given and x or y
-    check(given.bot.given==given.hands and #x.bot.items==1 and #y.bot.items==1)
+    check(not IsValid(given.bot.given) and #x.bot.items==1 and #y.bot.items==1)
+    check(x.bat~=y.bat and not p:HasWeapon(D.bat) and not q:HasWeapon(D.bat))
+    for _,m in ipairs(s.pair) do
+        check(m.bat:GetClass()=='weapon_bat' and m.bat:GetOwner()==m.bot and m.bat==m.bot:GetActiveWeapon())
+        check(m.bat.NoDrop and m.bat.bigNoDrop and m.bat.BZPocket==s.id)
+    end
     check(x.bot.organism~=y.bot.organism and x.bot.organism~=p.organism and x.bot.organism.blood==5000)
     check(p.organism.otrub and q.organism.otrub and x.rag.organism==p.organism)
     return x,y,s
@@ -524,7 +547,7 @@ hook.Run('FinishMove',c,outsider)
 check(outsider.origin==c:GetPos() and outsider.velocity==vector_origin)
 local extra=ent('player')
 hook.Run('PlayerInitialSpawn',extra)
-check(x.bot.hidden[extra] and x.hands.hidden[extra])
+check(x.bot.hidden[extra] and x.bat.hidden[extra])
 extra:Remove()
 check(not D.Start(c,b,true))
 check(x.bot.hidden[c] and not x.bot.hidden[b] and s.panels[1].hidden[c])
@@ -532,7 +555,11 @@ check(hook.Run('PlayerCanHearPlayersVoice',a,b)==true)
 check(hook.Run('PlayerCanHearPlayersVoice',c,a)==false)
 check(hook.Run('PlayerCanHearPlayersVoice',a,c)==false)
 check(hook.Run('ZB_CanLootInventory',c,x.rag)==nil)
-check(hook.Run('PlayerCanPickupWeapon',c,x.hands)==false)
+check(hook.Run('PlayerCanPickupWeapon',c,x.bat)==false)
+check(hook.Run('PlayerCanPickupWeapon',a,x.bat)==false and hook.Run('PlayerCanPickupWeapon',y.bot,x.bat)==false)
+check(hook.Run('PlayerCanPickupWeapon',x.bot,ent('weapon_bat'))==false)
+check(hook.Run('PlayerSwitchWeapon',x.bot,x.bat,a.weapon)==true)
+check(hook.Run('PlayerSwitchWeapon',x.bot,nil,x.bat)==nil)
 check(hook.Run('Should Fake Up',a)==false)
 local before=#packets
 check(hook.Run('EntityEmitSound',{Entity=x.bot,SoundName='impact.wav'})==false)
@@ -548,21 +575,29 @@ D.Command(x.bot,cmd);check(cmd.keys==keys and cmd.f==808)
 D.Command(a,cmd);check(cmd.keys==0 and cmd.f==0)
 advance(3);D.Command(x.bot,cmd);check(cmd.keys==0,'stale buttons')
 if z then
-    local fists=x.bot:GetActiveWeapon()
-    fists:PrimaryAttack()
-    check(fists.fists and fists.animation=='fists_draw' and not fists.attacks)
-    advance(4)
-    check(CurTime()>=fists.nextPrimary)
-    fists:PrimaryAttack()
-    check(fists.attacks==1 and fists.animation=='fists_right')
+    local club=x.bot:GetActiveWeapon()
+    for k,v in pairs(nativeBat) do club[k]=v;y.bat[k]=v end
+    club:PrimaryAttack()
+    check(club:GetInAttack() and club.animation=='attack' and club:GetAttackLength()==65)
+    club:PrimaryAttack()
+    check(club.plays==1 and club:GetAttackWait()==.95)
+    club:Attack(x.bot,x.bot,200,false,0)
+    check(x.temporary.stamina.subadd==10 and a.organism.stamina.subadd==0)
+    recv('input',b,s.id,2,0,0,0,0,IN_ATTACK2)
+    D.Command(y.bot,cmd)
+    y.bot.keys=cmd.keys;y.bat:CheckBlock(y.bot)
+    check(y.bat:GetBlocking() and y.bat:GetStartedBlocking()==now)
+    y.bot.keys=0;y.bat:CheckBlock(y.bot);check(not y.bat:GetBlocking())
+    advance(12);x.temporary.larmamputated=true;club:PrimaryAttack()
+    check(club.plays==1,'native two-handed restriction')
+    x.temporary.larmamputated=nil
 end
-recv('action',a,s.id,1);check(x.bot.kicks==1)
-if z then
-    check(x.bot.animation=='kick_pistol_base' and x.temporary.stamina.subadd>0)
-    check(a.organism.stamina.subadd==0)
-end
+recv('action',a,s.id,1);check(not x.bot.kicks)
 recv('action',a,s.id,2);check(IsValid(x.bot.FakeRagdoll))
+x.bat.fakeGun=ent('prop_physics');x.bot.weapon=nil;advance(1)
+check(x.bat.fakeGun.BZPocket==s.id and not x.bot.weapon)
 recv('action',a,s.id,2);check(not x.bot.FakeRagdoll and x.link)
+advance(1);check(x.bot.weapon==x.bat and #x.bot.items==1)
 local inv=a.inventory;inv.meds=1
 local pos=Vector(1500,-120,80)
 x.rag:SetPos(pos)
@@ -576,6 +611,135 @@ check(y.temporary.otrub and y.bot.FakeRagdoll and not b.organism.rarm)
 hit(y.bot.FakeRagdoll,x.bot,5000);clear()
 check(a.alive and b.alive and a.pos==pos and a.organism.blood==4500 and a.organism.bleed==3)
 check(not a.organism.otrub and a.inventory==inv and a.inventory.meds==1)
+check(not IsValid(x.bat) and not IsValid(y.bat) and not IsValid(x.bat.fakeGun))
+-- Simulate only the private server's class grants, not a second damage system.
+do
+    local getStored=weapons.GetStored
+    weapons.GetStored=function(k) if k~='weapon_bat' then return getStored(k) end end
+    local ok,reason=D.Start(a,b,true)
+    check(not ok and reason=='pd.native' and not next(D.members))
+    weapons.GetStored=getStored
+    b:SetMoveType(MOVETYPE_NOCLIP)
+    check(not D.Start(a,b,true),'free noclip is not a special class')
+    b:SetMoveType(MOVETYPE_WALK)
+    BZ.Diver.active[b]={}
+    check(not D.Start(a,b,true),'no ragdoll inside BSP')
+    BZ.Diver.active[b]=nil
+    BZ.Suppressed=function(p) return p==a end
+    check(not D.Start(a,b,true),'suppressed caster')
+    BZ.Suppressed=function(p) return p==b end
+    BZ.Axis.Active=function(p) return p==b end
+    b.BZExamplePower={max=50}
+    local real,grant=b.organism,b.BZExamplePower
+    local originalBat=b:Give('weapon_bat')
+    b:SelectWeapon('weapon_bat')
+    a:SetPos(Vector())
+    traceTarget=b;SWEP.PrimaryAttack(a.weapon)
+    check(D.members[b] and D.members[a] and D.members[b].real==real)
+    traceTarget=nil
+    local session=D.members[b].session
+    scan(a);recv('ready',a,session.id,true,false);recv('ready',b,session.id,true,false);advance(6)
+    local enemy=D.members[b]
+    check(session.phase=='fight' and not enemy.bot.BZExamplePower and enemy.bat~=originalBat)
+    check(not originalBat.BZPocket and not originalBat.NoDrop)
+    hit(enemy.bot,session.pair[1].bot,5000);clear()
+    check(b.BZExamplePower==grant and b.organism==real and b:GetActiveWeapon()==originalBat and IsValid(originalBat))
+    originalBat:Remove();b.weapon=nil;b.items={};b.BZExamplePower=nil
+    a:SetPos(pos)
+    BZ.Suppressed=no;BZ.Axis.Active=no
+
+    -- The supplied OOSD contract ties powers to PlayerClassName and the
+    -- levitation NW flag. Neither belongs to the two actor organisms.
+    for _,role in ipairs({'gladvalakas','vihorkov'}) do
+        b.PlayerClassName=role
+        local w=b:Give(role=='gladvalakas' and 'weapon_walkie_talkie' or 'weapon_vihorkov_hands')
+        b:SetNWBool('OOSD_Levitating',true);b:SetMoveType(MOVETYPE_NOCLIP)
+        local m,n,duel=enter(a,b)
+        check(not n.bot:GetNWBool('OOSD_Levitating',false) and n.bot:GetMoveType()==MOVETYPE_WALK)
+        check(not n.bot:HasWeapon(w:GetClass()) and not n.bot.PlayerClassName)
+        check(b.PlayerClassName==role and b:GetNWBool('OOSD_Levitating') and not w.BZPocket)
+        hit(m.bot,n.bot,5000);clear()
+        check(b.organism==real and b.PlayerClassName==role and IsValid(w) and b:GetWeapon(w:GetClass())==w)
+        b:SetMoveType(MOVETYPE_WALK);b:SetNWBool('OOSD_Levitating',false)
+        b.PlayerClassName=nil;w:Remove();b.items={}
+    end
+
+    -- A late suppression still blocks the caster before either human links.
+    check(D.Start(a,b,true));scan(a)
+    local pending=D.members[a].session
+    BZ.Suppressed=function(p) return p==a end
+    recv('ready',a,pending.id,true,false);recv('ready',b,pending.id,true,false);advance(1)
+    check(not pending.linked and not a.FakeRagdoll and not b.FakeRagdoll)
+    BZ.Suppressed=no;clear()
+    local original=hg.Fake
+    local tb={NW={Flying='TB_Flying'}}
+    THEBOYS=tb
+    local root=os.getenv('BZ_TB_ROOT')
+    if root then
+        local function read(name)
+            local f=assert(io.open(root..'/autorun/server/sv_supe_'..name..'.lua'))
+            local src=f:read('*a');f:close();return src
+        end
+        local env=setmetatable({TB=tb,NW=tb.NW,CT=CurTime},{__index=_G})
+        local air=assert(read('organism'):match('function TB%.IsAirborneSuper%(p%)[^\n]*'))
+        local wrap=assert(read('damage'):match('local function wrapFake%(%)%s*.-\nend'))
+        assert(load(air..'\n'..wrap..'\nwrapFake()','The Boys','t',env))()
+        print('The Boys native IsAirborneSuper + wrapFake loaded')
+    else
+        tb.FakeWrapped=function(p,...)
+            if p.TB and not p.TBForceFake and (p.TB_Flying or (p.TB.flyOff or 0)>now
+                or p.TBAT and (p.TBAT.safe or 0)>now) then return end
+            return original(p,...)
+        end
+        hg.Fake=tb.FakeWrapped
+    end
+    function tb.StopStates(p) assert(p:IsBot());p.stopped=true end
+    function tb.Clear(p) assert(p:IsBot());p.TB=nil;p.TB_Flying=false end
+    b.TB={ability='homelander'}
+    hg.Fake=function() error('foreign ragdoll error') end
+    check(not pcall(D.Link,{p=b,real=real}) and b.TBForceFake==nil,'restore even on error')
+    hg.Fake=tb.FakeWrapped
+    seedBot=function(p)
+        p.TB={ability='kimiko'};p.TBSaved={ability='kimiko'};p.TBRevive=Vector()
+        p.PlayerClassName='vihorkov';p.god=true;p.organism.superfighter=true
+        p:SetHealth(2000);p:SetMaxHealth(2000);p:SetArmor(200)
+    end
+    for _,state in ipairs({'flying','landing','atrain'}) do
+        local active={ability=state=='atrain' and 'atrain' or 'homelander'}
+        local saved={ability=active.ability}
+        b.TB,b.TBSaved=active,saved
+        if state=='flying' then b.TB_Flying=true;b:SetMoveType(MOVETYPE_NOCLIP)
+        elseif state=='landing' then b.TB.flyOff=now+1.5
+        else b.TBAT={safe=now+1.5} end
+        b.TBForceFake=false
+        real.superfighter=true
+        hg.Fake(b,nil,true);check(not IsValid(b.FakeRagdoll),'native veto '..state)
+        local m,n,duel=enter(a,b)
+        check(b.TB==active and b.TBSaved==saved and b.TBForceFake==false and real.superfighter)
+        for _,k in ipairs(duel.pair) do
+            local actor=k.bot
+            check(actor.stopped and not actor.TB and not actor.TBSaved and not actor.TBRevive)
+            check(actor.PlayerClassName=='none' and actor:Team()==TEAM_SPECTATOR and not actor:HasGodMode())
+            check(not actor.organism.superfighter and actor:Health()==100 and actor:Armor()==0)
+        end
+        local actor=n.bot
+        hit(actor,m.bot,750);actor:SetHealth(73)
+        actor.PlayerClassName='gladvalakas';actor:SetTeam(1);actor:SetArmor(80)
+        actor.organism.superfighter=true;actor.TB={ability='kimiko'};actor.TBSaved={}
+        local extra=actor:Give('weapon_vihorkov_hands')
+        real.otrub=false -- TB_BlastRestore while consciousness is in the room
+        advance(1)
+        check(n.link and real.otrub and not real.canmove and b.TB==active)
+        check(actor.organism.blood==4250 and actor:Health()==73 and actor:Armor()==0)
+        check(not actor.TB and not actor.TBSaved and not actor.organism.superfighter and actor:Team()==TEAM_SPECTATOR)
+        check(not IsValid(extra) and actor:GetActiveWeapon()==n.bat and #actor:GetWeapons()==1)
+        hit(actor,m.bot,5000);clear()
+        check(b.organism==real and b.TB==active and b.TBSaved==saved and real.superfighter and not b.BZPocketLink)
+        b.TB,b.TBSaved,b.TBAT,b.TBForceFake,b.TB_Flying=nil,nil,nil,nil,nil
+        b:SetMoveType(MOVETYPE_WALK);real.superfighter=nil
+    end
+    seedBot=nil;hg.Fake=original;THEBOYS=nil
+end
 -- Bounded async search, below an elevated playspace, plus stale cache.
 D.ResetCache()
 local saved=a.pos
@@ -648,8 +812,17 @@ local u,w,t=enter(c,d)
 check(t.size==1000 and t.center:DistToSqr(s.center)>0)
 check(hook.Run('PlayerCanHearPlayersVoice',b,c)==false)
 check(hit(x.bot,w.bot,300)==true and x.temporary.blood==5000)
+check(hook.Run('PlayerCanPickupWeapon',w.bot,x.bat)==false)
+check(hook.Run('PlayerCanPickupWeapon',c,y.bat)==false)
+check(hit(x.bot,w.bat,300)==true and x.temporary.blood==5000)
+check(hook.Run('PlayerCanPickupWeapon',x.bot,u.bat)==false)
 D.End(s,'admin');advance(5);check(u.link and D.sessions[t.id]==t)
 hook.Run('PreCleanupMap');clear()
+x,y,s=enter(a,b)
+x.bat.owner=nil;advance(1)
+check(s.phase=='returning' and not y.bot:HasWeapon('weapon_hands_sh'))
+check(hook.Run('PlayerCanPickupWeapon',c,x.bat)==false)
+clear();check(not IsValid(x.bat) and not IsValid(y.bat))
 x,y,s=enter(a,b)
 hook.Run('PlayerDisconnected',b);clear()
 x,y,s=enter(a,b)

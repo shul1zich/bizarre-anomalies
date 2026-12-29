@@ -74,6 +74,12 @@ command('status',function(admin)
             report(admin,(' user=%d active=%s camera=%s ack_age=%.2f input_age=%.2f'):format(
                 m.uid,m.link and 'proxy' or 'real',tostring(m.camera or '-'),
                 m.ready and CurTime()-m.ready or -1,m.input.at and CurTime()-m.input.at or -1))
+            if IsValid(b) then
+                report(admin,(' bat=%s active=%s weapons=%d class=%s superfighter=%s TB=%s'):format(
+                    tostring(m.bat),tostring(IsValid(m.bat) and b:GetActiveWeapon()==m.bat),#b:GetWeapons(),
+                    tostring(b.PlayerClassName or 'none'),tostring(m.temporary and m.temporary.superfighter or false),
+                    tostring(b.TB and b.TB.ability or '-')))
+            end
             report(admin,(' real %s rag=%s pos=%s'):format(org(m.real),tostring(r),IsValid(r) and tostring(r:GetPos()) or '-'))
             report(admin,(' temp %s bot=%s body=%s pos=%s'):format(org(m.temporary),tostring(b),
                 tostring(BZ.Body(b)),IsValid(b) and tostring(BZ.Body(b):GetPos()) or '-'))

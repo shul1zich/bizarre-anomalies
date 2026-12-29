@@ -81,7 +81,9 @@ end
 local function blockPickup(p,e)
     local m=D.actors[p]
     if m then
-        if e:GetClass()~=D.hands or (e.BZPocket and e.BZPocket~=m.session.id) then return false end
+        -- Allow the one Give call, never a world bat, a duplicate or the
+        -- other actor's weapon. HG's loadout can run again after a getup.
+        if e~=m.bat and not (m.issuing and e:GetClass()==D.bat and not e.BZPocket) then return false end
     elseif e.BZPocket or D.members[p] and D.members[p].link then return false end
 end
 local function noUse(p,e)
@@ -89,7 +91,13 @@ local function noUse(p,e)
 end
 local function equip(w,p)
     local m=D.actors[p]
-    if m then D.Mark(m.session,w) end
+    if not m then return end
+    D.Mark(m.session,w)
+    if m.bat and w~=m.bat then m.extra=true end
+end
+local function switch(p,_,w)
+    local m=D.actors[p]
+    if m and m.bat and w~=m.bat and valid(w) then return true end
 end
 local function rag(p,r)
     local m=D.actors[p]
@@ -168,6 +176,7 @@ function D.BindBoundary(add)
         if noUse(p,e)==false then return p,e,false end
     end)
     add('WeaponEquip',equip)
+    add('PlayerSwitchWeapon',switch)
     add('Ragdoll_Create',rag)
     add('RagdollDeath',rag)
     add('Fake',rag)

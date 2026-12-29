@@ -1,15 +1,15 @@
 -- Client-facing BZR copy. Keep IDs and format arguments aligned across languages.
 local text={
-    ['weapon.dimension']="Aim at another player within 400 units and press primary fire.",
+    ['weapon.dimension']="Aim at a player within 400 units and press primary fire to start a bat duel.",
     ['pd.space']="No safe space for a room. Try a different anchor.",
     ['pd.panel']="Room collision check failed.",
     ['pd.spawn']="One of the two spawn points is blocked.",
-    ['pd.actor']="Could not prepare two healthy temporary bodies with fists.",
+    ['pd.actor']="Could not prepare both fighters with baseball bats.",
     ['pd.busy']="Choose two different living players who are free to enter.",
     ['pd.range']="The other player moved out of range.",
     ['pd.camera']="Room visibility was not confirmed by both clients.",
     ['pd.rag']="Could not link the original bodies.",
-    ['pd.native']="This test requires multiplayer Z-City with native hands and damage hooks.",
+    ['pd.native']="This test requires multiplayer Z-City with the baseball bat and damage hooks.",
     ['pd.error']="Room error. Check the server console.",
     ['pd.slots']="Two free player slots are required.",
     ['pd.target']="Aim at another player within 400 units.",

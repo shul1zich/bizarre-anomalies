@@ -106,9 +106,10 @@ check(pkt[1]=='bz_pd_input' and not pkt.lossy and pkt[3]==1 and pkt[4]==200 and 
 check(pkt[8]==IN_ATTACK|IN_JUMP and cmd.move==0 and cmd.keys==0)
 run('CreateMove',cmd);check(sent[#sent][8]==0 and not sent[#sent].lossy)
 step(.04);run('CreateMove',cmd);check(sent[#sent].lossy)
-check(run('PlayerBindPress',lp,'hg_kick',true) and sent[#sent][3]==1)
+local sentBefore=#sent
+check(run('PlayerBindPress',lp,'hg_kick',true) and #sent==sentBefore)
 check(run('PlayerBindPress',lp,'fake',true) and sent[#sent][3]==2)
-commands.bz_dimension_kick();check(sent[#sent][3]==1)
+check(not commands.bz_dimension_kick)
 commands.bz_dimension_fake();check(sent[#sent][3]==2)
 check(run('EntityEmitSound',{Pos=Vector()})==false)
 recv('sfx',11,'impact.wav',a.pos,75,100,255);recv('sfx',12,'other.wav',a.pos,75,100,255)

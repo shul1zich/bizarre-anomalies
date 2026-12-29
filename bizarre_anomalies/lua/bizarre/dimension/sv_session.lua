@@ -168,14 +168,18 @@ local function check(s,t)
     if s.phase=='building' then
         if game.MaxPlayers()-player.GetCount()<2 then return failure(s,'pd.slots') end
         for _,m in ipairs(s.pair) do
-            if not D.Available(m.p,s) or m.p.organism~=m.real then return failure(s,'pd.busy') end
+            local available,why=D.Available(m.p,s)
+            if not available or m.p.organism~=m.real then
+                D.Log(s,'user '..m.uid..' '..(why or 'organism changed'),true)
+                return failure(s,'pd.busy')
+            end
         end
         for i,m in ipairs(s.pair) do
             s.stage='spawn bot '..i
             if not D.MakeBot(m,i) then return failure(s,'pd.actor') end
             D.Log(s,s.stage..' ok '..tostring(m.bot))
         end
-        s.phase='loadout';s.stage=s.phase;D.Log(s,'two bots created, checking physiology and hands')
+        s.phase='loadout';s.stage=s.phase;D.Log(s,'two bots created, checking physiology and bats')
         s.nextCheck=t+engine.TickInterval()*2
         return
     end
@@ -210,11 +214,11 @@ local function check(s,t)
         if b.organism~=m.temporary or not m.temporary.alive then return D.End(s,'temporary_death') end
         if hg.organism.list[b]~=m.temporary or t-m.lastTemp>2 then return D.End(s,'temporary_physiology') end
         if not D.Inside(s,BZ.Body(b):WorldSpaceCenter(),2) then return D.End(s,'escaped') end
+        if not D.CheckActor(m) then return failure(s,'pd.actor') end
         if valid(b.bull) then D.Mark(s,b.bull) end
         if s.linked then
             if m.real~=p.organism or not valid(m.rag) or p.FakeRagdoll~=m.rag
-                or m.rag.organism~=m.real or not m.real.otrub or not valid(m.hands)
-                or m.hands:GetOwner()~=b then return D.End(s,'integrity') end
+                or m.rag.organism~=m.real then return D.End(s,'integrity') end
             if BZ.TimeStop.Frozen(p) then m.lastOrg=t
             elseif t-m.lastOrg>2 then return D.End(s,'physiology') end
             if t-m.ready>5 then return D.End(s,'camera') end
@@ -279,11 +283,14 @@ function D.Start(a,b,force,admin)
     if not h.list or not h.Clear then return reject('pd.native','missing organism list/Clear') end
     if not hg.CreateInv or not hg.Fake or not hg.FakeUp then return reject('pd.native','missing CreateInv/Fake/FakeUp') end
     if not player.CreateNextBot then return reject('pd.native','missing player.CreateNextBot') end
-    if not weapons.GetStored(D.hands) then return reject('pd.native','missing '..D.hands) end
+    if not weapons.GetStored(D.bat) then return reject('pd.native','missing '..D.bat) end
     if D.testRoom then return reject('pd.busy','run bz_dimension_room_remove first') end
     if a==b or OverrideSpawn then return reject('pd.busy','same player or technical spawn') end
-    if not D.Available(a) then return reject('pd.busy','unavailable owner '..tostring(a)) end
-    if not D.Available(b) then return reject('pd.busy','unavailable target '..tostring(b)) end
+    if BZ.Suppressed(a) then return reject('pd.busy','owner suppressed') end
+    local okOwner,ownerWhy=D.Available(a)
+    if not okOwner then return reject('pd.busy','owner '..ownerWhy) end
+    local okTarget,targetWhy=D.Available(b)
+    if not okTarget then return reject('pd.busy','target '..targetWhy) end
     if not force and a:GetPos():DistToSqr(b:GetPos())>D.range^2 then return reject('pd.range','target too far') end
     if game.MaxPlayers()-player.GetCount()<2 then return reject('pd.slots','two free bot slots required') end
     serial=(serial+1)%4294967296

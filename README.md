@@ -1,6 +1,8 @@
 # Bizarre Anomalies v0.23.1 — INVERSE
 
-> **[POCKET DIMENSION · experimental branch](bizarre_anomalies/POCKET_DIMENSION.md)**
+> **[POCKET DIMENSION · bat duel test](bizarre_anomalies/POCKET_DIMENSION.md)**
+> Both fighters start with a Z-City baseball bat. Powers stay with the original bodies. On a multiplayer test server, run `status`, then `bz_dimension_force 3 7` with the two players’ UserIDs.
+> У обоих бойцов по одной бите Z-City. Сверхспособности остаются у настоящих тел. Для проверки на сервере выполните `status`, затем `bz_dimension_force 3 7`, подставив UserID участников.
 > Solo physics test — run `bz_dimension_debug 1`, then `bz_dimension_room_here`. Wait for `READY` before using `bz_dimension_room_tp`. Use `bz_dimension_room_remove` to return. The paired fight still requires two players and two free slots.
 > Одиночная проверка — включите `bz_dimension_debug 1`, выполните `bz_dimension_room_here` и дождитесь `READY`. Вход через `bz_dimension_room_tp`, возврат через `bz_dimension_room_remove`. Для боя по-прежнему нужны два игрока и два свободных слота.
 > Adaptive rooms and [OFF AXIS hit registration](bizarre_anomalies/OFF_AXIS.md) are ready for a private server test. Run `bz_dimension_status` after an attempt and `bz_axis_hitbox_debug 1` as an admin to inspect shots.

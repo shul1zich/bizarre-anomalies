@@ -5,15 +5,39 @@ local function live(p)
     return o and p:Alive() and o.owner==p and o.alive and hg.organism.list[p]==o
         and o.blood and o.blood>0 and not p:InVehicle()
 end
+-- A known flight/levitation state is not free admin noclip. Keep the
+-- actual controller and its class on the human, never copy either to a bot.
+local function flying(p)
+    local tb=THEBOYS
+    if tb and p.TB and tb.NW and tb.NW.Flying and p:GetNWBool(tb.NW.Flying,false) then return true end
+    return p:GetNWBool('OOSD_Levitating',false)
+end
 function D.Available(p,s)
-    if not live(p) or p:IsBot() or p:GetViewEntity()~=p then return false end
+    if not live(p) or p:IsBot() then return false,'not a live human on foot' end
     local m=D.members[p]
-    if m and m.session~=s then return false end
-    if BZ.Axis.Active(p) or BZ.Diver.active[p] or BZ.Paradox.Protected(p) or BZ.Suppressed(p)
-        or valid(p.FakeRagdollOld) or valid(p.OldRagdoll) then return false end
-    return valid(p.FakeRagdoll) or p:GetMoveType()==MOVETYPE_WALK
+    if m and m.session~=s then return false,'already in a duel' end
+    if s and s.pair[1].p==p and BZ.Suppressed(p) then return false,'owner suppressed' end
+    local view=p:GetViewEntity()
+    if valid(view) and view~=p and view~=p.FakeRagdoll then return false,'another camera' end
+    -- OFF AXIS handles Fake and Fake Up itself. A suppressed target can
+    -- still be challenged. Do not steal a body mid-transfer or inside BSP.
+    if BZ.Diver.active[p] then return false,'inside geometry' end
+    if BZ.Paradox.Protected(p) then return false,'another interaction controls the body' end
+    if valid(p.FakeRagdollOld) or valid(p.OldRagdoll) then return false,'getting up' end
+    if valid(p.FakeRagdoll) then return true end
+    local move=p:GetMoveType()
+    if move==MOVETYPE_WALK or (move==MOVETYPE_NOCLIP and flying(p)) then return true end
+    return false,'movement mode '..tostring(move)
 end
 
+-- TB_BlastRestore can briefly clear otrub on a living Homelander or
+-- Soldier Boy. Keep the existing link asleep without firing HG_OnOtrub a
+-- second time (which would drop gear from the original inventory).
+local function asleep(o)
+    o.otrub=true
+    o.canmove=false
+    o.canmovehead=false
+end
 -- Org Think resets needotrub every iteration. Extend the decision AFTER
 -- lungs/blood/pain, BEFORE the native wake edge. PUPPET owns a different
 -- module (pulse). Nothing snapshots, drains or replaces a human organism.
@@ -25,6 +49,7 @@ function D.AttachPhysiology()
         local result=original(owner,o,dt)
         local m=D.members[owner]
         if m and m.link and m.real==o and o.alive then
+            asleep(o)
             o.needotrub=true
             m.lastOrg=CurTime()
         elseif D.actors[owner] and D.actors[owner].temporary==o then
@@ -81,32 +106,59 @@ function D.MakeBot(m,index)
     return true
 end
 
--- Run after player_spawn / native loadout. Never give these entities or
--- references to the original owner. Bots may already have sandbox gear.
-function D.PrepareBot(m)
-    local b=m.bot
-    if not valid(b) or not b:IsBot() or not b:Alive() or valid(b.FakeRagdoll) then
-        return refuse(m,'invalid, dead or ragdolled bot during loadout')
-    end
-    if not b.organism or b.organism.owner~=b or hg.organism.list[b]~=b.organism then
-        return refuse(m,'Z-City did not register a separate bot organism')
-    end
+-- Scoped to the two newly created server actors. Never reset a participant,
+-- their inventory or their class when a duel starts or ends.
+local function ordinary(b)
     if b.PlayerClassName and b.PlayerClassName~='none' then b:SetPlayerClass() end
-    b:GodDisable()
-    b:Freeze(false)
-    -- PlayerLoadout may already have supplied native hands. Reuse that
-    -- instance so Give never races a SWEP marked for deferred removal.
-    for _,w in ipairs(b:GetWeapons()) do
-        if w:GetClass()~=D.hands then b:StripWeapon(w:GetClass()) end
+    -- Compound V's Org Clear and PlayerSpawn callbacks can queue TB.Restore
+    -- from TBSaved. Remove the bot's grant before Clear and cancel that source.
+    local tb=THEBOYS
+    if tb and (b.TB or b.TBSaved or b.TBRevive or b.TBAT) then
+        if b.TB and tb.StopStates then tb.StopStates(b) end
+        if tb.Clear then tb.Clear(b) end
+        b.TB,b.TBSaved,b.TBRevive,b.TBAT=nil,nil,nil,nil
+        b.TBNoAmp,b.TBBlastT,b.TBSnap,b.IsRadiatedSoldier=nil,nil,nil,nil
     end
-    b:RemoveAllAmmo()
-    hg.CreateInv(b)
+    -- The Boys' round modes scale damage for team 1, independently of class.
+    if b:Team()~=TEAM_SPECTATOR then b:SetTeam(TEAM_SPECTATOR) end
+    if b:HasGodMode() then b:GodDisable() end
+    if b:GetNWBool('OOSD_Levitating',false) then b:SetNWBool('OOSD_Levitating',false) end
+    if b:GetMoveType()==MOVETYPE_NOCLIP and not valid(b.FakeRagdoll) then b:SetMoveType(MOVETYPE_WALK) end
+    b:SetMaxHealth(100)
+    if b:Health()>100 then b:SetHealth(100) end
     b.armors,b.armors_health={},{}
     b:SyncArmor()
     b:SetArmor(0)
     b:SetNetVar('zc_equipment',{})
-    b:SetMaxHealth(100)
     b.organism.godmode=nil
+    b.organism.superfighter=false
+end
+local function removeExtras(b,keep)
+    local items=b:GetWeapons()
+    for i=#items,1,-1 do
+        local w=items[i]
+        if valid(w) and w~=keep then
+            -- StripWeapon is class-wide. Never strip the bound bat along
+            -- with a second instance supplied by a late third-party loadout.
+            if w:GetClass()==D.bat then w:Remove() else b:StripWeapon(w:GetClass()) end
+        end
+    end
+    b:RemoveAllAmmo()
+    hg.CreateInv(b)
+end
+-- Run after player_spawn / native loadout. Keep the actual weapon_melee
+-- SWEP in charge of swing, blocking, stamina, injury gates and damage.
+function D.PrepareBot(m)
+    local b=m.bot
+    if not valid(b) or not b:IsBot() or D.actors[b]~=m or not b:Alive() or valid(b.FakeRagdoll) then
+        return refuse(m,'invalid, dead or ragdolled bot during loadout')
+    end
+    if not b.organism or b.organism.owner~=b or hg.organism.list[b]~=b.organism or b.organism==m.real then
+        return refuse(m,'Z-City did not register a separate bot organism')
+    end
+    ordinary(b)
+    b:Freeze(false)
+    removeExtras(b,b:GetWeapon(D.bat))
     hg.organism.Clear(b.organism)
     m.temporary=b.organism
     m.lastTemp=CurTime()
@@ -118,20 +170,59 @@ function D.PrepareBot(m)
     b:SetPos(m.spawn)
     b:SetEyeAngles(m.angle)
     b:SetLocalVelocity(vector_origin)
-    local hands=b:GetWeapon(D.hands)
-    if not valid(hands) then hands=b:Give(D.hands,true) end
-    if not valid(hands) or hands:GetOwner()~=b then return refuse(m,'could not equip '..D.hands) end
-    b:SelectWeapon(D.hands)
-    m.hands=hands
-    D.Mark(m.session,hands)
+    local bat=b:GetWeapon(D.bat)
+    if not valid(bat) then
+        m.issuing=true
+        bat=b:Give(D.bat,true)
+        m.issuing=nil
+    end
+    if not valid(bat) or bat:GetClass()~=D.bat or bat:GetOwner()~=b then
+        return refuse(m,'could not equip '..D.bat)
+    end
+    -- HG drop and PlayerDropWeapon would otherwise end a duel on the
+    -- first stun. Only this instance is bound, not the registered SWEP.
+    bat.NoDrop,bat.bigNoDrop=true,true
+    m.bat=bat
+    D.Mark(m.session,bat)
+    b:SelectWeapon(D.bat)
+    return true
+end
+-- Reuse the session's 10 Hz integrity pass. No timer, global player scan,
+-- health refill or organism reset on damage, ragdoll or getup.
+function D.CheckActor(m)
+    local b,w=m.bot,m.bat
+    if not valid(w) or w:GetOwner()~=b or not valid(b) or not b:IsBot() or D.actors[b]~=m then
+        return refuse(m,'lost bound bat or actor')
+    end
+    local o=b.organism
+    local t=b.TB
+    if b.PlayerClassName and b.PlayerClassName~='none' or b:Team()~=TEAM_SPECTATOR
+        or b:HasGodMode() or o.godmode or o.superfighter or b.TBSaved or b.TBRevive
+        or b:GetMaxHealth()~=100 or b:Health()>100 or b:Armor()>0 or not b.armors or next(b.armors)
+        or t and (t.ability or t.hasV or t.proto or t.v1 or t.tempEnds or t.boostEnds or t.guardUntil)
+        or b:GetNWBool('OOSD_Levitating',false) then
+        ordinary(b)
+    end
+    if m.extra then
+        m.extra=nil
+        removeExtras(b,w)
+    end
+    -- FakeUp can select weapon_hands_sh when its previous selection is
+    -- gone. Re-select the existing bat only after the native getup.
+    if b:GetActiveWeapon()~=w and o.canmove and not o.otrub and not valid(b.FakeRagdoll)
+        and not valid(b.FakeRagdollOld) and not valid(b.OldRagdoll) then
+        b:SelectWeapon(D.bat)
+    end
+    if valid(w.fakeGun) then D.Mark(m.session,w.fakeGun) end
     return true
 end
 function D.Confirm(m)
     local b=m.bot
-    if not D.Available(m.p,m.session) or m.p.organism~=m.real then return false,'pd.busy' end
+    local available,why=D.Available(m.p,m.session)
+    if not available or m.p.organism~=m.real then return refuse(m,why or 'organism changed','pd.busy') end
     if not live(b) or b.organism~=m.temporary then return refuse(m,'bot lost its organism') end
     if valid(b.FakeRagdoll) or b:HasGodMode() then return refuse(m,'bot ragdolled or invulnerable') end
-    if not valid(m.hands) or b:GetActiveWeapon()~=m.hands or #b:GetWeapons()~=1 then
+    if b:GetActiveWeapon()~=m.bat or #b:GetWeapons()~=1 then
         return refuse(m,'unexpected loadout, active '..tostring(b:GetActiveWeapon()))
     end
     if b:Armor()>0 or next(b.armors) then return refuse(m,'bot received armour after loadout') end
@@ -141,12 +232,23 @@ function D.Confirm(m)
     if not D.SafeSpawn(m.session,m.spawn,b) then return false,'pd.spawn' end
     return true
 end
+
+local function sleepBody(p)
+    -- TB.FakeWrapped vetoes hg.Fake even with HG's force parameter,
+    -- including the flight landing grace and A-Train's safe interval.
+    if not (THEBOYS and THEBOYS.FakeWrapped and p.TB) then return hg.Fake(p,nil,true) end
+    local old=p.TBForceFake
+    p.TBForceFake=true
+    local ok,err=xpcall(hg.Fake,debug.traceback,p,nil,true)
+    p.TBForceFake=old
+    if not ok then error(err,0) end
+end
 function D.Link(m)
     local p=m.p
     m.wasDown=valid(p.FakeRagdoll)
     m.wasOut=m.real.otrub
     m.original=p:EyeAngles()
-    if not m.wasDown then hg.Fake(p,nil,true) end
+    if not m.wasDown then sleepBody(p) end
     local r=p.FakeRagdoll
     if not valid(r) or r.organism~=m.real or not live(p) then
         return refuse(m,'hg.Fake did not preserve the original organism','pd.rag')
@@ -157,9 +259,7 @@ function D.Link(m)
     m.lastOrg=CurTime()
     -- Do not issue HG_OnOtrub / PlayerDropWeapon a second time. HG will
     -- keep simulating and sending this exact table on its normal schedule.
-    m.real.otrub=true
-    m.real.canmove=false
-    m.real.canmovehead=false
+    asleep(m.real)
     p.fullsend=true
     m.real.sendPlyTime=0
     return true
@@ -201,6 +301,7 @@ function D.DisposeBot(m)
     if not valid(b) or not b:IsBot() or D.actors[b]~=m then return end
     -- KillSilent before Kick prevents hg-killniers creating a late corpse.
     -- Keep ragdoll hooks bound through the whole native death sequence.
+    if valid(m.bat) and valid(m.bat.fakeGun) then D.Mark(m.session,m.bat.fakeGun) end
     if b:Alive() then D.Protect(b.KillSilent,b) end
     if not valid(b) then return end
     local s=m.session

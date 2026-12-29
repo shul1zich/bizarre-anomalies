@@ -155,22 +155,21 @@ local function move(cmd)
     cmd:ClearMovement()
     cmd:SetImpulse(0)
 end
-local function action(kind)
+local function toggleRagdoll()
     if not s or not s.inside or s.ending or s.out then return end
     net.Start('bz_pd_action')
     net.WriteUInt(s.id,32)
-    net.WriteUInt(kind,2)
+    net.WriteUInt(2,2)
     net.SendToServer()
 end
--- Explicit alternatives for command menus that bypass PlayerBindPress.
-concommand.Add('bz_dimension_kick',function() action(1) end)
-concommand.Add('bz_dimension_fake',function() action(2) end)
+concommand.Add('bz_dimension_fake',toggleRagdoll)
 local function bind(_,bind,pressed)
     if not s or not s.active or s.left then return end
     local cmd=string.lower(bind):match('^%s*([^%s;]+)')
-    local kind=cmd=='hg_kick' and 1 or cmd=='fake' and 2
-    if kind then
-        if pressed then action(kind) end
+    -- HG's leg attack needs a hands SWEP. Never send it to the sleeping human.
+    if cmd=='hg_kick' then return true end
+    if cmd=='fake' then
+        if pressed then toggleRagdoll() end
         return true
     end
     if cmd and (cmd:match('^slot%d+$') or cmd:match('^inv') or cmd=='drop' or cmd=='lastinv') then return true end

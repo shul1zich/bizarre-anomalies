@@ -26,12 +26,10 @@ net.Receive('bz_pd_input',function(_,p)
     v.buttons=buttons
 end)
 
-local function action(m,kind)
+local function toggleRagdoll(m)
     local b=m.bot
     if not IsValid(b) or not b:Alive() or not b.organism or b.organism.otrub then return end
-    if kind==1 then
-        if b.organism.canmove and not IsValid(b.FakeRagdoll) then b:LegAttack() end
-    elseif (b.fakecd or 0)<=CurTime() and not b:IsFrozen() then
+    if (b.fakecd or 0)<=CurTime() and not b:IsFrozen() then
         if IsValid(b.FakeRagdoll) then hg.FakeUp(b) else hg.Fake(b) end
     end
 end
@@ -39,7 +37,7 @@ net.Receive('bz_pd_action',function(_,p)
     local m=D.members[p]
     if m and m.link and m.session.phase=='fight' and net.ReadUInt(32)==m.session.id then
         local kind=net.ReadUInt(2)
-        if kind==1 or kind==2 then D.Guard(m.session,action,m,kind) end
+        if kind==2 then D.Guard(m.session,toggleRagdoll,m) end
     end
 end)
 
