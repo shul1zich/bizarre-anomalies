@@ -38,15 +38,25 @@ command('debug',function(admin,args)
 end)
 command('anchor',function(admin,args)
     local x,y,z=tonumber(args[1]),tonumber(args[2]),tonumber(args[3])
-    if args[1]=='auto' then D.anchor=nil
-    elseif args[1]=='here' and IsValid(admin) then D.anchor=admin:GetPos()
+    local sizeArg=args[args[1]=='here' and 2 or 4]
+    local size=tonumber(sizeArg)
+    if sizeArg and not D.heights[size] then BZ.Console(admin,'pd.usage');return end
+    if args[1]=='auto' then D.anchor=nil;size=nil
+    elseif args[1]=='here' and IsValid(admin) then
+        D.anchor=admin:GetPos()
+        -- A standing admin selects the ground, not a point buried in it.
+        -- Reserve room for the floor slab and its clearance.
+        if admin:OnGround() then D.anchor=D.anchor+vector_up*(D.thickness+8) end
     elseif x and y and z and math.max(math.abs(x),math.abs(y),math.abs(z))<16380 then
         D.anchor=Vector(x,y,z)
     else BZ.Console(admin,'pd.usage');return end
-    BZ.Console(admin,'pd.anchor',tostring(D.anchor or 'auto'))
+    D.anchorSize=size
+    BZ.Console(admin,'pd.anchor',tostring(D.anchor or 'auto')..(size and ' size='..size or ''))
 end)
 local function report(admin,line)
-    if IsValid(admin) then admin:PrintMessage(HUD_PRINTCONSOLE,line..'\n') else print(line) end
+    if not IsValid(admin) then print(line);return end
+    -- Keep multi-size reports within Source's individual console messages.
+    for part in line:gmatch('[^|]+') do admin:PrintMessage(HUD_PRINTCONSOLE,part..'\n') end
 end
 local function org(o)
     if not o then return '-' end
@@ -57,9 +67,11 @@ end
 command('status',function(admin)
     report(admin,('[POCKET] debug=%s anchor=%s freeSlots=%d last=%s'):format(tostring(D.debug),
         tostring(D.anchor or 'auto'),game.MaxPlayers()-player.GetCount(),D.last or '-'))
+    if D.lastSearch then report(admin,'[POCKET] last scan '..D.lastSearch) end
     if not next(D.sessions) then BZ.Console(admin,'pd.empty') end
     for _,s in pairs(D.sessions) do
-        report(admin,('#%d %s floor=%s size=%d reason=%s'):format(s.id,s.phase,tostring(s.center),s.size,s.reason or '-'))
+        report(admin,('#%d %s floor=%s size=%d reason=%s'):format(s.id,s.phase,tostring(s.center),s.size or 0,s.reason or '-'))
+        report(admin,' '..D.SearchReport(s.search))
         for _,m in ipairs(s.pair) do
             local r,b=m.rag,m.bot
             report(admin,(' user=%d active=%s camera=%s ack_age=%.2f input_age=%.2f'):format(

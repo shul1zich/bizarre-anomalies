@@ -447,7 +447,7 @@ end
 -- Native Z-City kick performs its push, impact sound and hg.Fake outside
 -- EntityTakeDamage. Resolve its actual hit trace before those side effects.
 -- Wrap only the native kick's 0.33 callback and only its synchronous trace.
-local erasureKick=false; local evadeKick=false; local wouKick=false
+local erasureKick=false; local evadeKick=false; local wouKick=false; local axisKick=false
 local kickWrapped=setmetatable({},{__mode='k'})
 local kickTables=setmetatable({},{__mode='k'})
 local kickMeta,kickOriginal,kickWrapper
@@ -459,13 +459,13 @@ local function wrapKick(p)
     if kickWrapped[original] then return end
     local wrapped=function(attacker,...)
         if wouKick and BZ.WOU and BZ.WOU.FateLocked(attacker) then return end
-        if not next(running) and not erasureKick then return original(attacker,...) end
+        if not next(running) and not erasureKick and not axisKick then return original(attacker,...) end
         if BZ.Erasure and BZ.Erasure.IsActive(attacker) then return end
         local trace=util.TraceHull; local checked=false
         util.TraceHull=function(data)
-            local tr=trace(data)
-            if checked then return tr end
+            if checked then return trace(data) end
             checked=true
+            local tr=axisKick and BZ.Axis.Hits.Trace(trace,data,true,attacker) or trace(data)
             local victim=tr.Hit and playerOf(tr.Entity)
             local erased=victim and BZ.Erasure and BZ.Erasure.IsActive(victim)
             if not victim or (not erased and not running[victim] and not captures[attacker]) then return tr end
@@ -515,9 +515,9 @@ releaseKickGuard=function()
 end
 
 function E.SetErasureKickGuard(on,source)
-    local before=erasureKick or evadeKick or wouKick
-    if source=='evade' then evadeKick=on elseif source=='wou' then wouKick=on else erasureKick=on end
-    local after=erasureKick or evadeKick or wouKick
+    local before=erasureKick or evadeKick or wouKick or axisKick
+    if source=='axis' then axisKick=on elseif source=='evade' then evadeKick=on elseif source=='wou' then wouKick=on else erasureKick=on end
+    local after=erasureKick or evadeKick or wouKick or axisKick
     if after and not before then installKickGuard()
     elseif before and not after then releaseKickGuard() end
 end

@@ -71,6 +71,7 @@ local function ent(class,at)
     return e
 end
 function E:GetPos() return self.pos end
+function E:OnGround() return self.grounded end
 function E:SetPos(v) self.pos=v end
 function E:WorldSpaceCenter() return self.pos+vector_up*36 end
 function E:EyePos() return self.pos+vector_up*64 end
@@ -178,7 +179,9 @@ function player.CreateNextBot(name)
 end
 local D
 local full,ceiling,blocked,traceTarget,los,badPanel=false,9000
-ents={FindByClass=function() return {} end,FindInBox=function() return {} end}
+local volume,skyTest,brush,occupants
+ents={FindByClass=function(k) if k=='sky_camera' and skyTest then return {skyTest} end;return {} end,
+    FindInBox=function() return occupants or {} end}
 function ents.Create(k)
     local e=ent(k)
     e.Spawn=E.SpawnPanel
@@ -186,13 +189,14 @@ function ents.Create(k)
 end
 util={AddNetworkString=noop,IsInWorld=function(p) return p.z>=0 and p.z<=ceiling end}
 function util.TraceLine(q)
-    if q.mask==MASK_SOLID_BRUSHONLY then return {Hit=false} end
+    if q.mask==MASK_SOLID_BRUSHONLY then return brush and brush(q) or {Hit=false} end
     if los then return {Hit=true,Entity=los} end
     return {Hit=traceTarget~=nil,Entity=traceTarget}
 end
 -- Analytical box/segment intersection with actual six requested boxes.
 function util.TraceHull(q)
-    if q.maxs.x>300 and (full or blocked and q.maxs.x>500) then return {StartSolid=true} end
+    if q.maxs.x>180 and volume and not volume(q.start,q.maxs) then return {StartSolid=true} end
+    if q.maxs.x>180 and (full or blocked and q.maxs.x>500) then return {StartSolid=true} end
     local nearest,hit=2
     for _,e in ipairs(objects) do
         if e.valid and e.half and not (badPanel and e==badPanel) then
@@ -317,6 +321,18 @@ local a=patient(false,'a',Vector())
 local b=patient(false,'b',Vector(160,0,0))
 local c=patient(false,'c',Vector(170,9,0))
 local d=patient(false,'d',Vector(1200,0,0))
+local function scan(p)
+    local ticks=0
+    while D.members[p] and D.members[p].session.phase=='search' do
+        local job=D.members[p].session.search
+        local n=job.total
+        advance(1)
+        assert(job.total-n<=24 and ticks<600,'search budget')
+        ticks=ticks+1
+    end
+    advance(2)
+    return ticks
+end
 local function clear()
     advance(24)
     check(not next(D.sessions) and not next(D.members) and not next(D.actors) and not next(D.waking),'registries')
@@ -329,12 +345,12 @@ local function enter(p,q)
     local ok,reason=D.Start(p,q,true)
     check(ok,reason)
     local x,y=D.members[p],D.members[q];local s=x.session
-    advance(2)
+    scan(p)
     check(s.phase=='waiting' and not x.link and not y.link,'room preflight')
     recv('ready',p,s.id,true,false);advance(1);check(not x.link,'one client is not enough')
     recv('ready',q,s.id,true,false);advance(6)
     check(s.phase=='fight' and x.link and y.link,s.phase..' '..tostring(s.reason))
-    check(x.bot:GetPos():DistToSqr(y.bot:GetPos())==500^2)
+    check(x.bot:GetPos():DistToSqr(y.bot:GetPos())==math.min(500,s.size-128)^2)
     local given=x.bot.given and x or y
     check(given.bot.given==given.hands and #x.bot.items==1 and #y.bot.items==1)
     check(x.bot.organism~=y.bot.organism and x.bot.organism~=p.organism and x.bot.organism.blood==5000)
@@ -351,10 +367,14 @@ c.admin=true
 admin('give',c,a:UserID());admin('give',c,a:UserID())
 check(a:HasWeapon(D.class) and #a:GetWeapons()==1)
 admin('anchor',c,'here');check(D.anchor==c.pos)
+c.grounded=true
+admin('anchor',c,'here','384');check(D.anchor.z==c.pos.z+24 and D.anchorSize==384)
+c.grounded=false
+admin('anchor',c,'here','900');check(D.anchorSize==384,'invalid dimension ignored')
 admin('anchor',c,'auto');check(not D.anchor)
 admin('debug',c,'1');check(D.debug)
 admin('debug',c,'0');check(not D.debug)
-admin('force',c,a:UserID(),d:UserID());advance(2)
+admin('force',c,a:UserID(),d:UserID());scan(a)
 check(D.members[d] and D.members[d].session==D.members[a].session)
 admin('status',c)
 admin('end',c,d:UserID());clear()
@@ -369,18 +389,18 @@ traceTarget=nil;check(D.Target(a)==b)
 los=v;check(not D.Target(a));los=nil
 check(not D.Start(a,d,false))
 capacity=5;check(not D.Start(a,b,true));capacity=32
-full=true;check(not D.Start(a,b,true));full=false
+full=true;check(D.Start(a,b,true));check(scan(a)>1 and D.last:find('pd.space',1,true));full=false
 check(not a.FakeRagdoll and not b.FakeRagdoll)
-failsAt=2;count=0;check(D.Start(a,b,true));advance(2);failsAt=nil
+failsAt=2;count=0;check(D.Start(a,b,true));scan(a);failsAt=nil
 clear();check(not a.FakeRagdoll and D.last:find('pd.actor',1,true))
-check(D.Start(a,b,true));capacity=5;advance(2);capacity=32
+check(D.Start(a,b,true));capacity=5;scan(a);capacity=32
 clear();check(not a.FakeRagdoll and D.last:find('pd.slots',1,true))
-D.anchor=Vector(0,0,8950);check(not D.Start(a,b,true));D.anchor=nil
+D.anchor=Vector(0,0,8950);check(D.Start(a,b,true));scan(a);check(not D.members[a]);D.anchor=nil
 check(D.Start(a,b,true))
-advance(78);clear();check(not a.FakeRagdoll and not b.FakeRagdoll,'camera handshake rollback')
+scan(a);advance(78);clear();check(not a.FakeRagdoll and not b.FakeRagdoll,'camera handshake rollback')
 blocked=true
 local x,y,s=enter(a,b)
-check(s.size==704);blocked=false
+check(s.size==768 and D.heights[s.size]==320);blocked=false
 check(#zb:CheckAlive()==4 and #checkAlive()==6,'spectator isolation')
 local outsider={origin=s.center+vector_up*30,GetOrigin=function(q) return q.origin end,
     SetOrigin=function(q,v) q.origin=v end,SetVelocity=function(q,v) q.velocity=v end}
@@ -440,9 +460,65 @@ check(y.temporary.otrub and y.bot.FakeRagdoll and not b.organism.rarm)
 hit(y.bot.FakeRagdoll,x.bot,5000);clear()
 check(a.alive and b.alive and a.pos==pos and a.organism.blood==4500 and a.organism.bleed==3)
 check(not a.organism.otrub and a.inventory==inv and a.inventory.meds==1)
+-- Bounded async search, below an elevated playspace, plus stale cache.
+D.ResetCache()
+local saved=a.pos
+a:SetPos(Vector(0,0,3200))
+x,y,s=enter(a,b);check(s.search.kind=='below' and s.center.z+D.heights[s.size]<a.pos.z)
+local old=s.center
+D.End(s,'admin');clear()
+x,y,s=enter(a,b);check(s.search.kind=='cache' and s.center:DistToSqr(old)==0)
+D.End(s,'admin');clear()
+volume=function(v,h) return v.z>4800 end
+x,y,s=enter(a,b);check(s.center.z>4500 and s.search.kind=='above')
+D.End(s,'admin');clear()
+a:SetPos(saved)
+volume=function(v,h) return v.x>7100 and h.x<=276 end
+x,y,s=enter(a,b);check(s.size==512 and s.search.kind=='remote' and s.center.x>7100)
+check(s.panels[2].pos.z==s.center.z+256+8)
+D.End(s,'admin');clear()
+volume=function(v,h) return h.x<=212 and math.abs(v.z-120)<.1 end
+brush=function(q) if q.endpos.z<0 then return {Hit=true,HitPos=Vector(0,0,0)} end;return {Hit=false} end
+x,y,s=enter(a,b);check(s.size==384 and s.search.kind=='interior' and s.center.z==24)
+check(s.panels[2].pos.z==s.center.z+192+8 and D.Inside(s,s.center+vector_up*191,0))
+check(not D.Inside(s,s.center+vector_up*193,0))
+D.End(s,'admin');clear()
+-- Narrow, low indoor hall between samples. Include a non-valid
+-- worldspawn handle with accessible map bounds, as on a Source server.
+local boundCalls=0
+game.GetWorld=function()
+    return {GetModelBounds=function()
+        boundCalls=boundCalls+1
+        return Vector(-9800,-9200,-256),Vector(12300,15000,3900)
+    end}
+end
+volume=function(v,h)
+    return h.x==212 and v.x==saved.x+336 and v.y==saved.y+336 and math.abs(v.z-120)<.1
+end
+x,y,s=enter(a,b)
+check(s.size==384 and s.search.kind=='interior' and s.center.x==saved.x+336 and boundCalls==1)
+D.End(s,'admin');clear()
+game.GetWorld=nil
+volume,brush=nil,nil
+admin('anchor',c,'900','-150','2500','512')
+x,y,s=enter(a,b);check(s.size==512 and s.center.x==900 and s.search.total==1)
+D.End(s,'admin');clear()
+skyTest=ent('sky_camera',Vector(900,-150,5000))
+skyTest.TestPVS=function() return true end
+a.TestPVS=skyTest.TestPVS
+check(D.Start(a,b,true));scan(a);check(not D.members[a] and D.lastSearch:find('skybox=1',1,true))
+brush=function() return {Hit=true} end
+occupants={ent('trigger_soundscape')}
+x,y,s=enter(a,b);check(s.center.z==2500,'shared PVS behind real geometry')
+D.End(s,'admin');clear()
+occupants={ent('trigger_hurt')};skyTest,brush=nil,nil
+check(D.Start(a,b,true));scan(a);check(not D.members[a] and D.lastSearch:find('trigger_hurt=1',1,true))
+admin('anchor',c,'auto');occupants=nil
+full=true;check(D.Start(a,b,true));advance(2);check(D.members[a].session.phase=='search')
+hook.Run('PreCleanupMap');full=false;clear()
 -- A late second ACK cannot put both real players to sleep after the
 -- first client's camera has stopped responding.
-check(D.Start(a,b,true));advance(2);s=D.members[a].session
+check(D.Start(a,b,true));scan(a);s=D.members[a].session
 recv('ready',a,s.id,true,false);advance(22)
 recv('ready',b,s.id,true,false);advance(1);check(not s.linked and not a.FakeRagdoll and not b.FakeRagdoll)
 D.Cleanup('admin_cleanup');clear()

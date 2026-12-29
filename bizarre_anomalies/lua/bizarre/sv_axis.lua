@@ -5,6 +5,9 @@ local observed=setmetatable({},{__mode='k'})
 for _,v in ipairs({'state','intent','effect','debug','verify','observe'}) do util.AddNetworkString('bz_axis_'..v) end
 include('bizarre/axis/sv_ragdoll.lua')
 include('bizarre/axis/sv_steps.lua')
+include('bizarre/axis/sv_hitboxes.lua')
+include('bizarre/axis/sv_hit_debug.lua')
+include('bizarre/axis/sv_ballistics.lua')
 
 -- A snapshot on grant, turn, pause or interruption. No stream of view
 -- angles. A late join gets the same time base and doesn't replay old effects.
@@ -42,6 +45,7 @@ local function snapshot(s,to,private,joining,omit)
     if omit then net.SendOmit(s.p) elseif to then net.Send(to) else net.Broadcast() end
 end
 function A.Sync(s,to)
+    if not to then A.Hits.Track(s) end
     if not IsValid(s.p) then return end
     -- A state packet referencing a player not created on this client yet
     -- decodes as NULL. The PVS marker lets that client request a fresh copy.
@@ -231,6 +235,7 @@ local function tick()
                 end
                 A.RagTick(s)
             end
+            A.Hits.Track(s)
         end
     end
 end
@@ -263,6 +268,7 @@ function A.Remove(p,reason)
     return true
 end
 local function reset(reason)
+    A.Hits.ClearDebug()
     for p in pairs(A.owners) do A.Remove(p,reason or 'reload') end
     pending={}
     hook.Remove('SetupMove',id..'.join')

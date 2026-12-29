@@ -155,6 +155,13 @@ local function check(s,t)
         if t>=s.removeAt then dispose(s) end
         return
     end
+    if s.phase=='search' then
+        local ok,reason=D.Scan(s)
+        if ok==nil then return end
+        if not ok then return failure(s,reason) end
+        s.phase='building'
+        D.Log(s,'room '..tostring(s.center)..' size '..s.size)
+    end
     -- Player creation runs outside SWEP prediction / CUserCmd processing.
     -- Recheck actor and slot reservations before the first engine spawn.
     if s.phase=='building' then
@@ -182,10 +189,11 @@ local function check(s,t)
         end
         s.phase='waiting'
         s.invited=true
+        s.invitedAt=t
         for _,m in ipairs(s.pair) do send(m,0) end
         return
     end
-    if s.phase=='waiting' and t>s.started+8 then return failure(s,'pd.camera') end
+    if s.phase=='waiting' and t>s.invitedAt+8 then return failure(s,'pd.camera') end
     if t<s.nextCheck then return end
     s.nextCheck=t+.1
     for i,e in ipairs(s.panels) do
@@ -217,6 +225,7 @@ local function check(s,t)
 end
 local function tick()
     local t=CurTime()
+    D.SearchBudget()
     for _,s in pairs(D.sessions) do D.Guard(s,check,s,t) end
     for p,w in pairs(D.waking) do D.Protect(D.CheckWake,p,w,t) end
     if not next(D.sessions) then idle() end
@@ -250,10 +259,8 @@ local function attach()
     return true
 end
 local function build(s)
-    local ok,reason=D.OpenRoom(s)
-    if not ok then return false,reason end
     if not attach() then return false,'pd.native' end
-    D.Log(s,'room '..tostring(s.center)..' size '..s.size)
+    D.BeginSearch(s)
     return true
 end
 function D.Start(a,b,force,admin)
@@ -265,7 +272,7 @@ function D.Start(a,b,force,admin)
     if not force and a:GetPos():DistToSqr(b:GetPos())>D.range^2 then return false,'pd.range' end
     if game.MaxPlayers()-player.GetCount()<2 then return false,'pd.slots' end
     serial=(serial+1)%4294967296
-    local s={id=serial,started=CurTime(),phase='building',objects={},pair={},force=force,admin=admin}
+    local s={id=serial,phase='search',objects={},pair={},force=force,admin=admin}
     D.sessions[s.id]=s
     for i,p in ipairs({a,b}) do
         local m={session=s,p=p,uid=p:UserID(),real=p.organism,input={}}

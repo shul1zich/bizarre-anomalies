@@ -121,6 +121,22 @@ recv('state',11,3);step(.35);clear();check(hooks.RenderScene.jopa==oldScene)
 invite(12,false);step(.2);enter(12);check(view.origin.x==327)
 step(4.5);clear();check(sent[#sent][1]=='bz_pd_ready' and sent[#sent][3]==false)
 invite(13,true);step(.2);enter(13);run('PreCleanupMap');clear()
+-- Use the server's actual spacing and all four negotiated dimensions.
+for i,side in ipairs({1000,768,512,384}) do
+    local h=D.heights[side]
+    b.pos.x=math.min(250,side/2-64);a.pos.x=-b.pos.x
+    local count=boxes
+    recv('state',20+i,0,Vector(0,0,1500),side,true,3,553,4,880)
+    step(.2);check(sent[#sent][3] and sent[#sent][2]==20+i)
+    enter(20+i)
+    check(boxes==count+6 and view.origin.x==math.max(a.pos.x-77,5-side/2))
+    a.pos.z=1500+h-66
+    hooks.RenderScene.jopa()
+    check(view.origin.z==1500+h-5,'ceiling clip')
+    a.pos.z=1504
+    recv('state',20+i,2);step(.33);recv('state',20+i,3);step(.35);clear()
+end
+a.pos.x=-250;b.pos.x=250
 invite(14,true);step(.2);enter(14)
 local newer=function() end
 hook.Add('RenderScene','jopa',newer)

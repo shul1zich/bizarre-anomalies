@@ -3,6 +3,8 @@
 > **[POCKET DIMENSION · experimental branch](POCKET_DIMENSION.md)**
 > Private Z-City test. Two players and two free server slots per room. Run `bz_dimension_give <userid>` as admin.
 > Экспериментальная сборка для приватного теста. На комнату нужны два игрока и два свободных слота. Команды и сценарии проверки приведены в [инструкции](POCKET_DIMENSION.md).
+> Adaptive rooms and [OFF AXIS hit registration](OFF_AXIS.md) are ready for a private server test. Run `bz_dimension_status` after an attempt and `bz_axis_hitbox_debug 1` as an admin to inspect shots.
+> В этой сборке проверяем подбор комнат и попадания по владельцам OFF AXIS. Введите `bz_dimension_status` после запуска и `bz_axis_hitbox_debug 1` для сравнения зон попадания с моделью.
 
 Bizarre Anomalies is a multiplayer addon for **Garry’s Mod with Z-City**. Stop time, fight for control of another player's mind in a series of skill checks, or send a double ahead while you slip away. The powers interact with Z-City’s weapons, injuries and ragdolls. This build includes both forms of SCHULTZ, TIME STOP, PARALLEL PARADOX and the server-wide Door Paradox event.
 

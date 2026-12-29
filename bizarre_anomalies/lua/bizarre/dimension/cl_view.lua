@@ -60,7 +60,7 @@ local function camera(fov)
     -- invisible server panels are not predicted client props.
     local v=origin-a:Forward()*77+a:Up()*13+a:Right()*12-s.center
     local bound=s.size*.5-5
-    local pos=s.center+Vector(math.Clamp(v.x,-bound,bound),math.Clamp(v.y,-bound,bound),math.Clamp(v.z,5,D.height-5))
+    local pos=s.center+Vector(math.Clamp(v.x,-bound,bound),math.Clamp(v.y,-bound,bound),math.Clamp(v.z,5,D.heights[s.size]-5))
     s.clip=pos:DistToSqr(origin)<25^2
     local view=s.lastView or {drawviewer=true,znear=2,drawviewmodel=false,
         drawmonitors=false,drawhud=false,dopostprocess=false}
@@ -90,7 +90,7 @@ local function scene(_,_,fov)
         light.r,light.g,light.b=245,246,255
         light.brightness=3
         light.decay=0
-        light.size=940
+        light.size=s.size*.94
         light.dietime=CurTime()+.2
     end
     rendering=true
@@ -236,7 +236,7 @@ net.Receive('bz_pd_state',function()
         local center,size,first=net.ReadVector(),net.ReadUInt(12),net.ReadBool()
         local function ref() return {index=net.ReadUInt(16),uid=net.ReadUInt(32)} end
         local a,b=ref(),ref()
-        s={id=n,center=center,size=size,panels=D.Panels(center,size),lamp=center+vector_up*320,
+        s={id=n,center=center,size=size,panels=D.Panels(center,size),lamp=center+vector_up*(D.heights[size]*.8),
             me=first and a or b,other=first and b or a,angle=Angle(0,first and 0 or 180,0),
             lastPulse=now,seen=now,nextCheck=0,nextInput=0,nextAck=0,seq=0,blackout=0}
         add('Think',think)
