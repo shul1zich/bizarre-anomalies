@@ -158,7 +158,10 @@ function R.Disarm(s,t)
     S.ShotFlash(s,shot)
     S.ReleaseItem(s,q,item,t)
     local limb=left and 'larm' or 'rarm'
-    if S.Live(q) and not org[limb..'amputated'] then hg.organism.AmputateLimb(org,limb) end
+    if S.Live(q) and not org[limb..'amputated']
+        and not (BZ.Inverse and BZ.Inverse.BlockAction(q,6,shot.pos)) then
+        hg.organism.AmputateLimb(org,limb)
+    end
     R.Confirmed(s,shot.pos)
     return true
 end

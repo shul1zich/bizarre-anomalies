@@ -24,6 +24,7 @@ end
 if BZ.Paradox then BZ.RegisterAnomaly('parallel_paradox','15 — PARALLEL PARADOX',BZ.Paradox.Apply,BZ.Paradox.Remove,BZ.Paradox.Reset) end
 if BZ.Axis then BZ.RegisterAnomaly('off_axis','16 — OFF AXIS',BZ.Axis.Apply,BZ.Axis.Remove,BZ.Axis.Reset) end
 if BZ.Diver then BZ.RegisterAnomaly('diver_down','17 — DIVER DOWN',BZ.Diver.Apply,BZ.Diver.Remove,BZ.Diver.Reset) end
+if BZ.Inverse then BZ.RegisterAnomaly('inverse','18 — INVERSE',BZ.Inverse.Apply,BZ.Inverse.Remove,BZ.Inverse.Reset) end
 if BZ.TimeStop then BZ.RegisterAnomaly('time_stop','14 — TIME STOP',BZ.TimeStop.Apply,BZ.TimeStop.Remove,BZ.TimeStop.Reset) end
 if BZ.Revenant then BZ.RegisterAnomaly('schultz_ii','13 — SCHULTZ II · THE REVENANT',BZ.Revenant.Apply,BZ.Revenant.Remove,BZ.Revenant.Reset) end
 if BZ.Schultz then BZ.RegisterAnomaly('schultz','12 — SCHULTZ',BZ.Schultz.Apply,BZ.Schultz.Remove,BZ.Schultz.Reset) end

@@ -7,6 +7,7 @@ R.RegisterSuppression('bizarre',function(p)
     cancel(BZ.Paradox,p)
     cancel(BZ.Axis,p)
     cancel(BZ.Diver,p)
+    cancel(BZ.Inverse,p)
     local s=R.owners[p]
     if s then
         R.EndSight(s); R.Cancel(s); R.Abort(s); R.ClearActors(s); R.ClearBombs(s); S.ClearBullets(s)

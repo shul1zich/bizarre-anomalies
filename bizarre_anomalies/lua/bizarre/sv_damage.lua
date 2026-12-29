@@ -55,10 +55,17 @@ local function ensure()
         if fn then return fn(trauma,e,d) end
         return trauma(e,d)
     end
-    local function debt(e,d)
-        local fn=handlers.debt
+    -- Resolve redirection and deferral first. A debt is evaluated only
+    -- on delivery, immediately before resistance and native physiology.
+    local function inverse(e,d)
+        local fn=handlers.inverse
         if fn then return fn(rage,e,d) end
         return rage(e,d)
+    end
+    local function debt(e,d)
+        local fn=handlers.debt
+        if fn then return fn(inverse,e,d) end
+        return inverse(e,d)
     end
     local function mirror(e,d)
         local fn=handlers.mirror
@@ -72,7 +79,7 @@ local function ensure()
         if BZ.Revenant and next(BZ.Revenant.owners) and BZ.Revenant.OwnBlast(ent,dmg) then return true end
         if BZ.SuppressionActive and BZ.Suppressed(BZ.PlayerOfBody(ent)) then return original(ent,dmg) end
         if BZ.Mandom and BZ.Mandom.IsProtected(ent) then return true end
-        if replay>0 then return rage(ent,dmg) end
+        if replay>0 then return inverse(ent,dmg) end
         -- Optional lock for already scheduled melee only. Replayed damage has
         -- already branched above; ordinary hits keep the original router order.
         if handlers.wou and handlers.wou(ent,dmg) then return true end
@@ -134,9 +141,41 @@ function D.Replay(body,dmg)
     replay=replay+1
     local ok,err=pcall(function()
         if body:IsPlayer() and body:InVehicle() then
-            local fn=handlers.rage; if fn then fn(native,body,dmg) else native(body,dmg) end
+            local function apply(e,d)
+                local fn=handlers.rage
+                if fn then return fn(native,e,d) end
+                return native(e,d)
+            end
+            if handlers.inverse then handlers.inverse(apply,body,dmg) else apply(body,dmg) end
         else body:TakeDamageInfo(dmg) end
     end)
     replay=replay-1
     return ok,err
+end
+
+-- HG kicks / blasts can invoke these independently of TakeDamageInfo.
+-- A single shared wrapper prevents stacking and stale closures if RAGE
+-- and INVERSE are removed in the opposite order to their installation.
+local reactions,installed={},{}
+local function installReaction(name,old)
+    local function dispatch(ent,...)
+        for _,test in pairs(reactions) do
+            if test(name,ent) then return end
+        end
+        return old(ent,...)
+    end
+    installed[name]={wrapper=dispatch,old=old}
+    hg[name]=dispatch
+end
+function D.Reactions(id,fn)
+    reactions[id]=fn
+    if not next(reactions) then
+        for name,item in pairs(installed) do
+            if hg[name]==item.wrapper then hg[name]=item.old; installed[name]=nil end
+        end
+    elseif fn then
+        for _,name in ipairs({'Fake','StunPlayer','LightStunPlayer'}) do
+            if not installed[name] and type(hg[name])=='function' then installReaction(name,hg[name]) end
+        end
+    end
 end

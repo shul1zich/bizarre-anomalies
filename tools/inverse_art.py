@@ -1,0 +1,68 @@
+"""Render INVERSE's original two-tone masks. Build time only (cairosvg)."""
+from pathlib import Path
+import cairosvg
+
+folder = Path(__file__).resolve().parents[1]/'bizarre_anomalies/materials/bizarre_anomalies/inverse'
+folder.mkdir(parents=True, exist_ok=True)
+
+
+def render(name, width, height, content):
+    source = f'<svg xmlns="http://www.w3.org/2000/svg" width="{width * 2}" height="{height * 2}" viewBox="0 0 {width} {height}"><g fill="white" fill-rule="evenodd">{content}</g></svg>'
+    cairosvg.svg2png(bytestring=source.encode(), write_to=str(folder / (name + '.png')))
+
+
+# Coordinates use the same 128 by 64 design grid. Cutouts show the
+# background through trigger guards, receiver slots and finger joints.
+icons = [
+    # Raised fist
+    ('translate(37 2) skewX(-9)', '''
+    M10 12L13 6H22V25H12L10 22Z M24 5L27 2H36V25H24Z M38 6H47L50 10V26H38Z
+    M52 12H58L62 18V29H52Z M8 24L13 28H36L33 35L21 38L29 40L35 37L40 29H48L51 34L53 32H61L55 44L49 49V58H18V50L9 42L5 29Z
+    M20 48L41 45L28 50H20Z'''),
+    # Broken bottle
+    ('translate(64 34) scale(.86) rotate(-22) translate(-64 -32)', '''
+    M12 26H18L20 27H43L59 18H96L112 22L99 27L116 31L104 37L112 45L88 42L72 46H58L43 37H20L18 38H12V35H10V29H12Z
+    M45 31L61 22H88L83 26H60Z M69 29H73L68 41H64Z M98 13L112 12L106 18Z M117 21L126 26L121 29Z'''),
+    # Splitting axe
+    ('', '''
+    M22 52L54 29L70 18L64 9L76 2L86 13L94 17L113 16Q113 38 91 51L88 36L82 29L75 24L51 39L28 61L21 59Z M74 14L79 11L84 17L79 20Z
+    M108 22Q107 35 95 44L97 38Z'''),
+    # Compact self-loader
+    ('', '''
+    M23 11H28L29 14H93V11H101V15L109 16V29H101L98 32H67L62 42H48L44 44L40 57H17L20 51L29 32L19 31L19 26H15L15 20H20Z
+    M51 32L47 39H59L63 32H57L56 36L53 35L54 32Z M31 17H34L30 25H27Z M36 17H39L35 25H32Z M71 23H104V25H71Z M31 38H34L28 52H25Z'''),
+    # Open wire stock, vertical magazine and ribbed front grip
+    ('', '''
+    M6 27L29 17L37 22H42V13H48V16H60L62 12H70V16H87V12H93V20H102V23H116V30H102V32H97L94 40H78L72 33H68L65 42H54L56 60H42L41 36L36 34L35 30L11 41V51H5Z
+    M11 31L28 21L32 26L11 36Z M54 33V39H63L65 33H60V36H58L57 33Z M50 21H70V24H50Z
+    M79 24H82V34H79Z M84 24H87V34H84Z M89 24H92V34H89Z'''),
+    # Rifle with a curved magazine
+    ('translate(64 32) scale(.95) rotate(-7) translate(-64 -32)', '''
+    M4 19L31 22L34 18H41V16H56V19H65L67 15H87L90 20H102L106 11H109V23H121V22H125V29H108L104 27H93L91 31H68L64 34Q68 48 79 52L71 60Q56 54 53 36L41 37L38 33L33 46L24 44L31 30L26 28L5 40Z
+    M42 29V34H50V29H46L47 32H44Z M68 19H86V22H68Z M37 22H59V24H37Z M58 36Q60 49 70 54Q61 44 61 36Z'''),
+    # Pump shotgun
+    ('rotate(-10 64 32)', '''
+    M4 31L28 23H34L39 20H118V17H122V21H125V27H98V29H113V34H99V37H66L62 33H55L52 36H42L37 42H28L31 33L5 48Z
+    M41 28L42 33H50L53 28H47V31H45L44 28Z M43 23H60V26H43Z M69 27H95V29H69Z
+    M69 31H72V35H69Z M75 31H78V35H75Z M81 31H84V35H81Z M87 31H90V35H87Z M93 31H96V35H93Z'''),
+    # Pineapple grenade, pin ring and safety lever
+    ('translate(64 34) scale(.9) rotate(18) translate(-64 -32)', '''
+    M48 20L53 15H69L74 20L69 23H52Z M54 4H78L89 22V47H85L84 23L75 9H68V13H54Z
+    M57 9A9 9 0 1 1 39 9A9 9 0 1 1 57 9Z M53 9A5 5 0 1 0 43 9A5 5 0 1 0 53 9Z
+    M47 24H54L53 32H43Z M56 25H66L67 32H55Z M68 24H75L79 32H69Z
+    M42 34H53V43H42Z M55 34H67V43H55Z M69 34H80V43H69Z
+    M43 45H53L54 52H47Z M55 45H67L66 53H56Z M69 45H79L75 52H68Z M49 55H73L66 61H56Z''')
+]
+tiles = []
+for index, (transform, path) in enumerate(icons):
+    x, y = (index % 4) * 128, (index // 4) * 64
+    tiles.append(f'<g transform="translate({x} {y})"><path transform="{transform}" d="{path}"/></g>')
+render('arsenal', 512, 128, ''.join(tiles))
+
+# Slanted custom logotype with a bisected V.
+render('wordmark', 160, 32, '''<path transform="translate(8 3) skewX(-16)" d="
+M0 0H7V26H0Z M10 26V0H17L26 14V0H33V26H26L17 12V26Z
+M35 0H43L49 18L54 0H62L53 26H44Z M64 0H83V6H71V10H81V16H71V20H83V26H64Z
+M86 0H104L108 4V14L103 17L109 26H100L95 17H93V26H86Z M93 6V11H101V6Z
+M114 0H130V6H117V10H127L131 14V22L127 26H110V20H124V16H114L110 12V4Z
+M134 0H153V6H141V10H151V16H141V20H153V26H134Z"/>''')

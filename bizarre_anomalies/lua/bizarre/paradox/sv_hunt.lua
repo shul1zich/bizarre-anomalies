@@ -252,6 +252,7 @@ function P.StepKick(x,t)
     if tr.StartSolid or not tr.Hit or not IsValid(tr.Entity) then return end
     if k.target:IsPlayer() then
         if x.grenade or k.target~=x.target or tr.Entity~=BZ.Body(k.target) then return end
+        if BZ.Inverse and BZ.Inverse.BlockAction(k.target,1,tr.HitPos) then return end
         k.fell=knock(k.target,dir,false) and k.target.FakeRagdoll or nil
     elseif tr.Entity==k.target then P.StrikeDoor(x,tr,t)
     else return end

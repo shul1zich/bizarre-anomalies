@@ -28,10 +28,12 @@ local group=BZ.Words('pp')
 BZ.BindText(cell,'SetText','doors.started',7,38)
 local sw={BZInstructions='weapon.wou',InfoMarkup='old'}
 local live={BZInstructions='weapon.mirror',InfoMarkup='old'}
-env.stored={weapon_bz_wou=sw}; env.live={live}
+local tuning={BZInstructions='weapon.inverse',InfoMarkup='old'}
+env.stored={weapon_bz_wou=sw,weapon_bz_inverse=tuning}; env.live={live}
 BZ.SetLanguage('en'); lang('en')
 assert(cell.value==en['doors.started']:format(7,38) and group.immortal=='Immortal')
 assert(sw.Instructions==en['weapon.wou'] and live.Instructions==en['weapon.mirror'] and not sw.InfoMarkup and not live.InfoMarkup)
+assert(tuning.Instructions==en['weapon.inverse'] and not tuning.InfoMarkup)
 env.gameLanguage('ru'); lang('en')
 env.load(); lang('en')
 env.manualChoice('ru'); env.gameLanguage('es'); lang('ru')

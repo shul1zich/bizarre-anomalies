@@ -1,6 +1,12 @@
-# Bizarre Anomalies v0.22.1 — Multiplayer hotfix
+# Bizarre Anomalies v0.23.0 — INVERSE
 
 Bizarre Anomalies is a multiplayer addon for **Garry’s Mod with Z-City**. Stop time, fight for control of another player's mind in a series of skill checks, or send a double ahead while you slip away. The powers interact with Z-City’s weapons, injuries and ragdolls. This build includes both forms of SCHULTZ, TIME STOP, PARALLEL PARADOX and the server-wide Door Paradox event.
+
+**[18 — INVERSE](bizarre_anomalies/INVERSE.md)** · Pick one threat to shrug off. Everything else hits harder the farther it sits from your immunity. Start with fists, equip INVERSE and hold primary fire to climb one tier every 3 seconds. Secondary fire takes you down a tier in 1.5 seconds. Switch weapons freely. Every 9 seconds the bar slips back toward fists. Beware of a punch when you're set to block grenades.
+
+**[18 — INVERSE](bizarre_anomalies/INVERSE.md)** · Выберите аномалию в `!bzr`. Сразу действует защита от кулаков. Возьмите INVERSE и удерживайте ЛКМ для подъёма на один сегмент за 3 с или ПКМ для снижения за 1,5 с. С другим оружием защита сохраняется. Каждые 9 с шкала опускается на один сегмент. Чем дальше категория атаки от вашей защиты, тем опаснее попадание.
+
+[Weapon table / Классификация оружия](INVERSE_WEAPONS.md) · Z-City, WFA, BZR
 
 **v0.22.1** · Press **J** once when MANDOM is ready. Holding the key won’t queue another rewind. This update also fixes how observers see OFF AXIS, improves DIVER DOWN on glass, fences and upper floors, and keeps both SCHULTZ revolvers in sync with their HUD.
 

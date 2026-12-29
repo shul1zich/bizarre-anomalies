@@ -4,7 +4,7 @@ local ID='BZ.Rage'; local owners={}; local frames={}; local hints={}
 local mainNative,mainWrapper,modules; local fakeNative,fakeWrapper; local installed={}; local kickNative,kickWrapper
 local handsByPlayer={}; local running=false
 local peakDoorOwners={}; local doorHook=false
-local nativeActions={}; local hitScope={}; local inputAdapters={}
+local hitScope={}; local inputAdapters={}
 if resource then
     resource.AddFile('materials/bizarre_anomalies/rage/vignette.png')
     resource.AddFile('sound/bizarre_anomalies/rage/peak.wav'); resource.AddFile('sound/bizarre_anomalies/rage/crash.wav')
@@ -496,27 +496,19 @@ local function intercept(original,e,dmg)
 end
 -- Leave direct HG head and neck injuries entirely to the gamemode.
 local function installActions()
-    for _,key in ipairs({'Fake','StunPlayer','LightStunPlayer'}) do
-        local old=hg[key]
-        if type(old)=='function' then
-            local name=key
-            local wrapper=function(ent,...)
-                local p=BZ.PlayerOfBody(ent); local s=owners[p]
-                if s and valid(p) and not busy(p) then
-                    local o=p.organism
-                    if not s.nativeHead and stable(s,o) and not o.llegamputated and not o.rlegamputated then
-                        if name=='StunPlayer' or name=='LightStunPlayer' then return end
-                        if name=='Fake' and (frames[o] or hitScope[p]) then return end
-                    end
-                end
-                return old(ent,...)
+    BZ.Damage.Reactions('rage',function(name,ent)
+        local p=BZ.PlayerOfBody(ent); local s=owners[p]
+        if s and valid(p) and not busy(p) then
+            local o=p.organism
+            if not s.nativeHead and stable(s,o) and not o.llegamputated and not o.rlegamputated then
+                if name=='StunPlayer' or name=='LightStunPlayer' then return true end
+                if name=='Fake' and (frames[o] or hitScope[p]) then return true end
             end
-            nativeActions[name]={old=old,wrapper=wrapper}; hg[name]=wrapper
         end
-    end
+    end)
 end
 local function uninstallActions()
-    for key,a in pairs(nativeActions) do if hg[key]==a.wrapper then hg[key]=a.old end; nativeActions[key]=nil end
+    BZ.Damage.Reactions('rage',nil)
 end
 local function updateHands(p,s)
     local a=handsByPlayer[p] or {}; handsByPlayer[p]=a

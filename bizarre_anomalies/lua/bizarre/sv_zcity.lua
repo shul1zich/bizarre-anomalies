@@ -41,6 +41,16 @@ function Z.Fake(p)
     if not ok then ErrorNoHalt('[BZR] hg.Fake: '..tostring(err)..'\n') end
     return IsValid(p.FakeRagdoll) and p.FakeRagdoll or nil
 end
+-- A lethal hit may already have produced a death ragdoll. In that case
+-- detach the bones on that body only, without writing to a new organism.
+function Z.DetachLimb(body,limb,handled)
+    if not body:IsRagdoll() or not isfunction(Gib_RemoveBone) then return end
+    local bone=limbs[limb] and body:LookupBone(limbs[limb])
+    local phys=bone and body:TranslateBoneToPhysBone(bone)
+    if not phys or phys<0 or body.gibRemove and body.gibRemove[phys] then return end
+    local ok,why=pcall(Gib_RemoveBone,body,bone,phys,handled)
+    if not ok then ErrorNoHalt('[BZR] Gib_RemoveBone: '..tostring(why)..'\n') end
+end
 function Z.Amputate(p,list)
     if not Z.Ready(p) then return 0 end
     local body=Z.Fake(p) or hg.GetCurrentCharacter(p)
@@ -55,15 +65,7 @@ function Z.Amputate(p,list)
             if not ok then p.fullsend=true; ErrorNoHalt('[BZR] Amputate '..limb..': '..tostring(err)..'\n') end
             if org[limb..'amputated']==true then
                 n=n+1
-                -- Native limb removal for a ragdoll that already exists.
-                if body:IsRagdoll() and isfunction(Gib_RemoveBone) then
-                    local b=body:LookupBone(bone)
-                    local phys=body:TranslateBoneToPhysBone(b)
-                    if phys and phys>=0 then
-                        local done,why=pcall(Gib_RemoveBone,body,b,phys,true)
-                        if not done then ErrorNoHalt('[BZR] Gib_RemoveBone: '..tostring(why)..'\n') end
-                    end
-                end
+                Z.DetachLimb(body,limb,true)
             end
         else ErrorNoHalt('[BZR] Missing organism limb/bone '..limb..'\n') end
     end
