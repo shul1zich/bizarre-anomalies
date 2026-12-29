@@ -74,7 +74,7 @@ function SWEP:Shoot(override)
     end
     local fired=weapons.GetStored(R.C.base).Shoot(self,override)
     self.BZRPose=nil
-    return fired
+    return BZ.Schultz.DrumFeedback(self,fired,override)
 end
 function SWEP:FireBullet()
     local charged=self.BZRRound

@@ -23,6 +23,7 @@ if SERVER then
     AddCSLuaFile('bizarre/sh_config.lua')
     AddCSLuaFile('bizarre/dimension/sh_config.lua')
     AddCSLuaFile('bizarre/dimension/cl_view.lua')
+    AddCSLuaFile('bizarre/dimension/cl_room.lua')
     AddCSLuaFile('bizarre/sh_axis.lua')
     AddCSLuaFile('bizarre/axis/sh_geometry.lua')
     AddCSLuaFile('bizarre/axis/sh_motion.lua')
@@ -86,6 +87,8 @@ if SERVER then
 end
 include('bizarre/sh_config.lua')
 include('bizarre/dimension/sh_config.lua')
+-- Register the physical room before any Z-City-dependent gameplay modules.
+if SERVER then include('bizarre/dimension/sv_room.lua') else include('bizarre/dimension/cl_room.lua') end
 if SERVER then include('bizarre/locale/sv_messages.lua') else include('bizarre/locale/cl_main.lua') end
 include('bizarre/sh_timestop.lua')
 include('bizarre/sh_wou.lua')

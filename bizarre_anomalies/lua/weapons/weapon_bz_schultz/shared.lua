@@ -77,7 +77,7 @@ function SWEP:Shoot(override)
     local fired=weapons.GetStored('weapon_revolver2').Shoot(self,override)
     self.BZChargedPose=nil
     if six then return false end
-    return fired
+    return BZ.Schultz.DrumFeedback(self,fired,override)
 end
 
 -- Preserve round identity across the native rotation before PrimaryShoot.

@@ -3,7 +3,7 @@ local ID='BZ.Pocket'
 D.members,D.actors,D.sessions,D.waking={},{},{},{}
 local serial=engine.TickCount()%2147483647
 for _,v in ipairs({'state','ready','input','action','sfx','pulse'}) do util.AddNetworkString('bz_pd_'..v) end
-include('bizarre/dimension/sv_space.lua')
+if not D.RoomAccess then include('bizarre/dimension/sv_room.lua') end
 include('bizarre/dimension/sv_bodies.lua')
 include('bizarre/dimension/sv_input.lua')
 include('bizarre/dimension/sv_boundary.lua')
@@ -13,17 +13,14 @@ local function add(k,fn)
     events[k]=true
     hook.Add(k,ID,fn)
 end
-function D.Log(s,text)
-    if D.debug then print(('[POCKET #%u] %s'):format(s.id,text)) end
-end
 function D.Protect(fn,...)
-    local ok,a,b=pcall(fn,...)
+    local ok,a,b=xpcall(fn,debug.traceback,...)
     if not ok then ErrorNoHalt('[POCKET] '..tostring(a)..'\n') end
     return ok,a,b
 end
 function D.Guard(s,fn,...)
     local ok,a,b=D.Protect(fn,...)
-    if not ok then D.End(s,'error'); return false,'pd.error' end
+    if not ok then D.Log(s,'exception in '..s.phase..' '..tostring(a),true);D.End(s,'error'); return false,'pd.error' end
     return a,b
 end
 local function send(m,stage)
@@ -103,6 +100,7 @@ function D.End(s,why)
     local active=s.linked
     s.phase='returning'
     s.reason=why
+    if not active then D.Log(s,'aborted before link in '..tostring(s.stage or 'setup')..' '..tostring(why),true) end
     s.removeAt=CurTime()+(active and D.fade or 0)
     if active then for _,m in ipairs(s.pair) do D.Protect(send,m,2) end end
     D.Log(s,'returning '..why)
@@ -134,14 +132,17 @@ local function confirm(s,t)
         return failure(s,'pd.range')
     end
     for _,m in ipairs(s.pair) do
+        s.stage='confirm user '..m.uid
         local ok,reason=D.Confirm(m)
         if not ok then return failure(s,reason) end
     end
     local a,b=s.pair[1].temporary,s.pair[2].temporary
     if a==b or a.stamina==b.stamina or a.blood~=b.blood or a.stamina[1]~=b.stamina[1] then
+        D.Log(s,'temporary organisms share state or have unequal blood/stamina',true)
         return failure(s,'pd.actor')
     end
     for _,m in ipairs(s.pair) do
+        s.stage='link user '..m.uid
         if not D.Link(m) then return failure(s,'pd.rag') end
     end
     s.linked=true
@@ -159,7 +160,7 @@ local function check(s,t)
         local ok,reason=D.Scan(s)
         if ok==nil then return end
         if not ok then return failure(s,reason) end
-        s.phase='building'
+        s.phase='building';s.stage='bot creation'
         D.Log(s,'room '..tostring(s.center)..' size '..s.size)
     end
     -- Player creation runs outside SWEP prediction / CUserCmd processing.
@@ -170,9 +171,11 @@ local function check(s,t)
             if not D.Available(m.p,s) or m.p.organism~=m.real then return failure(s,'pd.busy') end
         end
         for i,m in ipairs(s.pair) do
+            s.stage='spawn bot '..i
             if not D.MakeBot(m,i) then return failure(s,'pd.actor') end
+            D.Log(s,s.stage..' ok '..tostring(m.bot))
         end
-        s.phase='loadout'
+        s.phase='loadout';s.stage=s.phase;D.Log(s,'two bots created, checking physiology and hands')
         s.nextCheck=t+engine.TickInterval()*2
         return
     end
@@ -185,9 +188,11 @@ local function check(s,t)
     if s.phase=='loadout' then
         if t<s.nextCheck then return end
         for _,m in ipairs(s.pair) do
+            s.stage='prepare bot for user '..m.uid
             if not D.PrepareBot(m) then return failure(s,'pd.actor') end
+            D.Log(s,s.stage..' ok')
         end
-        s.phase='waiting'
+        s.phase='waiting';s.stage=s.phase;D.Log(s,'waiting for both camera acknowledgements')
         s.invited=true
         s.invitedAt=t
         for _,m in ipairs(s.pair) do send(m,0) end
@@ -197,10 +202,8 @@ local function check(s,t)
     if t<s.nextCheck then return end
     s.nextCheck=t+.1
     for i,e in ipairs(s.panels) do
-        if not valid(e) or not e:IsSolid() or e:GetPos():DistToSqr(e.origin)>1
-            or not valid(e:GetPhysicsObject()) or e:GetPhysicsObject():IsMotionEnabled() then
-            return D.End(s,'panel_'..i)
-        end
+        local issue=D.PanelIssue(e)
+        if issue then D.Log(s,'panel '..i..' '..issue,true);return D.End(s,'panel_'..i) end
     end
     for _,m in ipairs(s.pair) do
         local p,b=m.p,m.bot
@@ -259,20 +262,32 @@ local function attach()
     return true
 end
 local function build(s)
-    if not attach() then return false,'pd.native' end
+    if not attach() then D.Log(s,'could not acquire damage barrier',true);return false,'pd.native' end
     D.BeginSearch(s)
     return true
 end
 function D.Start(a,b,force,admin)
+    local function reject(key,why)
+        D.Log({id='start',admin=admin or a},'rejected '..key..' '..why)
+        return false,key
+    end
+    if game.SinglePlayer() then return reject('pd.native','solo requires bz_dimension_room_test') end
     local h=hg and hg.organism
-    if not h or not h.module or not h.module.metabolism or not h.module.metabolism[2] or not h.list
-        or not h.Clear or not hg.CreateInv or not hg.Fake or not hg.FakeUp or not player.CreateNextBot
-        or not weapons.GetStored(D.hands) or game.SinglePlayer() then return false,'pd.native' end
-    if a==b or not D.Available(a) or not D.Available(b) or OverrideSpawn then return false,'pd.busy' end
-    if not force and a:GetPos():DistToSqr(b:GetPos())>D.range^2 then return false,'pd.range' end
-    if game.MaxPlayers()-player.GetCount()<2 then return false,'pd.slots' end
+    if not h or not h.module or not h.module.metabolism or not h.module.metabolism[2] then
+        return reject('pd.native','missing hg.organism.module.metabolism[2]')
+    end
+    if not h.list or not h.Clear then return reject('pd.native','missing organism list/Clear') end
+    if not hg.CreateInv or not hg.Fake or not hg.FakeUp then return reject('pd.native','missing CreateInv/Fake/FakeUp') end
+    if not player.CreateNextBot then return reject('pd.native','missing player.CreateNextBot') end
+    if not weapons.GetStored(D.hands) then return reject('pd.native','missing '..D.hands) end
+    if D.testRoom then return reject('pd.busy','run bz_dimension_room_remove first') end
+    if a==b or OverrideSpawn then return reject('pd.busy','same player or technical spawn') end
+    if not D.Available(a) then return reject('pd.busy','unavailable owner '..tostring(a)) end
+    if not D.Available(b) then return reject('pd.busy','unavailable target '..tostring(b)) end
+    if not force and a:GetPos():DistToSqr(b:GetPos())>D.range^2 then return reject('pd.range','target too far') end
+    if game.MaxPlayers()-player.GetCount()<2 then return reject('pd.slots','two free bot slots required') end
     serial=(serial+1)%4294967296
-    local s={id=serial,phase='search',objects={},pair={},force=force,admin=admin}
+    local s={id=serial,phase='search',stage='preflight',objects={},pair={},force=force,admin=admin or a}
     D.sessions[s.id]=s
     for i,p in ipairs({a,b}) do
         local m={session=s,p=p,uid=p:UserID(),real=p.organism,input={}}

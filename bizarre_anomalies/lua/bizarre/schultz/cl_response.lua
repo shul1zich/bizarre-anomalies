@@ -157,3 +157,50 @@ net.Receive('bz_schultz_six',function()
     w.shooanim=w.ShootAnimMul
     w:BZSixSpread()
 end)
+
+-- Presentation only. Never call Shoot, FireBullet or TakePrimaryAmmo here:
+-- server state can already contain the empty cylinder (especially in SP).
+local function lastFlash(w)
+    local gun=w:GetWeaponEntity()
+    if not IsValid(gun) then return end
+    if w:ShouldUseFakeModel() and not w.NoIdleLoop then w:PlayAnim('idle',1) end
+    local mul=(w.MuzzleMul or 1)*(w.Supressor and .25 or 1)
+    if mul<=0 then return end
+    local att=w:GetMuzzleAtt(gun,true)
+    if not att then return end
+    local fx=w.Supressor and w.PPSMuzzleEffectSuppress or w.PPSMuzzleEffect
+    if fx then ParticleEffect(fx,att.Pos,att.Ang,w) end
+    if hg.ConVars and hg.ConVars.potatopc and hg.ConVars.potatopc:GetBool() then return end
+    local light=DynamicLight(w:EntIndex())
+    if not light then return end
+    light.pos=att.Pos
+    light.r,light.g,light.b=250,250,175
+    light.brightness,light.Decay,light.Size,light.DieTime=7.5,4000,68*mul,CurTime()+1/60
+end
+net.Receive('bz_schultz_last',function()
+    local w,serial,cmd=net.ReadEntity(),net.ReadUInt(16),net.ReadUInt(32)
+    if not IsValid(w) or w.BZLastSeen==serial then return end
+    if w:GetClass()~=C.class and (not BZ.Revenant or w:GetClass()~=BZ.Revenant.C.class) then return end
+    local p=w:GetOwner()
+    if not IsValid(p) then return end
+    w.BZLastSeen=serial
+    local pred=w.BZPredictedShot
+    w.BZPredictedShot=nil
+    if p==LocalPlayer() and pred then
+        if cmd~=0 and pred.cmd~=0 then
+            if cmd==pred.cmd then return end
+        elseif pred.empty and CurTime()-pred.time<2 then
+            -- Manual HG triggers outside a predicted CUserCmd have no number.
+            return
+        end
+    end
+    w:EmitShoot()
+    lastFlash(w)
+    w.dwr_reverbDisable=nil
+    w.shooanim=w.ShootAnimMul
+    w.shot=math.min(3,(w.shot or 0)+(w.NumBullet or 1))
+    w.shot2=math.min(1,(w.shot2 or 0)+1)
+    -- The cosmetic part of HG Draw, without touching drawBullet or Clip1.
+    if w.AutomaticDraw then w:RejectShell(w.ShellEject) end
+    w:PrimarySpread()
+end)

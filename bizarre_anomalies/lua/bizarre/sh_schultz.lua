@@ -88,6 +88,36 @@ if CLIENT then
     end
 end
 
+-- Both native revolvers return false on every rejected/dry trigger and nil
+-- after PrimaryShoot. Only acknowledge a spent cylinder after that call,
+-- never from ShiftDrum (also used by unload, dry fire and scripted shots).
+local function shotCommand(p)
+    local cmd=p.GetCurrentCommand and p:GetCurrentCommand()
+    return cmd and cmd:CommandNumber() or 0
+end
+function S.DrumFeedback(w,fired,override)
+    if fired==false or not IsValid(w) or not w.Drum then return fired end
+    local p=w:GetOwner()
+    if not IsValid(p) then return fired end
+    local empty=S.Count(w.Drum)==0
+    if CLIENT then
+        if not override and p==LocalPlayer() then
+            w.BZPredictedShot={cmd=shotCommand(p),time=CurTime(),empty=empty}
+        end
+    elseif empty and w:Clip1()==0 then
+        -- Replace HG's unreliable 'hgwep shoot' for this round alone. Its
+        -- receiver would run Shoot again against an already empty drum.
+        w.BZLastSerial=((w.BZLastSerial or 0)+1)%65536
+        net.Start('bz_schultz_last')
+        net.WriteEntity(w)
+        net.WriteUInt(w.BZLastSerial,16)
+        net.WriteUInt(shotCommand(p),32)
+        net.Broadcast()
+        return false
+    end
+    return fired
+end
+
 -- Bit zero follows Drum[1], the next chamber to be fired. The Z-City
 -- revolver treats a full manual spin (6 % 6) as one step too.
 function S.Charged(mask,i)

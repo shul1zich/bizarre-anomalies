@@ -142,4 +142,46 @@ local newer=function() end
 hook.Add('RenderScene','jopa',newer)
 step(2.1);clear();check(hooks.RenderScene.jopa==newer,'preserve later wrapper')
 invite(15,true);step(.2);enter(15);lp.Alive=no;step(.1);clear()
+-- A test room doesn't take over the fight camera. A viewer outside the PVS
+-- can inspect all faces, including when a panel's DT arrives late.
+hooks.PostDrawTranslucentRenderables=hooks.PostDrawTranslucentRenderables or {}
+local wires,where=0,Vector(600,0,20)
+function EyePos() return where end
+render.DrawWireframeBox=function() wires=wires+1 end
+dofile('lua/bizarre/dimension/cl_room.lua')
+local room=hooks.PostDrawTranslucentRenderables
+local name='BZ.Pocket.Room'
+boxes=0
+recv('room',true,Vector(),384,true)
+room[name](true,false);room[name](false,true)
+check(boxes==0,'ignore sky and depth passes')
+room[name](false,false)
+check(boxes==6 and wires==6,'admin sees all six faces outside')
+recv('room',true,Vector(),384,false)
+room[name](false,false)
+check(boxes==6,'ordinary viewer outside')
+where=Vector(0,0,64)
+room[name](false,false)
+check(boxes==12 and wires==6,'solid interior without debug')
+recv('room',false)
+check(room[name]==nil,'renderer detached')
+local built=0
+ENT={NetworkVar=noop,NetworkVarNotify=function(e,k,f) e.changed=f end,GetPanelHalf=function() return Vector() end}
+function include(k) dofile('lua/entities/bz_dimension_panel/'..k) end
+dofile('lua/entities/bz_dimension_panel/cl_init.lua')
+ENT.SetMoveType=noop;ENT.SetSolid=noop;ENT.SetCollisionGroup=noop
+function ENT:SetCollisionBounds(lo,hi) assert(lo.x==-hi.x);built=built+1 end
+function ENT:PhysicsInitBox() error('client should not create VPhysics objects') end
+ENT:SetupDataTables()
+local half=Vector(200,200,8)
+ENT:Initialize()
+ENT:changed('PanelHalf',Vector(),half)
+ENT:changed('PanelHalf',Vector(),half)
+check(built==1 and ENT.builtHalf==half,'delayed DT uses replicated bounds once')
+local initial=setmetatable({GetPanelHalf=function() return half end},{__index=ENT})
+initial.readyForBounds=false;initial.builtHalf=false
+initial:SetupDataTables()
+initial:changed('PanelHalf',Vector(),half)
+initial:Initialize()
+check(built==2 and initial.builtHalf==half,'initial DT before Initialize')
 print('POCKET DIMENSION client',checks,'checks (mock camera, hooks, input and transport)')

@@ -1,3 +1,4 @@
+if BZ.Dimension and BZ.Dimension.CloseTest then BZ.Dimension.CloseTest('reload') end
 if BZ.Dimension and BZ.Dimension.Cleanup then BZ.Dimension.Cleanup('reload') end
 local D={
     class='weapon_bz_dimension', hands='weapon_hands_sh', panel='bz_dimension_panel',

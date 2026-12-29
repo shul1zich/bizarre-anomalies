@@ -51,6 +51,10 @@ function D.ClaimBot(b)
     D.actors[b]=m
     D.Mark(m.session,b)
 end
+local function refuse(m,why,key)
+    D.Log(m.session,'user '..m.uid..' '..why,true)
+    return false,key or 'pd.actor'
+end
 function D.MakeBot(m,index)
     local s=m.session
     m.name=('BZ room %d.%d'):format(s.id,index)
@@ -58,7 +62,8 @@ function D.MakeBot(m,index)
     local ok,b=pcall(player.CreateNextBot,m.name)
     D.creating=nil
     if not ok then error(b) end
-    if not valid(b) or not b:IsBot() or m.bot and m.bot~=b then return false end
+    if not valid(b) or not b:IsBot() then return refuse(m,'player.CreateNextBot returned '..tostring(b)) end
+    if m.bot and m.bot~=b then return refuse(m,'unexpected bot after PlayerSpawn') end
     m.bot=b
     D.actors[b]=m
     D.Mark(s,b)
@@ -66,7 +71,7 @@ function D.MakeBot(m,index)
         b.initialspawn=nil
         b:Spawn()
     end
-    if not b:Alive() then return false end
+    if not b:Alive() then return refuse(m,'bot not alive after Spawn') end
     b:UnSpectate()
     b:SetTeam(TEAM_SPECTATOR)
     b:SetMoveType(MOVETYPE_WALK)
@@ -80,8 +85,12 @@ end
 -- references to the original owner. Bots may already have sandbox gear.
 function D.PrepareBot(m)
     local b=m.bot
-    if not valid(b) or not b:IsBot() or not b:Alive() or valid(b.FakeRagdoll) then return false end
-    if not b.organism or b.organism.owner~=b or hg.organism.list[b]~=b.organism then return false end
+    if not valid(b) or not b:IsBot() or not b:Alive() or valid(b.FakeRagdoll) then
+        return refuse(m,'invalid, dead or ragdolled bot during loadout')
+    end
+    if not b.organism or b.organism.owner~=b or hg.organism.list[b]~=b.organism then
+        return refuse(m,'Z-City did not register a separate bot organism')
+    end
     if b.PlayerClassName and b.PlayerClassName~='none' then b:SetPlayerClass() end
     b:GodDisable()
     b:Freeze(false)
@@ -101,7 +110,9 @@ function D.PrepareBot(m)
     hg.organism.Clear(b.organism)
     m.temporary=b.organism
     m.lastTemp=CurTime()
-    if not live(b) or b.organism.otrub or not b.organism.stamina then return false end
+    if not live(b) or b.organism.otrub or not b.organism.stamina then
+        return refuse(m,'inactive organism after hg.organism.Clear')
+    end
     b:SetCollisionGroup(COLLISION_GROUP_PLAYER)
     b:SetMoveType(MOVETYPE_WALK)
     b:SetPos(m.spawn)
@@ -109,7 +120,7 @@ function D.PrepareBot(m)
     b:SetLocalVelocity(vector_origin)
     local hands=b:GetWeapon(D.hands)
     if not valid(hands) then hands=b:Give(D.hands,true) end
-    if not valid(hands) or hands:GetOwner()~=b then return false end
+    if not valid(hands) or hands:GetOwner()~=b then return refuse(m,'could not equip '..D.hands) end
     b:SelectWeapon(D.hands)
     m.hands=hands
     D.Mark(m.session,hands)
@@ -118,10 +129,14 @@ end
 function D.Confirm(m)
     local b=m.bot
     if not D.Available(m.p,m.session) or m.p.organism~=m.real then return false,'pd.busy' end
-    if not live(b) or b.organism~=m.temporary or valid(b.FakeRagdoll) or b:HasGodMode()
-        or not valid(m.hands) or b:GetActiveWeapon()~=m.hands or #b:GetWeapons()~=1
-        or b:Armor()>0 or next(b.armors) or b:GetPos():DistToSqr(m.spawn)>10^2 then
-        return false,'pd.actor'
+    if not live(b) or b.organism~=m.temporary then return refuse(m,'bot lost its organism') end
+    if valid(b.FakeRagdoll) or b:HasGodMode() then return refuse(m,'bot ragdolled or invulnerable') end
+    if not valid(m.hands) or b:GetActiveWeapon()~=m.hands or #b:GetWeapons()~=1 then
+        return refuse(m,'unexpected loadout, active '..tostring(b:GetActiveWeapon()))
+    end
+    if b:Armor()>0 or next(b.armors) then return refuse(m,'bot received armour after loadout') end
+    if b:GetPos():DistToSqr(m.spawn)>10^2 then
+        return refuse(m,'bot moved from '..tostring(m.spawn)..' to '..tostring(b:GetPos()))
     end
     if not D.SafeSpawn(m.session,m.spawn,b) then return false,'pd.spawn' end
     return true
@@ -133,7 +148,9 @@ function D.Link(m)
     m.original=p:EyeAngles()
     if not m.wasDown then hg.Fake(p,nil,true) end
     local r=p.FakeRagdoll
-    if not valid(r) or r.organism~=m.real or not live(p) then return false end
+    if not valid(r) or r.organism~=m.real or not live(p) then
+        return refuse(m,'hg.Fake did not preserve the original organism','pd.rag')
+    end
     m.rag=r
     m.link=true
     p.BZPocketLink=true

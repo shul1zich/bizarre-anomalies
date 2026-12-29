@@ -1,8 +1,8 @@
 # Bizarre Anomalies v0.23.1 — INVERSE
 
 > **[POCKET DIMENSION · experimental branch](POCKET_DIMENSION.md)**
-> Private Z-City test. Two players and two free server slots per room. Run `bz_dimension_give <userid>` as admin.
-> Экспериментальная сборка для приватного теста. На комнату нужны два игрока и два свободных слота. Команды и сценарии проверки приведены в [инструкции](POCKET_DIMENSION.md).
+> Solo physics test — run `bz_dimension_debug 1`, then `bz_dimension_room_here`. Wait for `READY` before using `bz_dimension_room_tp`. Use `bz_dimension_room_remove` to return. The paired fight still requires two players and two free slots.
+> Одиночная проверка — включите `bz_dimension_debug 1`, выполните `bz_dimension_room_here` и дождитесь `READY`. Вход через `bz_dimension_room_tp`, возврат через `bz_dimension_room_remove`. Для боя по-прежнему нужны два игрока и два свободных слота.
 > Adaptive rooms and [OFF AXIS hit registration](OFF_AXIS.md) are ready for a private server test. Run `bz_dimension_status` after an attempt and `bz_axis_hitbox_debug 1` as an admin to inspect shots.
 > В этой сборке проверяем подбор комнат и попадания по владельцам OFF AXIS. Введите `bz_dimension_status` после запуска и `bz_axis_hitbox_debug 1` для сравнения зон попадания с моделью.
 

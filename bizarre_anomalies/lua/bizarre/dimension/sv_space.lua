@@ -4,8 +4,12 @@ local mask=bit.bor(MASK_PLAYERSOLID,MASK_SOLID,MASK_WATER,CONTENTS_LADDER)
 local lo,hi=Vector(-18,-18,0),Vector(18,18,76)
 local cache={}
 local buffer=Vector(80,80,40)
-local function obstructed(a,b,mins,maxs,filter)
-    local tr=util.TraceHull({start=a,endpos=b,mins=mins,maxs=maxs,mask=mask,filter=filter})
+local function traceText(tr)
+    return ('hit=%s startsolid=%s allsolid=%s sky=%s frac=%.4f ent=%s at=%s normal=%s'):format(
+        tostring(tr.Hit),tostring(tr.StartSolid),tostring(tr.AllSolid),tostring(tr.HitSky),
+        tr.Fraction or -1,tostring(tr.Entity),tostring(tr.HitPos),tostring(tr.HitNormal))
+end
+local function solid(tr)
     return tr.Hit or tr.StartSolid or tr.AllSolid or tr.HitSky
 end
 local function validPoint(v)
@@ -43,7 +47,7 @@ function D.SpaceFree(c,size,job)
     local pad=D.thickness+4
     local r=size*.5+pad
     local half=Vector(r,r,height*.5+pad)
-    if not validPoint(mid) then return false,'solid_or_void' end
+    if not validPoint(mid) then return false,'solid_or_void',nil,'invalid centre '..tostring(mid) end
     if math.abs(mid.x)+r>=16380 or math.abs(mid.y)+r>=16380 or math.abs(mid.z)+half.z>=16380 then
         return false,'bounds'
     end
@@ -56,27 +60,29 @@ function D.SpaceFree(c,size,job)
         end
     end
     local tr=util.TraceHull({start=mid,endpos=mid+up*.25,mins=-half,maxs=half,mask=mask})
-    if tr.HitSky then return false,'sky' end
+    if tr.HitSky then return false,'sky',tr end
     if tr.Hit or tr.StartSolid or tr.AllSolid then
-        return false,IsValid(tr.Entity) and not tr.Entity:IsWorld() and 'entity' or 'bsp_or_water'
+        return false,IsValid(tr.Entity) and not tr.Entity:IsWorld() and 'entity' or 'bsp_or_water',tr
     end
     for x=-1,1,2 do
         for y=-1,1,2 do
             for z=-1,1,2 do
-                if not validPoint(mid+Vector(x*r,y*r,z*half.z)) then return false,'corner' end
+                local v=mid+Vector(x*r,y*r,z*half.z)
+                if not validPoint(v) then return false,'corner',nil,'outside world '..tostring(v) end
             end
         end
     end
     if inSky(mid,job) then return false,'skybox' end
     -- Leave an approach buffer between the invisible solid walls and
     -- neighbouring players, NPCs and map spawns, also on cache reuse.
-    for _,e in ipairs(ents.FindInBox(mid-half-buffer,mid+half+buffer)) do
+    local extra=job.here and vector_origin or buffer
+    for _,e in ipairs(ents.FindInBox(mid-half-extra,mid+half+extra)) do
         local k=e:GetClass()
-        if e:IsPlayer() or e:IsNPC() or e:IsNextBot() then return false,'occupied' end
-        if k:find('^info_player_') or k=='gmod_player_start' then return false,'spawnpoint' end
-        if unsafe[k] then return false,k end
+        if e:IsPlayer() or e:IsNPC() or e:IsNextBot() then return false,'occupied',nil,tostring(e) end
+        if k:find('^info_player_') or k=='gmod_player_start' then return false,'spawnpoint',nil,tostring(e) end
+        if unsafe[k] then return false,k,nil,tostring(e) end
     end
-    return true
+    return true,nil,tr
 end
 function D.ResetCache() cache={} end
 
@@ -126,7 +132,8 @@ local function seeds(job,s)
     end
     local a,b=bounds()
     local middle=(a+b)*.5
-    local base=spots[1]
+    local base=spots[1] or middle
+    if not spots[1] then spots[1]=base end
     spots[#spots+1]=Vector(middle.x,middle.y,base.z)
     for _,v in ipairs({{1,0},{-1,0},{0,1},{0,-1},{1,1},{-1,-1},{-1,1},{1,-1}}) do
         spots[#spots+1]=base+Vector(v[1]*1430,v[2]*1430,0)
@@ -143,7 +150,14 @@ local function seeds(job,s)
 end
 
 local function worker(s,job)
-    seeds(job,s)
+    if job.anchor then
+        -- Manual placement never depends on map bounds or spawn discovery.
+        for _,m in ipairs(s.pair) do
+            if IsValid(m.p) then job.landmarks[#job.landmarks+1]=m.p end
+        end
+    else
+        seeds(job,s)
+    end
     local function probe(p,dir)
         coroutine.yield()
         if not validPoint(p) then return end
@@ -153,6 +167,7 @@ local function worker(s,job)
     for _,size in ipairs(D.sizes) do
         if not job.fixed or job.fixed==size then
             local h=D.heights[size]
+            D.Log(s,('checking %dx%dx%d'):format(size,size,h))
             local seen={}
             local stats={size=size,tested=0,reasons={}}
             job.stats[#job.stats+1]=stats
@@ -164,9 +179,16 @@ local function worker(s,job)
                 coroutine.yield()
                 stats.tested=stats.tested+1
                 job.total=job.total+1
-                local ok,reason=D.SpaceFree(v,size,job)
+                local ok,reason,tr,detail=D.SpaceFree(v,size,job)
                 if ok then
+                    D.Log(s,kind..' floor='..tostring(v)..' clear '..traceText(tr))
                     return true
+                end
+                -- One example per reason and size. Full counts remain available.
+                if not stats.reasons[reason] then
+                    local message=kind..' floor='..tostring(v)..' rejected '..reason..' '..(tr and traceText(tr) or detail or '')
+                    job.example=message
+                    D.Log(s,message)
                 end
                 stats.reasons[reason]=(stats.reasons[reason] or 0)+1
                 job.rejected=reason
@@ -247,8 +269,11 @@ local function worker(s,job)
     end
 end
 
-function D.BeginSearch(s)
-    local job={total=0,stats={},anchor=D.anchor,fixed=D.anchorSize,skies=ents.FindByClass('sky_camera'),landmarks={}}
+function D.BeginSearch(s,anchor,size)
+    if not s.test then anchor,size=D.anchor,D.anchorSize end
+    s.stage='search'
+    D.Log(s,'search anchor='..tostring(anchor or 'auto')..' size='..tostring(size or 'adaptive'))
+    local job={total=0,stats={},anchor=anchor,fixed=size,here=s.here,skies=ents.FindByClass('sky_camera'),landmarks={}}
     s.search=job
     job.thread=coroutine.create(function() return worker(s,job) end)
 end
@@ -271,52 +296,95 @@ function D.SearchBudget()
 end
 function D.Scan(s)
     local job=s.search
+    if s.stage=='verify' then
+        local ok,reason=D.VerifyRoom(s)
+        if ok and not job.anchor then remember(s.size,s.center) end
+        return ok,reason
+    end
     deadline=deadline or clock()+.00125
     for _=1,24 do
         if quota<=0 or clock()>=deadline then return end
         quota=quota-1
         local ok,c,size=coroutine.resume(job.thread)
-        if not ok then error(c) end
+        if not ok then error(debug.traceback(job.thread,tostring(c))) end
         if coroutine.status(job.thread)=='dead' then
             job.thread,job.spots,job.columns,job.skies,job.landmarks=nil,nil,nil,nil,nil
             D.lastSearch=D.SearchReport(job)
             D.Log(s,D.lastSearch)
-            if not c then return false,'pd.space' end
+            if not c then
+                D.Log(s,'no location '..tostring(job.example)..' '..D.lastSearch,true)
+                return false,'pd.space'
+            end
             local built,reason=D.OpenRoom(s,c,size)
-            -- A provisional empty hull is not sufficient. Cache only after
-            -- all six physical faces and both spawn points have succeeded.
-            if built and not job.anchor then remember(size,c) end
-            return built,reason
+            if not built then return false,reason end
+            -- Let the engine publish collision bounds to the spatial partition
+            -- before probing the newly spawned solids on the next tick.
+            s.stage='verify'
+            return
         end
     end
 end
 
 function D.SafeSpawn(s,pos,ignore)
-    if not validPoint(pos) or obstructed(pos,pos+up,lo,hi,ignore) then return false end
+    if not validPoint(pos) then D.Log(s,'spawn outside world '..tostring(pos),true);return false end
+    local body=util.TraceHull({start=pos,endpos=pos+up,mins=lo,maxs=hi,mask=mask,filter=ignore})
+    if solid(body) then D.Log(s,'spawn hull '..tostring(pos)..' '..traceText(body),true);return false end
     local tr=util.TraceHull({start=pos,endpos=pos-up*12,mins=lo,maxs=Vector(18,18,1),
         mask=MASK_PLAYERSOLID,filter=ignore})
-    return tr.Hit and not tr.StartSolid and tr.Entity==s.panels[1] and tr.HitNormal.z>.95
+    local ok=tr.Hit and not tr.StartSolid and tr.Entity==s.panels[1] and tr.HitNormal.z>.95
+    D.Log(s,'foot support '..tostring(pos)..' '..traceText(tr),not ok)
+    return ok
 end
+local names={'floor','ceiling','east','west','north','south'}
 function D.OpenRoom(s,center,size)
     s.center,s.size,s.panels=center,size,{}
+    s.stage='panels'
     local boxes=D.Panels(center,size)
     for i,box in ipairs(boxes) do
+        local label=names[i]
+        s.stage='create '..label
         local e=ents.Create(D.panel)
-        if not IsValid(e) then return false,'pd.panel' end
+        if not IsValid(e) then D.Log(s,label..' ents.Create failed for '..D.panel,true);return false,'pd.panel' end
         s.panels[i]=e
         e.origin,e.half=box[1],box[2]
         e:SetPos(box[1])
-        D.Mark(s,e)
+        if not s.test then D.Mark(s,e) end
+        s.stage='spawn '..label
+        e.PDError='Initialize did not complete'
         e:Spawn()
-        if not IsValid(e) or not IsValid(e:GetPhysicsObject()) then return false,'pd.panel' end
-        e:Activate()
+        if IsValid(e) and not e.PDError then
+            s.stage='activate '..label
+            e:Activate()
+        end
+        if not IsValid(e) or e.PDError or not IsValid(e:GetPhysicsObject()) then
+            D.Log(s,label..' '..(IsValid(e) and (e.PDError or 'invalid physics') or 'removed during Spawn/Activate'),true)
+            return false,'pd.panel'
+        end
+        D.Log(s,label..' entity='..e:EntIndex()..' pos='..tostring(box[1])..' half='..tostring(box[2]))
     end
-    -- Check six actual collision faces from inside, including the small
-    -- map fallback. Refuse missing solids even if Spawn succeeded.
+    return true
+end
+function D.PanelIssue(e)
+    if not IsValid(e) then return 'missing entity' end
+    if e:GetSolid()~=SOLID_BBOX then return 'unexpected solid type '..tostring(e:GetSolid()) end
+    if e:GetMoveType()~=MOVETYPE_NONE then return 'unexpected movement type '..tostring(e:GetMoveType()) end
+    if e:GetPos():DistToSqr(e.origin)>1 then return 'moved to '..tostring(e:GetPos()) end
+    local ph=e:GetPhysicsObject()
+    if not IsValid(ph) then return 'invalid physics' end
+    if ph:IsMotionEnabled() then return 'unfrozen' end
+    if ph.IsCollisionEnabled and not ph:IsCollisionEnabled() then return 'collision disabled' end
+end
+function D.VerifyRoom(s)
+    local center,size=s.center,s.size
     local mid=center+up*(D.heights[size]/2)
-    for i,box in ipairs(boxes) do
-        local tr=util.TraceHull({start=mid,endpos=box[1],mins=-probe,maxs=probe,mask=MASK_PLAYERSOLID})
-        if tr.StartSolid or not tr.Hit or tr.Entity~=s.panels[i] then return false,'pd.panel' end
+    for i=1,6 do
+        local e=s.panels[i]
+        local issue=D.PanelIssue(e)
+        if issue then D.Log(s,names[i]..' '..issue,true);return false,'pd.panel' end
+        local tr=util.TraceHull({start=mid,endpos=e.origin,mins=-probe,maxs=probe,mask=MASK_PLAYERSOLID})
+        local bad=tr.StartSolid or tr.AllSolid or not tr.Hit or tr.Entity~=e
+        D.Log(s,names[i]..' expected='..e:EntIndex()..' '..traceText(tr),bad)
+        if bad then return false,'pd.panel' end
     end
     local offset=math.min(D.spacing/2,size/2-64)
     for i,m in ipairs(s.pair) do
@@ -324,6 +392,7 @@ function D.OpenRoom(s,center,size)
         m.angle=Angle(0,i==1 and 0 or 180,0)
         if not D.SafeSpawn(s,m.spawn) then return false,'pd.spawn' end
     end
+    D.Log(s,'verified six faces and two standing hulls')
     return true
 end
 

@@ -72,18 +72,20 @@ local function ent(class,at)
 end
 function E:GetPos() return self.pos end
 function E:OnGround() return self.grounded end
+function E:GetHull() return Vector(-16,-16,0),Vector(16,16,72) end
+function E:IsListenServerHost() return self.host end
 function E:SetPos(v) self.pos=v end
 function E:WorldSpaceCenter() return self.pos+vector_up*36 end
 function E:EyePos() return self.pos+vector_up*64 end
 function E:GetAimVector() return Vector(1,0,0) end
 function E:IsPlayer() return self.class=='player' end
-function E:IsSolid() return true end
+function E:GetSolid() return self.solid end
 function E:IsWorld() return self.class=='world' end
 function E:IsBot() return self.bot end
 function E:IsRagdoll() return self.class=='prop_ragdoll' end
 function E:GetClass() return self.class end
 function E:Alive() return self.alive end
-function E:GetPhysicsObject() return self end
+function E:GetPhysicsObject() if self.broken then return nil end; return self end
 function E:EntIndex() return self.id end
 function E:UserID() return self.id+100 end
 function E:Nick() return self.name end
@@ -91,7 +93,8 @@ function E:GetOwner() return self.owner end
 function E:GetViewEntity() return self end
 function E:EyeAngles() return self.aim or Angle(0,0,0) end
 function E:SetEyeAngles(v) self.aim=v end
-function E:GetMoveType() return MOVETYPE_WALK end
+function E:GetMoveType() return self.move or MOVETYPE_WALK end
+function E:SetMoveType(k) self.move=k end
 function E:SetPreventTransmit(p,on) self.hidden[p]=on end
 function E:SetArmor(v) self.armor=v end
 function E:Armor() return self.armor end
@@ -129,7 +132,7 @@ function E:Spawn() assert(self.bot);self.alive=true;hook.Run('PlayerSpawn',self)
 function E:GetVelocity() return vector_origin end
 function E:Health() return 100 end
 function E:IsAdmin() return self.admin or false end
-for _,k in ipairs({'PrintMessage','SetTeam','SpawnPanel','Activate','SetMoveType','SetLocalVelocity','UnSpectate','SetNetVar','SetMaxHealth',
+for _,k in ipairs({'PrintMessage','SetTeam','Activate','SetLocalVelocity','UnSpectate','SetNetVar','SetMaxHealth',
     'Freeze','GodDisable','RemoveAllAmmo','SyncArmor','SetCollisionGroup'}) do E[k]=noop end
 for _,k in ipairs({'IsMotionEnabled','IsNPC','IsNextBot','InVehicle','HasGodMode','IsFrozen'}) do E[k]=no end
 local nativeSteps=0
@@ -179,12 +182,44 @@ function player.CreateNextBot(name)
 end
 local D
 local full,ceiling,blocked,traceTarget,los,badPanel=false,9000
-local volume,skyTest,brush,occupants
+local volume,skyTest,brush,occupants,returnFloor,returnBlocked
 ents={FindByClass=function(k) if k=='sky_camera' and skyTest then return {skyTest} end;return {} end,
     FindInBox=function() return occupants or {} end}
+-- Execute the actual SENT setup and initialization. Only the engine's
+-- spatial partition, physics object and generated accessors are stand-ins.
+ENT={}
+AddCSLuaFile=noop
+local oldInclude=include
+include=function(path) return oldInclude('entities/bz_dimension_panel/'..path) end
+include('init.lua')
+include=oldInclude
+SOLID_BBOX,MOVETYPE_NONE,COLLISION_GROUP_NONE=2,0,0
+scripted_ents={GetStored=function(k) if k=='bz_dimension_panel' then return ENT end end}
+local broken,failSpawn,missing
+function E:NetworkVar(kind,index,name)
+    assert(kind=='Vector' and index==0 and name=='PanelHalf')
+    self.SetPanelHalf=function(s,h) s.netHalf=h end
+end
+function E:PhysicsInitBox(lo,hi)
+    if failSpawn then error('injected PhysicsInitBox error') end
+    self.extent=hi;self.broken=broken
+end
+function E:SetCollisionBounds(lo,hi)
+    assert(self.extent==hi and lo.x==-hi.x and lo.z==-hi.z)
+    self.bound=hi
+end
+function E:SetSolid(k) self.solid=k end
+function E:EnableMotion(on) self.frozen=not on end
+function E:EnableCollisions(on) self.collides=on end
+E.SetModel=noop;E.DrawShadow=noop;E.Sleep=noop
 function ents.Create(k)
+    assert(k=='bz_dimension_panel')
     local e=ent(k)
-    e.Spawn=E.SpawnPanel
+    e.Spawn=function(self)
+        self.BuildPanel=ENT.BuildPanel
+        ENT.SetupDataTables(self);ENT.Initialize(self)
+        if missing then badPanel=self end
+    end
     return e
 end
 util={AddNetworkString=noop,IsInWorld=function(p) return p.z>=0 and p.z<=ceiling end}
@@ -197,14 +232,20 @@ end
 function util.TraceHull(q)
     if q.maxs.x>180 and volume and not volume(q.start,q.maxs) then return {StartSolid=true} end
     if q.maxs.x>180 and (full or blocked and q.maxs.x>500) then return {StartSolid=true} end
+    if returnFloor and q.maxs.x==16 then
+        if returnBlocked then return {StartSolid=true} end
+        if q.endpos.z<=0 and q.start.z>0 then
+            return {Hit=true,HitPos=Vector(q.start.x,q.start.y,0),HitNormal=vector_up}
+        end
+    end
     local nearest,hit=2
     for _,e in ipairs(objects) do
-        if e.valid and e.half and not (badPanel and e==badPanel) then
+        if e.valid and e.bound and e.collides and e.frozen and e.solid==SOLID_BBOX and not (badPanel and e==badPanel) then
             local low,high=0,1
             for _,axis in ipairs({'x','y','z'}) do
                 local start=q.start[axis]-e.pos[axis]
                 local d=q.endpos[axis]-q.start[axis]
-                local l,h=-e.half[axis]-q.maxs[axis]-start,e.half[axis]-q.mins[axis]-start
+                local l,h=-e.bound[axis]-q.maxs[axis]-start,e.bound[axis]-q.mins[axis]-start
                 if d==0 then
                     if l>0 or h<0 then low=2 end
                 else
@@ -226,6 +267,81 @@ hook.Add('EntityTakeDamage','homigrad-damage',nativeDamage)
 include('bizarre/sv_damage.lua')
 include('bizarre/dimension/sh_config.lua')
 D=BZ.Dimension
+-- Test the physical module before loading a single session function.
+local hgBackup,bots,damage=hg,player.CreateNextBot,BZ.Damage
+hg=nil;player.CreateNextBot=nil;BZ.Damage=nil
+include('bizarre/dimension/sv_room.lua')
+do
+    local host=ent('player',Vector());host.alive=true
+    humans[1]=host
+    local function run(k,...)
+        local name='bz_dimension_'..k
+        assert(commands[name],name)(host,name,{...})
+    end
+    local function advanceRoom()
+        for i=1,600 do
+            if not D.testRoom or D.testRoom.phase=='ready' then return end
+            now=now+.02;hook.Run('Tick')
+        end
+        error('room failed to terminate')
+    end
+    local function gone()
+        check(not D.testRoom and not next(hooks.Tick or {}))
+        for _,e in ipairs(objects) do assert(not e.valid or e.class~=D.panel,'partial room leaked') end
+    end
+    run('room_test');check(not D.testRoom,'non-admin')
+    host.host=true
+    local getStored=scripted_ents.GetStored
+    scripted_ents.GetStored=no
+    run('room_test');check(not D.testRoom,'missing SENT rejected before search')
+    scripted_ents.GetStored=getStored
+    local begin=D.BeginSearch
+    D.BeginSearch=function(s) s.stage='search';error('map setup failed') end
+    run('room_here');gone()
+    D.BeginSearch=begin
+    run('room_test');advanceRoom()
+    check(D.testRoom and D.testRoom.phase=='ready' and #D.testRoom.panels==6)
+    run('room_remove');gone()
+    host.host=false;game.SinglePlayer=function() return true end
+    run('room_status');run('debug','1');run('room_here')
+    check(D.testRoom.stage=='search' and not D.Start)
+    hook.Run('Tick');check(D.testRoom.stage=='verify' and #D.testRoom.panels==6)
+    hook.Run('Tick');check(D.testRoom.phase=='ready')
+    local r=D.testRoom
+    check(r.center.x==288 and r.center.z==24 and r.size==384)
+    check(packet[1]=='bz_pd_room' and packet[2] and packet[4]==384 and packet[5])
+    for _,panel in ipairs(r.panels) do
+        check(panel.netHalf==panel.bound and panel.frozen and panel.collides)
+    end
+    run('room_status');run('room_test');check(D.testRoom==r)
+    run('room_tp');check(not r.visitors[host],'unsafe origin')
+    returnFloor=true
+    r.panels[5].solid=0
+    run('room_tp');check(not r.visitors[host],'do not enter damaged room')
+    r.panels[5].solid=SOLID_BBOX
+    run('room_tp');check(host.pos==r.pair[1].spawn and r.visitors[host])
+    run('room_tp');check(r.visitors[host].pos.z==0,'original return preserved')
+    returnBlocked=true
+    run('room_remove');check(r.visitors[host] and r.phase=='ready')
+    returnBlocked=false
+    run('room_remove');gone();check(host.pos.z==1 and host.pos.x==0 and not packet[2])
+    returnFloor=nil;host.pos=Vector()
+    run('debug','0')
+    full=true;run('room_here');advanceRoom();gone()
+    check(D.lastRoom:find('startsolid=true',1,true))
+    full=false
+    broken=true;run('room_here');advanceRoom();gone();check(D.lastRoom:find('PhysicsInitBox failed',1,true))
+    broken=nil;failSpawn=true;run('room_here');advanceRoom();gone();check(D.lastRoom:find('injected PhysicsInitBox error',1,true))
+    failSpawn=nil;missing=true;run('room_here');advanceRoom();gone();check(D.lastRoom:find('expected=',1,true))
+    missing=nil;badPanel=nil
+    run('room_test');advanceRoom();D.testRoom.panels[2]:Remove();hook.Run('Tick');gone()
+    run('room_here');hook.Run('PreCleanupMap');gone()
+    run('room_here');advanceRoom();hook.Run('PlayerDisconnected',host);gone()
+    host:Remove();humans[1]=nil
+    game.SinglePlayer=no
+end
+hg,player.CreateNextBot,BZ.Damage=hgBackup,bots,damage
+D.ResetCache()
 include('bizarre/dimension/sv_session.lua')
 local function hit(e,attacker,n)
     local dmg={n=n,GetAttacker=function() return attacker end,GetInflictor=function() return attacker end,

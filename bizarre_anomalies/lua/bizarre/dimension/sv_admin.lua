@@ -6,7 +6,7 @@ local function user(arg)
 end
 local function command(name,fn)
     concommand.Add('bz_dimension_'..name,function(admin,_,args)
-        if IsValid(admin) and not admin:IsAdmin() then BZ.Console(admin,'admin.denied');return end
+        if not D.RoomAccess(admin) then BZ.Console(admin,'admin.denied');return end
         fn(admin,args)
     end)
 end
@@ -29,12 +29,9 @@ command('end',function(admin,args)
     BZ.Console(admin,'pd.end')
 end)
 command('cleanup',function(admin)
+    if not D.CloseTest('remove',admin) then return end
     D.Cleanup('admin_cleanup')
     BZ.Console(admin,'pd.empty')
-end)
-command('debug',function(admin,args)
-    if args[1]=='0' or args[1]=='1' then D.debug=args[1]=='1' end
-    BZ.Console(admin,'pd.debug',D.debug and 1 or 0)
 end)
 command('anchor',function(admin,args)
     local x,y,z=tonumber(args[1]),tonumber(args[2]),tonumber(args[3])

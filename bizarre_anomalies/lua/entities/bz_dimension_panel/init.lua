@@ -2,20 +2,17 @@ AddCSLuaFile('shared.lua')
 AddCSLuaFile('cl_init.lua')
 include('shared.lua')
 
+local function initialize(e)
+    if not e.half then e.PDError='missing extents';return end
+    e:SetModel('models/hunter/blocks/cube025x025x025.mdl')
+    e:SetPanelHalf(e.half)
+    e:DrawShadow(false)
+    e:BuildPanel(e.half)
+end
+
 function ENT:Initialize()
-    local h=self.half
-    if not h then self:Remove(); return end
-    -- Server collision only. Six boxes leave the entire interior empty.
-    self:SetModel('models/hunter/blocks/cube025x025x025.mdl')
-    self:SetNoDraw(true)
-    self:DrawShadow(false)
-    self:PhysicsInitBox(-h,h)
-    self:SetMoveType(MOVETYPE_NONE)
-    self:SetSolid(SOLID_VPHYSICS)
-    self:SetCollisionBounds(-h,h)
-    self:EnableCustomCollisions(true)
-    local ph=self:GetPhysicsObject()
-    if not IsValid(ph) then self:Remove(); return end
-    ph:EnableMotion(false)
-    ph:Sleep()
+    -- Spawn dispatches Initialize through the engine. Keep errors on the
+    -- entity so the creating command can name the face and clean up the set.
+    local ok,err=xpcall(initialize,debug.traceback,self)
+    if not ok then self.PDError=err end
 end
