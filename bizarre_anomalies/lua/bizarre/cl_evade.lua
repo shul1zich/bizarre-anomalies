@@ -156,6 +156,7 @@ local function captureValid()
     local p=LocalPlayer()
     return capture and IsValid(p) and p:Alive() and IsValid(capture.target) and capture.target:Alive() and CurTime()<capture.untilAt
 end
+E.CaptureHUDVisible=captureValid
 local function captureEye(p)
     local rag=BZ.Body(p)
     if rag~=p and IsValid(rag) and rag.GetAttachment and rag.LookupAttachment then

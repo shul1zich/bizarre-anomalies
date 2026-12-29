@@ -1,6 +1,11 @@
-# Bizarre Anomalies v0.23.0 — INVERSE
+# Bizarre Anomalies v0.23.1 — INVERSE
 
 ## Текущая разработка
+
+### v0.23.1
+
+- В `inverse/cl_inverse.lua` нижняя панель скрывается при пересечении с активным интерфейсом. Получение состояния работает и во время скрытия. Порядок событий для полосы и силуэта совпадает с `I.Advance`. Сервер передаёт владельцу сигнал TOKEN через `BZ.AudioCue(p,0)` за каждый завершённый шаг вверх.
+- В `inverse/cl_grip.lua` коррекция правого мизинца выполняется между `CoolPostDrawAppearance` и `PostDrawAppearance` после TPIK. Проверка `texlua tests/inverse_grip.lua` также сверяет порядок вызовов в исходниках, если задан `BZ_ZCITY_FULL_ROOT`.
 
 ### v0.23.0
 

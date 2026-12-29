@@ -35,13 +35,14 @@ local function drive(s,dir,now)
     end
 end
 function I.Advance(s,now,dir)
-    local changed=false
+    local changed,rises=false,0
     -- Merge both clocks in timestamp order. A step due exactly on the
     -- deadline wins. Do not bank partial charge across an automatic drop.
     local held=s.limit or s.dir
     while true do
         local step=s.since and s.since+I.Duration(s.dir)
         if step and step<=now and (not s.expire or step<=s.expire) then
+            if s.dir>0 then rises=rises+1 end
             s.segment=s.segment+s.dir
             s.expire=s.segment>1 and step+C.decay or nil
             s.since=step
@@ -56,5 +57,5 @@ function I.Advance(s,now,dir)
         changed=true
     end
     if dir~=nil and drive(s,dir,now) then changed=true end
-    return changed
+    return changed,rises
 end

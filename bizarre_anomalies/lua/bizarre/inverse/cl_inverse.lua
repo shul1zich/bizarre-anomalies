@@ -5,8 +5,10 @@ local colors={
     [0]=Color(47,255,212),Color(255,245,163),Color(255,200,69),Color(255,147,54),
     Color(255,96,50),Color(255,57,61),Color(253,38,104),Color(255,26,126)
 }
-local dark=Color(17,12,32,222)
-local black=Color(19,16,32)
+local dark=Color(15,11,29,226)
+local header=Color(60,40,78,90)
+local green,red=Color(78,247,150),Color(255,68,91)
+local tint=Color(255,255,255)
 local ink=Color(251,246,255)
 local dim=Color(185,173,206)
 local aqua,crash=colors[0],colors[7]
@@ -25,11 +27,11 @@ local function formatNumbers()
     end
 end
 local fonts={'BZI.Name','BZI.Number','BZI.Small','BZI.Mult','BZI.Timer'}
-local fontSize={16,20,12,16,13}
+local fontSize={16,21,12,16,14}
 local screenW,screenH,k
 local function layout()
     screenW,screenH=ScrW(),ScrH()
-    k=min(screenW/748,math.Clamp(min(screenH/1010,screenW/1470),.76,1.75))
+    k=min(screenW/850,screenH/740,math.Clamp(min(screenH/1030,screenW/1530),.73,1.75))
     for i,name in ipairs(fonts) do
         surface.CreateFont(name,{font='Roboto',size=math.Round(fontSize[i]*k),weight=i==2 and 950 or 800,extended=true})
     end
@@ -53,14 +55,86 @@ for i=1,8 do
     tiers[i]={u+.001,v+.004,u+.249,v+.496}
 end
 local s
-local function arrow(x,y,dir,amount)
-    for i=0,2 do
-        local xx=x+dir*(i-1)*9*k
-        local a=80+175*(.5+.5*sin(amount*10-i*1.5))
-        strip(xx,y-5*k,4*k,5*k,-dir*4*k,aqua,a)
-        strip(xx-dir*4*k,y,4*k,5*k,dir*4*k,aqua,a)
+-- All centre-bottom overlays outrank the passive gauge. Side panels
+-- (PUPPET's notebook prompt, SCHULTZ, OFF AXIS, etc.) can coexist.
+local foreground={weapon_bz_wou=true,weapon_bz_erasure=true,weapon_bz_mirror=true}
+local function occupied(p,class,top)
+    if foreground[class] or p:GetNWBool('BZ.Puppet.Busy',false)
+        or p:GetNWBool('BZ.Erasure.Active',false) then return true end
+    if BZ.DuelHUDVisible and BZ.DuelHUDVisible() then return true end
+    return top<screenH*.85 and BZ.Evade and BZ.Evade.CaptureHUDVisible and BZ.Evade.CaptureHUDVisible()
+end
+
+local function dock(p,width,height)
+    local y=floor(screenH-height-23*k)
+    local left,right=12*k,screenW-12*k
+    local chat=hg and hg.chat
+    if IsValid(chat) and chat.GetPos and chat.GetWide and chat.GetTall then
+        local cx,cy=chat:GetPos()
+        if cy+chat:GetTall()+6*k>y and cy<y+height and cx<screenW/2 then
+            left=max(left,cx+chat:GetWide()+10*k)
+        end
+    end
+    -- Reserve the right edge only when a dial really reaches this row.
+    if BZ.AnomalyActive(p,'mandom') then
+        local s=math.Clamp(min(screenH/1080,screenW/1280),.48,1.45)
+        if y<screenH*.70+154*s then right=min(right,screenW-404*s) end
+    end
+    if BZ.AnomalyActive(p,'time_stop') then
+        local s=min(screenW/1060,math.Clamp(screenH/1550,.52,1.08))
+        if y<screenH*.72+132*s then right=min(right,screenW-608*s) end
+    end
+    if right-left<width then return end
+    return floor(math.Clamp((screenW-width)*.5,left,right-width)),y
+end
+
+-- The same deadlines as I.Advance. When an unfinished manual step would
+-- be interrupted by decay, show the real next event, never a second bar.
+local function progress(t)
+    local dir=s.dir
+    if dir~=0 then
+        local length=I.Duration(dir)
+        local due=s.since+length
+        if s.expire==0 or due<=s.expire then
+            local left=math.Clamp(due-t,0,length)
+            local remaining=sat(left/length)
+            if dir>0 then return 1-remaining,s.segment+1,green,'inverse.upTime',left end
+            return remaining,s.segment,red,'inverse.downTime',left
+        end
+    end
+    if s.expire>0 then
+        local left=math.Clamp(s.expire-t,0,C.decay)
+        return sat(left/C.decay),s.segment,red,'inverse.auto',left
+    end
+    return 1,s.segment,aqua,'inverse.fixed',0
+end
+
+-- Split only the live glyph. Trim transparent padding when calculating
+-- the advancing edge, especially for the narrow fist and grenade masks.
+local bounds={{74,193},{39,223},{42,226},{30,218},{10,232},{11,243},{9,247},{84,177}}
+local function icon(i,cx,cy,size,col,amount,brightness)
+    local uv=tiers[i]
+    local w=floor(size*.5+.5)*2
+    local h=w*.5
+    local x,y=floor(cx-h+.5),floor(cy-h*.5+.5)
+    local cut=w
+    if amount<=0 then cut=0
+    elseif amount<1 then
+        local b=bounds[i]
+        cut=floor(w*Lerp(amount,b[1],b[2])/256+.5)
+    end
+    local edge=Lerp(cut/w,uv[1],uv[3])
+    surface.SetMaterial(atlas)
+    if cut>0 then
+        surface.SetDrawColor(col.r*brightness,col.g*brightness,col.b*brightness,255)
+        surface.DrawTexturedRectUV(x,y,cut,h,uv[1],uv[2],edge,uv[4])
+    end
+    if cut<w then
+        surface.SetDrawColor(col.r*.46,col.g*.46,col.b*.46,255)
+        surface.DrawTexturedRectUV(x+cut,y,w-cut,h,edge,uv[2],uv[3],uv[4])
     end
 end
+
 local function off()
     s=nil
     hook.Remove('HUDPaint',id)
@@ -74,111 +148,105 @@ local function hud()
     if not IsValid(p) then return end
     if screenW~=ScrW() or screenH~=ScrH() then layout() end
     local w=p:GetActiveWeapon()
-    local tuning=not s.muted and IsValid(w) and w:GetClass()==C.class
-    local target=tuning and 1 or 0
-    s.open=math.Approach(s.open,target,FrameTime()*4.6)
+    local class=IsValid(w) and w:GetClass() or ''
+    local target=not s.muted and class==C.class and 1 or 0
+    local frame=FrameTime()
+    s.open=math.Approach(s.open,target,frame*4.5)
     local f=ease(s.open)
-    local cell=(49+33*f)*k
+    local cell=(55+28*f)*k
     local width=cell*8+32*k
-    local row=(34+39*f)*k
-    local height=(84+69*f)*k
-    local top=screenH*.67
-    local chatbox=hg and hg.chat
-    if IsValid(chatbox) and chatbox.GetPos then
-        local _,cy=chatbox:GetPos()
-        if cy and cy>0 then top=min(top,cy) end
-    end
-    local x=floor(28*k)
-    if BZ.AnomalyActive(p,'off_axis') then top=top-149*k end
-    -- The REQUIEM cylinder occupies the left edge above chat, too.
-    if BZ.AnomalyActive(p,'schultz_ii') then top=min(top,screenH*.23) end
-    local y=max(8,floor(top-height-16*k))
+    local row=(39+34*f)*k
+    local height=(94+57*f)*k
+    local x,y=dock(p,width,height)
+    if not x or occupied(p,class,y) then s.visible=0; return end
+    s.visible=min(1,s.visible+frame*7)
+    local alpha=ease(s.visible)*(s.closing and sat((s.closing-t)/.32) or s.muted and .48 or 1)
+    local value,moving,barColor,clockKey,remain=progress(t)
+    local stable=clockKey=='inverse.fixed'
+    local warn=clockKey=='inverse.auto' and remain<C.warning and (.5+.5*sin(t*9)) or 0
     local left=x+16*k
     local active=s.segment
     local dt=t-s.change
-    local wave=ease(dt/.29)
-    local cursor=left+cell*(Lerp(wave,s.from,active)-.5)
-    local remain=max(0,s.expire-t)
-    local warn=s.expire>0 and remain<C.warning and (.5+.5*sin(t*11)) or 0
-    local manual=s.dir~=0 and sat((t-s.since)/I.Duration(s.dir)) or 0
+    local wave=ease(dt/.26)
+    local kick=sin(math.pi*sat(dt/.32))
     local broken=s.fracture and sat(1-(t-s.fracture)/.72) or 0
-    local alpha=s.closing and sat((s.closing-t)/.32) or s.muted and .48 or 1
-    surface.SetAlphaMultiplier(alpha)
-    -- Cut corners and the two contrasting registration marks are shared
-    -- by both sizes. The same eight cells open up in place.
+    local detail=ease((f-.57)/.43)
     local r=y+36*k
-    strip(x,y,width-9*k,height,9*k,dark)
-    strip(x+10*k,y,60*k,2*k,0,crash)
-    strip(x+72*k,y,32*k,2*k,0,aqua)
-    strip(x+width-24*k,y+height-4*k,14*k,2*k,2*k,crash)
+    surface.SetAlphaMultiplier(alpha)
+
+    -- Short opposed cuts and an inset header leave the icons in one row.
+    draw.NoTexture()
+    surface.SetDrawColor(dark.r,dark.g,dark.b,dark.a)
+    point(1,x+16*k,y); point(2,x+width,y)
+    point(3,x+width-7*k,y+height); point(4,x,y+height)
+    surface.DrawPoly(poly)
+    strip(x+16*k,y,width-23*k,32*k,-5*k,header)
+    strip(x+17*k,y,64*k,2*k,-1*k,crash)
+    strip(x+85*k,y,18*k,2*k,-1*k,aqua)
     surface.SetMaterial(brand)
     surface.SetDrawColor(249,244,255,255)
-    surface.DrawTexturedRect(left,y+9*k,93*k,18.6*k)
-    strip(left+99*k,y+11*k,2*k,14*k,4*k,crash)
-    label(nums[active],2,left+122*k,y+18*k,27*k,aqua)
-    local compact=f<.4 and not s.muted and s.expire>0
-    local clockWidth=(compact and 47 or 126)*k
-    label(BZ.L(C.names[active]),1,left+141*k,y+18*k,width-184*k-clockWidth,ink,TEXT_ALIGN_LEFT)
-    local clock=s.muted and BZ.L('inverse.muted') or s.expire==0 and BZ.L('inverse.fixed')
-        or BZ.L(compact and 'inverse.seconds' or 'inverse.auto',remain)
+    surface.DrawTexturedRect(left+7*k,y+8*k,89*k,17.8*k)
+    strip(left+104*k,y+10*k,2*k,14*k,5*k,crash)
+    label(nums[active],2,left+126*k,y+17*k,29*k,aqua)
+    local compact=f<.40 and not s.muted and not stable
+    local clockWidth=(compact and 54 or 142)*k
+    label(BZ.L(C.names[active]),1,left+146*k,y+17*k,width-189*k-clockWidth,ink,TEXT_ALIGN_LEFT)
+    local clock=s.muted and BZ.L('inverse.muted') or stable and BZ.L(clockKey)
+        or BZ.L(compact and 'inverse.seconds' or clockKey,math.ceil(remain*10)*.1)
     if BZ.Language()=='ru' then clock=clock:gsub('%.',',') end
-    label(clock,5,x+width-16*k,y+18*k,clockWidth,s.muted and crash or warn>.45 and colors[1] or dim,TEXT_ALIGN_RIGHT)
-    local detail=ease((f-.77)/.23)
-    local quake=broken*broken
+    label(clock,5,x+width-16*k,y+17*k,clockWidth,s.muted and crash or warn>.55 and colors[1] or ink,TEXT_ALIGN_RIGHT)
+
     for i=1,8 do
         local gap=math.abs(i-active)
         local c=colors[gap]
+        if wave<1 then
+            local old=colors[math.abs(i-s.from)]
+            tint.r=Lerp(wave,old.r,c.r); tint.g=Lerp(wave,old.g,c.g); tint.b=Lerp(wave,old.b,c.b)
+            c=tint
+        end
         local blink=gap==7 and (.5+.5*sin(t*4)) or 0
         local hit=s.hits[i]
-        local pulse=hit and sat(1-(t-hit.time)/.32) or 0
-        local lifted=gap==0 and sin(math.pi*sat(dt/.38)) or 0
-        local dx=(i-4.5)*quake*5*k
-        local dy=quake*((i%2==0 and -1 or 1)*(12+i%3*6))*k
-        local center=left+(i-.5)*cell+dx
-        local base=r+dy
-        local activeCell=gap==0
-        local glow=sat(1-math.abs(center-cursor)/cell)
-        local shade=activeCell and 255-warn*67 or 20+blink*27+glow*56
-        strip(center-cell*.5+1*k,base,cell-6*k,row,4*k,c,shade)
-        if dt<.29 and glow>0 then
-            strip(center-cell*.5+1*k,base,cell-6*k,row,4*k,aqua,118*glow*(1-wave))
+        local pulse=hit and sat(1-(t-hit.time)/.32)^2 or 0
+        local flash=hit and hit.block and aqua or crash
+        local selected=i==active
+        local lift=selected and (2+kick*2) or 0
+        local scatter=broken*broken
+        local center=left+(i-.5)*cell+(i-4.5)*scatter*4*k
+        local base=r+(scatter*((i%2==0 and -1 or 1)*(12+i%3*6))-lift)*k
+        local tx=center-cell*.5+1*k
+        local tw=cell-6*k
+        strip(tx,base,tw,row,4*k,c,selected and 49+24*kick+warn*20 or 19+blink*19)
+        if selected then
+            strip(tx+4*k,base,tw,2*k,-.24*k,aqua,230)
+            strip(tx,base+row-2*k,tw,2*k,-.24*k,aqua,145)
         end
         if pulse>0 then
-            strip(center-cell*.5+1*k,base,cell-6*k,row,4*k,hit.block and ink or crash,185*pulse)
+            strip(tx,base,tw,row,4*k,flash,135*pulse)
+            strip(tx+4*k,base,tw,2*k,0,ink,255*pulse)
         end
         if broken>0 then
-            strip(center-cell*.37+dx,base+row*.76,cell*.63,3*k,8*k,crash,200*broken)
+            strip(tx+2*k,base+row*.77,tw*.8,3*k,8*k,crash,200*broken)
         end
-        local icon=(41+23*f)*k*(1+lifted*.12+pulse*.1)
-        local tint=activeCell and black or c
-        surface.SetMaterial(atlas)
-        surface.SetDrawColor(tint.r,tint.g,tint.b,255-60*blink)
-        local uv=tiers[i]
-        surface.DrawTexturedRectUV(center-icon*.5,base+(17+4*f)*k-icon*.25,icon,icon*.5,uv[1],uv[2],uv[3],uv[4])
+        local size=(44+19*f)*k*(1+(selected and .06+kick*.07 or 0)+pulse*.07)
+        icon(i,center,base+(19.5+1.5*f)*k,size,c,i==moving and value or 1,1-.22*blink)
         if detail>0 then
             surface.SetAlphaMultiplier(alpha*detail)
-            label(BZ.L(C.short[i]),3,center,base+row-27*k,cell-11*k,activeCell and black or ink)
-            label(mult[gap],4,center,base+row-11*k,cell-9*k,tint)
+            label(BZ.L(C.short[i]),3,center,base+row-27*k,cell-12*k,ink)
+            label(mult[gap],4,center,base+row-11*k,cell-10*k,c)
             surface.SetAlphaMultiplier(alpha)
         end
     end
-    local bar=r+row+6*k
-    strip(left,bar,8*cell,3*k,0,dim,45)
-    strip(left,bar,8*cell*(s.expire==0 and 1 or sat(remain/C.decay)),3*k,0,aqua,s.expire==0 and 65 or 225)
-    strip(cursor-cell*.28,bar-2*k,cell*.56,6*k,2*k,aqua)
+
+    -- The header, highlighted silhouette and this one rail share a clock.
+    local bar=r+row+7*k
+    local length=8*cell-2*k
+    strip(left,bar,length,5*k,1*k,dim,55)
+    strip(left,bar,length*value,5*k,1*k,barColor,stable and 95 or 236+19*warn)
     if detail>0 then
-        local mid=x+width*.5
-        local yy=bar+18*k
+        local yy=bar+19*k
         surface.SetAlphaMultiplier(alpha*detail)
-        label(BZ.L('inverse.lower'),5,left,yy,142*k,s.dir<0 and aqua or dim,TEXT_ALIGN_LEFT)
-        label(BZ.L('inverse.raise'),5,x+width-16*k,yy,142*k,s.dir>0 and aqua or dim,TEXT_ALIGN_RIGHT)
-        local reach=width*.24
-        strip(mid-reach,yy-1*k,reach*2,2*k,0,dim,60)
-        if s.dir~=0 then
-            local length=reach*manual
-            strip(mid+(s.dir<0 and -length or 0),yy-2*k,length,4*k,0,aqua)
-            arrow(mid+length*s.dir,yy,s.dir,manual)
-        else strip(mid-3*k,yy-4*k,5*k,8*k,3*k,ink) end
+        label(BZ.L('inverse.lower'),5,left,yy,145*k,clockKey=='inverse.downTime' and red or dim,TEXT_ALIGN_LEFT)
+        label(BZ.L('inverse.raise'),5,x+width-16*k,yy,145*k,clockKey=='inverse.upTime' and green or dim,TEXT_ALIGN_RIGHT)
     end
     surface.SetAlphaMultiplier(1)
 end
@@ -192,7 +260,7 @@ net.Receive('bz_inverse_state',function()
         return
     end
     if not s or s.closing then
-        s={open=0,hits={},segment=n,change=-1,from=n}
+        s={open=0,visible=0,hits={},segment=n,change=-1,from=n}
         formatNumbers()
         hook.Add('BZRLanguageChanged',id,formatNumbers)
         hook.Add('HUDPaint',id,hud)
@@ -212,6 +280,7 @@ end)
 
 -- Small inverse orbits follow the actual hand bones after HG animation.
 -- DrawWorldModel is called only for this weapon, including other owners.
+include('bizarre/inverse/cl_grip.lua')
 local wire=Material('cable/white')
 function I.Hands(w)
     local p=w:GetOwner()
@@ -221,6 +290,7 @@ function I.Hands(w)
         w.BZIModel=p:GetModel()
         w.BZIBones={p:LookupBone('ValveBiped.Bip01_L_Hand'),p:LookupBone('ValveBiped.Bip01_R_Hand')}
     end
+    I.PrepareGrip(w,p)
     render.SetMaterial(wire)
     for side=1,2 do
         local bone=w.BZIBones[side]

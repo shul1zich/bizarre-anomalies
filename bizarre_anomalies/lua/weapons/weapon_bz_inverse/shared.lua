@@ -27,9 +27,13 @@ function SWEP:Initialize() self:SetHoldType('magic') end
 function SWEP:Deploy() self:SetHoldType('magic'); return true end
 function SWEP:Holster()
     if SERVER and BZ.Inverse then BZ.Inverse.Stop(self:GetOwner()) end
+    if CLIENT and BZ.Inverse then BZ.Inverse.ReleaseGrip(self) end
     return true
 end
 function SWEP:OnDrop() if SERVER then self:Remove() end end
+function SWEP:OnRemove()
+    if CLIENT and BZ.Inverse then BZ.Inverse.ReleaseGrip(self) end
+end
 function SWEP:ShouldDropOnDie() return false end
 function SWEP:PrimaryAttack() self:SetNextPrimaryFire(CurTime()+.2) end
 function SWEP:SecondaryAttack() self:SetNextSecondaryFire(CurTime()+.2) end

@@ -1,6 +1,7 @@
 local C=BZ.Config
 local ID='BZ.Hip.Client'
 local mode,target,aim,s=0,nil,nil,nil
+function BZ.DuelHUDVisible() return mode>=2 end
 local white,red,green=Color(235,235,235),Color(225,65,65),Color(150,225,170)
 local muted,amber,track=Color(155,155,160),Color(239,187,115),Color(70,70,75)
 local missColor=Color(110,110,120)

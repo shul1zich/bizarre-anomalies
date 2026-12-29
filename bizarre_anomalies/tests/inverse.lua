@@ -80,6 +80,11 @@ BZ.Body=hg.GetCurrentCharacter
 BZ.Schultz={Live=function(v) return v:Alive() end,Free=function(v) return v:Alive() and not v.FakeRagdoll end,Held=p.GetActiveWeapon}
 function BZ.SetAnomalyActive(v,k,on) v[k]=on end
 function BZ.Suppressed(v) return v.silenced==true end
+local tokens=0
+function BZ.AudioCue(recipient,cue)
+    assert(recipient==p and cue==0)
+    tokens=tokens+1
+end
 local console={}
 function BZ.Console(admin,k,...) console[#console+1]=k end
 local function submit(e,d) return hooks.EntityTakeDamage['homigrad-damage'](e,d) end
@@ -267,9 +272,10 @@ local initial=messages.bz_inverse_state
 for j=1,100 do advance(.01);cmd(true,false) end
 check(messages.bz_inverse_state==initial and s.segment==1,'no HUD stream')
 time=math.floor(time+.5)
-advance(1.99);check(s.segment==1)
-advance(.01);check(s.segment==2)
-for j=3,8 do advance(3);check(s.segment==j,'continuous charge') end
+advance(1.99);check(s.segment==1 and tokens==0)
+advance(.01);check(s.segment==2 and tokens==1)
+cmd(true,false);advance(0);I.Apply(p);check(tokens==1,'no second cue on input, timer or resync')
+for j=3,8 do advance(3);check(s.segment==j and tokens==j-1,'continuous charge') end
 advance(8.99);check(s.segment==8);advance(.01);check(s.segment==7)
 advance(54);check(s.segment==1,'holding at cap drains all the way')
 cmd(false,false);force(8);cmd(false,true)
@@ -277,7 +283,9 @@ advance(1.49);check(s.segment==8);advance(.01);check(s.segment==7)
 cmd(false,false);force(4)
 for j=1,4 do cmd(true,false);advance(1.9);cmd(false,false);advance(.1) end
 cmd(true,false);advance(1);check(s.segment==3,'no tap refresh')
-force(5);cmd(true,false);advance(2);p.held=w;advance(1.5);check(s.segment==5 and s.dir==0,'holster')
+check(tokens==7,'no cue on decay, decrease, admin command or partial steps')
+force(1);cmd(true,false);advance(6.05);check(tokens==9 and s.segment==3,'two real completions in a late update')
+force(5);cmd(true,false);advance(2);p.held=w;advance(1.5);check(s.segment==5 and s.dir==0 and tokens==9,'holster')
 p.held=p.gun;cmd(true,false);advance(2);fire('Ragdoll_Create',p);rag(p);advance(3.5)
 check(s.segment==4 and s.dir==0,'decay while fake')
 p.organism.otrub=true;advance(9);check(s.segment==3);p.organism.otrub=false

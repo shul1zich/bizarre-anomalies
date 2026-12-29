@@ -33,6 +33,7 @@ if SERVER then
     AddCSLuaFile('bizarre/inverse/sh_rules.lua')
     AddCSLuaFile('bizarre/inverse/cl_inverse.lua')
     AddCSLuaFile('bizarre/inverse/cl_impact.lua')
+    AddCSLuaFile('bizarre/inverse/cl_grip.lua')
     AddCSLuaFile('bizarre/diver/sh_obstacles.lua')
     AddCSLuaFile('bizarre/cl_diver.lua')
     AddCSLuaFile('bizarre/diver/cl_refraction.lua')

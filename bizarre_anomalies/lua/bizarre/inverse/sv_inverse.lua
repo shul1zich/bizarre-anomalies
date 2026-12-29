@@ -28,7 +28,11 @@ function I.Update(s,t,dir)
     local interrupted=(s.since or s.limit) and (muted or not canTune(s,t))
     if interrupted then s.since=nil; s.dir=0; s.limit=nil end
     if muted or interrupted then dir=0 end
-    if I.Advance(s,t,dir) or muted~=s.muted or interrupted then
+    local changed,rises=I.Advance(s,t,dir)
+    -- Only a committed upward step emits TOKEN. HUD snapshots, admin
+    -- overrides and predicted SWEP attacks never issue this cue.
+    for i=1,rises do BZ.AudioCue(s.p,0) end
+    if changed or muted~=s.muted or interrupted then
         s.muted=muted
         sync(s)
     end
