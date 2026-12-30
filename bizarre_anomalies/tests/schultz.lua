@@ -231,6 +231,11 @@ do
     check(g:Clip1()==6 and s.gun:Clip1()==6,'independent I reload')
 end
 b.organism.analgesia=.8
+p.BZPocketLink=true
+p.organism.analgesia=.06
+hooks.Tick()
+check(p.organism.analgesia==.06 and S.owners[p]==s,'no pain floor or lost grant during a pocket duel')
+p.BZPocketLink=nil
 hooks.Tick()
 check(p.organism.analgesia==.3 and b.organism.analgesia==.8 and not a.organism.analgesia,'owner-only floor preserves medication')
 p.organism.analgesia=.1

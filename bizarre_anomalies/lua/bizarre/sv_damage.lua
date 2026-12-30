@@ -81,7 +81,14 @@ local function ensure()
     mine=function(ent,dmg)
         if wrapper~=mine or not next(handlers) then return original(ent,dmg) end
         if handlers.dimension then
-            if handlers.dimension(ent,dmg) then return true end
+            local blocked,duel=handlers.dimension(ent,dmg)
+            if blocked then return true end
+            if duel then
+                -- Run HG once, but never let a temporary body's health
+                -- fall through to a second Source death / score event.
+                original(ent,dmg)
+                return true
+            end
             if ent.BZPocket then return original(ent,dmg) end
         end
         if handlers.timestop and handlers.timestop(ent,dmg) then return true end

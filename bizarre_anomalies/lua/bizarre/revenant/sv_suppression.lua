@@ -4,6 +4,7 @@ local R,S=BZ.Revenant,BZ.Schultz
 local C=R.C
 local targets,adapters={},{}
 function BZ.Suppressed(p)
+    if BZ.Dimension and BZ.Dimension.actors and BZ.Dimension.actors[p] then return true end
     local x=targets[p]
     return x~=nil and x.ends>CurTime()
 end

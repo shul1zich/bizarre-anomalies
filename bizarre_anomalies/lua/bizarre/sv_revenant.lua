@@ -187,7 +187,7 @@ local function tick()
                 R.LifeTick(s,t)
                 -- The technical Spawn hook can be vetoed by the gamemode.
                 if not s.death and BZ.TimeStop and BZ.TimeStop.world then BZ.TimeStop.world.fresh[p]=true end
-            elseif S.Live(p) and not R.Blackout(s) then
+            elseif p.BZPocketLink~=true and S.Live(p) and not R.Blackout(s) then
                 if s.verify then R.VerifySpawn(s,t) end
                 if not BZ.Suppressed(p) then R.Pain(s) end
                 S.AuditDrum(s)

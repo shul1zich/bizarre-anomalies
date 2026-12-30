@@ -62,27 +62,32 @@ local function org(o)
         o.stamina and o.stamina[1] or 0)
 end
 command('status',function(admin)
-    report(admin,('[POCKET] debug=%s anchor=%s freeSlots=%d last=%s'):format(tostring(D.debug),
-        tostring(D.anchor or 'auto'),game.MaxPlayers()-player.GetCount(),D.last or '-'))
+    report(admin,('[POCKET] debug=%s anchor=%s players=%d max=%d last=%s'):format(tostring(D.debug),
+        tostring(D.anchor or 'auto'),player.GetCount(),game.MaxPlayers(),D.last or '-'))
     if D.lastSearch then report(admin,'[POCKET] last scan '..D.lastSearch) end
     if not next(D.sessions) then BZ.Console(admin,'pd.empty') end
     for _,s in pairs(D.sessions) do
+        local n=0
+        for e in pairs(s.objects) do if IsValid(e) then n=n+1 end end
         report(admin,('#%d %s floor=%s size=%d reason=%s'):format(s.id,s.phase,tostring(s.center),s.size or 0,s.reason or '-'))
-        report(admin,' '..D.SearchReport(s.search))
+        report(admin,(' players before=%d during=%s now=%d temporary=%d created=%d'):format(
+            s.before,tostring(s.during or '-'),player.GetCount(),n,s.created))
+        if s.search then report(admin,' '..D.SearchReport(s.search)) end
         for _,m in ipairs(s.pair) do
-            local r,b=m.rag,m.bot
-            report(admin,(' user=%d active=%s camera=%s ack_age=%.2f input_age=%.2f'):format(
-                m.uid,m.link and 'proxy' or 'real',tostring(m.camera or '-'),
-                m.ready and CurTime()-m.ready or -1,m.input.at and CurTime()-m.input.at or -1))
-            if IsValid(b) then
-                report(admin,(' bat=%s active=%s weapons=%d class=%s superfighter=%s TB=%s'):format(
-                    tostring(m.bat),tostring(IsValid(m.bat) and b:GetActiveWeapon()==m.bat),#b:GetWeapons(),
-                    tostring(b.PlayerClassName or 'none'),tostring(m.temporary and m.temporary.superfighter or false),
-                    tostring(b.TB and b.TB.ability or '-')))
+            local p,r=m.p,m.rag
+            report(admin,(' user=%d control=%s ack_age=%.2f'):format(
+                m.uid,m.link and 'native' or 'outside',m.ready and CurTime()-m.ready or -1))
+            if IsValid(p) then
+                report(admin,(' bat=%s active=%s class=%s superfighter=%s TB=%s'):format(
+                    tostring(m.bat),tostring(IsValid(m.bat) and p:GetActiveWeapon()==m.bat),
+                    tostring(p.PlayerClassName or 'none'),tostring(m.temporary and m.temporary.superfighter or false),
+                    tostring(p.TB and p.TB.ability or '-')))
             end
-            report(admin,(' real %s rag=%s pos=%s'):format(org(m.real),tostring(r),IsValid(r) and tostring(r:GetPos()) or '-'))
-            report(admin,(' temp %s bot=%s body=%s pos=%s'):format(org(m.temporary),tostring(b),
-                tostring(BZ.Body(b)),IsValid(b) and tostring(BZ.Body(b):GetPos()) or '-'))
+            report(admin,(' real %s owner=%s rag=%s'):format(org(m.real),tostring(m.real.owner),tostring(r)))
+            report(admin,(' outside pos=%s class=%s natural_out=%s'):format(
+                IsValid(r) and tostring(r:GetPos()) or '-',tostring(m.saved and m.saved.role or 'none'),tostring(m.natural)))
+            report(admin,(' temp %s owner=%s rag=%s'):format(org(m.temporary),
+                tostring(m.temporary and m.temporary.owner or '-'),tostring(m.link and IsValid(p) and p.FakeRagdoll or '-')))
         end
     end
 end)

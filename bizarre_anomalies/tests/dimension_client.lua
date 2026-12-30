@@ -37,10 +37,12 @@ end
 angle_zero=Angle(0,0,0)
 local oldScene,oldPost,oldView=function() return 'world' end,function() return 'effects' end,function() return 'camera' end
 local commands={}
+local requests=0
+function RunConsoleCommand(k) assert(k=='fake');requests=requests+1 end
 concommand={Add=function(k,fn) commands[k]=fn end}
 local hooks={RenderScene={jopa=oldScene},RenderScreenspaceEffects={homigrad=oldPost},CalcView={['homigrad-view']=oldView}}
 hook={GetTable=function() return hooks end,Add=function(k,n,f) hooks[k]=hooks[k] or {};hooks[k][n]=f end,
-    Remove=function(k,n) hooks[k][n]=nil end}
+    Remove=function(k,n) if hooks[k] then hooks[k][n]=nil end end}
 local function run(k,...) return hooks[k]['BZ.Pocket'](...) end
 local readers,inbox,packet,sent={},{},nil,{}
 local function read() return table.remove(inbox,1) end
@@ -51,109 +53,43 @@ net={Receive=function(k,f) readers[k]=f end,Start=function(k,lossy) packet={k,lo
 local function recv(k,...) inbox={...};readers['bz_pd_'..k]() end
 local lp={Alive=yes,IsTyping=no,SetDSP=noop,ConCommand=noop}
 function LocalPlayer() return lp end
-local entities={}
-function Entity(i) return entities[i] end
-local function actor(uid,x)
-    return {uid=uid,pos=Vector(x,0,1504),IsPlayer=yes,IsDormant=function(b) return b.dormant end,UserID=function(b) return b.uid end,
-        EyePos=function(b) return b.pos+vector_up*64 end,WorldSpaceCenter=function(b) return b.pos+vector_up*36 end}
-end
-function BZ.Body(b) return b.rag or b end
-local a,b=actor(553,-250),actor(880,250)
-entities[3],entities[4]=a,b
-local view,boxes,alpha,plays=nil,0,0,0
-gui={IsGameUIVisible=no};vgui={CursorVisible=no}
-render={SetColorMaterial=noop,DrawBox=function() boxes=boxes+1 end,
-    RenderView=function(v) view=v;run('PostDrawOpaqueRenderables',false,false) end}
+function lp:EntIndex() return 3 end
+local boxes,alpha,plays=0,0,0
+render={SetColorMaterial=noop,DrawBox=function() boxes=boxes+1 end}
 surface={SetDrawColor=function(_,_,_,n) alpha=n end,DrawRect=noop}
 sound={Play=function() plays=plays+1 end}
 dofile('lua/bizarre/dimension/sh_config.lua')
 dofile('lua/bizarre/dimension/cl_view.lua')
 local D=BZ.Dimension
 local function step(dt) clock=clock+dt;run('Think') end
-local function invite(n,first)
-    recv('state',n,0,Vector(0,0,1500),1000,first,3,553,4,880)
-end
-local function enter(n)
-    recv('state',n,1)
-    recv('pulse',n,false)
-    step(.16);run('PostRenderVGUI');check(alpha>120 and alpha<135)
-    step(.18);check(D.view and hooks.RenderScene.jopa(nil,nil,88)==true)
-    check(view.drawhud==false and view.dopostprocess==false and view.fov==88)
-    check(hooks.RenderScreenspaceEffects.homigrad()==true)
-end
-local function clear()
+for n=1,12 do
+    commands.bz_dimension_fake();check(requests==n-1)
+    recv('live',n,0,Vector(0,0,1500),1000)
+    check(sent[#sent][1]=='bz_pd_ack' and sent[#sent][2]==n)
+    recv('live',n-1,1);check(not D.view)
+    recv('live',n,1);step(.16);run('PostRenderVGUI');check(alpha>120 and alpha<135)
+    check(D.view and not hooks.CreateMove and not hooks.PlayerBindPress)
+    commands.bz_dimension_fake();check(requests==n)
+    check(hooks.CalcView['homigrad-view']==oldView and hooks.RenderScene.jopa==oldScene)
+    check(hooks.RenderScreenspaceEffects.homigrad==oldPost)
+    local old=boxes;run('PostDrawOpaqueRenderables',false,false);check(boxes-old==6)
+    recv('sfx',n,'impact.wav',Vector(),75,100,255);recv('sfx',n-1,'old.wav',Vector(),75,100,255)
+    check(plays==n)
+    local count=#sent;step(1.2);check(#sent==count+1)
+    recv('live',n,2);recv('live',n,3);step(.4)
     check(not D.view and not next(hooks.Think) and not next(hooks.PostRenderVGUI))
-    check(not next(hooks.CreateMove) and not next(hooks.PlayerBindPress) and not next(hooks.PostDrawOpaqueRenderables))
-    check(hooks.CalcView['homigrad-view']==oldView and hooks.RenderScreenspaceEffects.homigrad==oldPost)
 end
-invite(11,true)
-b.dormant=true;step(.2);check(#sent==0)
-b.dormant=false;b.uid=123;step(.2);check(#sent==0)
-b.uid=880;b.pos.z=4;step(.2);check(#sent==0)
-b.pos.z=1504;step(.2);check(#sent==1 and sent[1][3] and sent[1][2]==11 and not D.view)
-enter(11)
-check(boxes==6 and view.origin.x==-327 and view.origin.z==1581)
-a.pos.x=-480;hooks.RenderScene.jopa();check(view.origin.x==-495,'wall clipping')
-a.rag=actor(0,-180);hooks.RenderScene.jopa();check(view.origin.x==-257 and view.origin.z==1562)
-a.rag=nil;a.pos.x=-250
-step(1.05);check(sent[#sent][4] and sent[#sent][5]==view.origin)
-local cmd={keys=IN_ATTACK|IN_JUMP,move=340,GetButtons=function(c) return c.keys end,GetMouseX=function() return 50 end,
-    GetMouseY=function() return 100 end,GetForwardMove=function(c) return c.move end,GetSideMove=function() return 5 end,
-    ClearButtons=function(c) c.keys=0 end,ClearMovement=function(c) c.move=0 end,SetImpulse=noop,CommandNumber=function() return 19 end}
-run('CreateMove',cmd)
-local pkt=sent[#sent]
-check(pkt[1]=='bz_pd_input' and not pkt.lossy and pkt[3]==1 and pkt[4]==200 and pkt[5]==-100 and pkt[6]==340)
-check(pkt[8]==IN_ATTACK|IN_JUMP and cmd.move==0 and cmd.keys==0)
-run('CreateMove',cmd);check(sent[#sent][8]==0 and not sent[#sent].lossy)
-step(.04);run('CreateMove',cmd);check(sent[#sent].lossy)
-local sentBefore=#sent
-check(run('PlayerBindPress',lp,'hg_kick',true) and #sent==sentBefore)
-check(run('PlayerBindPress',lp,'fake',true) and sent[#sent][3]==2)
-check(not commands.bz_dimension_kick)
-commands.bz_dimension_fake();check(sent[#sent][3]==2)
-check(run('EntityEmitSound',{Pos=Vector()})==false)
-recv('sfx',11,'impact.wav',a.pos,75,100,255);recv('sfx',12,'other.wav',a.pos,75,100,255)
-check(plays==1)
-recv('pulse',11,true);cmd.keys=IN_ATTACK;cmd.move=520;step(.04);run('CreateMove',cmd)
-check(sent[#sent][8]==0 and sent[#sent][6]==0)
-recv('state',10,3);check(D.view)
-recv('state',11,2);step(.33);run('PostRenderVGUI');check(alpha==255)
-recv('state',11,3);step(.35);clear();check(hooks.RenderScene.jopa==oldScene)
-invite(12,false);step(.2);enter(12);check(view.origin.x==327)
-step(4.5);clear();check(sent[#sent][1]=='bz_pd_ready' and sent[#sent][3]==false)
-invite(13,true);step(.2);enter(13);run('PreCleanupMap');clear()
--- Use the server's actual spacing and all four negotiated dimensions.
-for i,side in ipairs({1000,768,512,384}) do
-    local h=D.heights[side]
-    b.pos.x=math.min(250,side/2-64);a.pos.x=-b.pos.x
-    local count=boxes
-    recv('state',20+i,0,Vector(0,0,1500),side,true,3,553,4,880)
-    step(.2);check(sent[#sent][3] and sent[#sent][2]==20+i)
-    enter(20+i)
-    check(boxes==count+6 and view.origin.x==math.max(a.pos.x-77,5-side/2))
-    a.pos.z=1500+h-66
-    hooks.RenderScene.jopa()
-    check(view.origin.z==1500+h-5,'ceiling clip')
-    a.pos.z=1504
-    recv('state',20+i,2);step(.33);recv('state',20+i,3);step(.35);clear()
-end
-a.pos.x=-250;b.pos.x=250
-invite(14,true);step(.2);enter(14)
-local newer=function() end
-hook.Add('RenderScene','jopa',newer)
-step(2.1);clear();check(hooks.RenderScene.jopa==newer,'preserve later wrapper')
-invite(15,true);step(.2);enter(15);lp.Alive=no;step(.1);clear()
--- A test room doesn't take over the fight camera. A viewer outside the PVS
--- can inspect all faces, including when a panel's DT arrives late.
-hooks.PostDrawTranslucentRenderables=hooks.PostDrawTranslucentRenderables or {}
+recv('live',100,0,Vector(),384);step(10);check(not next(hooks.Think))
+recv('live',101,0,Vector(),384);recv('live',101,1);run('PreCleanupMap')
+check(not D.view and not next(hooks.PostDrawOpaqueRenderables))
 local wires,where=0,Vector(600,0,20)
 function EyePos() return where end
 render.DrawWireframeBox=function() wires=wires+1 end
 dofile('lua/bizarre/dimension/cl_room.lua')
-local room=hooks.PostDrawTranslucentRenderables
 local name='BZ.Pocket.Room'
 boxes=0
 recv('room',true,Vector(),384,true)
+local room=hooks.PostDrawTranslucentRenderables
 room[name](true,false);room[name](false,true)
 check(boxes==0,'ignore sky and depth passes')
 room[name](false,false)

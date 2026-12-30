@@ -1,11 +1,12 @@
 local D=BZ.Dimension
 local ID='BZ.Pocket'
-D.members,D.actors,D.sessions,D.waking={},{},{},{}
+D.members,D.actors,D.originals,D.sessions,D.waking={},{},{},{},{}
 local serial=engine.TickCount()%2147483647
-for _,v in ipairs({'state','ready','input','action','sfx','pulse'}) do util.AddNetworkString('bz_pd_'..v) end
+for _,v in ipairs({'live','ack','sfx'}) do util.AddNetworkString('bz_pd_'..v) end
 if not D.RoomAccess then include('bizarre/dimension/sv_room.lua') end
 include('bizarre/dimension/sv_bodies.lua')
-include('bizarre/dimension/sv_input.lua')
+include('bizarre/dimension/sv_gear.lua')
+include('bizarre/dimension/sv_powers.lua')
 include('bizarre/dimension/sv_boundary.lua')
 local valid=IsValid
 local installed,events=false,{}
@@ -26,38 +27,20 @@ end
 local function send(m,stage)
     if not valid(m.p) then return end
     local s=m.session
-    net.Start('bz_pd_state')
+    net.Start('bz_pd_live')
     net.WriteUInt(s.id,32)
     net.WriteUInt(stage,2)
     if stage==0 then
         net.WriteVector(s.center)
         net.WriteUInt(s.size,12)
-        net.WriteBool(m==s.pair[1])
-        for _,q in ipairs(s.pair) do
-            net.WriteUInt(q.bot:EntIndex(),16)
-            net.WriteUInt(q.bot:UserID(),32)
-        end
     end
     net.Send(m.p)
 end
-local function pulse(m,now)
-    local o=m.temporary
-    local out=o.otrub and true or false
-    if out==m.out and now<(m.heartbeat or 0) then return end
-    m.out,m.heartbeat=out,now+.8
-    net.Start('bz_pd_pulse')
-    net.WriteUInt(m.session.id,32)
-    net.WriteBool(out)
-    net.Send(m.p)
-end
-net.Receive('bz_pd_ready',function(_,p)
+net.Receive('bz_pd_ack',function(_,p)
     local m=D.members[p]
     if not m or net.ReadUInt(32)~=m.session.id then return end
-    if not net.ReadBool() then D.End(m.session,'camera'); return end
-    m.camera=net.ReadBool() and net.ReadVector() or nil
     m.ready=CurTime()
 end)
-
 local function idle()
     if next(D.sessions) then return end
     if installed then
@@ -75,35 +58,35 @@ local function dispose(s,cleanup)
     if s.disposing then return end
     s.disposing=true
     s.phase='closed'
+    -- Decide both outcomes before returning either player. Native death
+    -- hooks can run synchronously inside Return.
     for _,m in ipairs(s.pair) do
-        D.Protect(D.Unlink,m,cleanup)
-        if s.invited then D.Protect(send,m,3) end
-        D.members[m.p]=nil
+        if D.RealDead(m) then s.reason='real_death' end
     end
     for _,m in ipairs(s.pair) do
-        D.Protect(D.DisposeBot,m)
-        if m.bot then D.actors[m.bot]=nil end
+        D.Protect(D.Show,m)
+        D.Protect(D.Return,m,cleanup)
+        if s.invited then D.Protect(send,m,3) end
+        D.members[m.p]=nil
+        D.actors[m.p]=nil
     end
     for e in pairs(s.objects) do
         if valid(e) and not e:IsPlayer() and e.BZPocket==s.id then D.Protect(e.Remove,e) end
     end
     D.sessions[s.id]=nil
-    D.last=('#%d %s / %d + %d'):format(s.id,s.reason,s.pair[1].uid,s.pair[2].uid)
-    D.Log(s,'closed '..s.reason)
+    D.last=('#%d %s / %d + %d players=%d/%s/%d created=%d'):format(
+        s.id,s.reason,s.pair[1].uid,s.pair[2].uid,s.before,tostring(s.during or '-'),player.GetCount(),s.created)
+    D.Log(s,'closed '..D.last)
     idle()
 end
-
--- Death hooks run before Z-City has assigned the corpse organism and
--- moved the inventory. Finish outside those hooks, after the return fade.
 function D.End(s,why)
     if s.disposing or s.phase=='returning' then return end
-    local active=s.linked
-    s.phase='returning'
     s.reason=why
-    if not active then D.Log(s,'aborted before link in '..tostring(s.stage or 'setup')..' '..tostring(why),true) end
-    s.removeAt=CurTime()+(active and D.fade or 0)
-    if active then for _,m in ipairs(s.pair) do D.Protect(send,m,2) end end
-    D.Log(s,'returning '..why)
+    s.phase='returning'
+    if s.invited then for _,m in ipairs(s.pair) do D.Protect(send,m,2) end end
+    D.Log(s,'end at '..s.stage..' '..why)
+    -- Do not mutate hg.organism.list from inside its pairs loop, damage
+    -- callback, or an entity removal. The next Tick commits the return.
 end
 function D.Cleanup(why)
     for _,s in pairs(D.sessions) do
@@ -113,7 +96,7 @@ function D.Cleanup(why)
     if why=='map' or why=='reload' or why=='shutdown' or why=='round' then
         for p,w in pairs(D.waking) do
             if why=='map' and valid(p) and p:Alive() and valid(w.rag) and p.FakeRagdoll==w.rag then
-                D.Protect(hg.FakeUp,p,true,true)
+                D.Protect(D.BeforeCleanup,p)
             end
             D.waking[p]=nil
         end
@@ -132,103 +115,76 @@ local function confirm(s,t)
         return failure(s,'pd.range')
     end
     for _,m in ipairs(s.pair) do
-        s.stage='confirm user '..m.uid
-        local ok,reason=D.Confirm(m)
-        if not ok then return failure(s,reason) end
-    end
-    local a,b=s.pair[1].temporary,s.pair[2].temporary
-    if a==b or a.stamina==b.stamina or a.blood~=b.blood or a.stamina[1]~=b.stamina[1] then
-        D.Log(s,'temporary organisms share state or have unequal blood/stamina',true)
-        return failure(s,'pd.actor')
+        local ok,why=D.Available(m.p,s)
+        if not ok or m.p.organism~=m.real then
+            D.Log(s,'user '..m.uid..' '..(why or 'organism changed'),true)
+            return failure(s,'pd.busy')
+        end
+        if not D.SafeSpawn(s,m.spawn) then return failure(s,'pd.spawn') end
     end
     for _,m in ipairs(s.pair) do
-        s.stage='link user '..m.uid
-        if not D.Link(m) then return failure(s,'pd.rag') end
+        s.stage='park '..m.uid
+        if not D.Park(m) then return failure(s,'pd.rag') end
+        if s.phase=='returning' then return end
     end
-    s.linked=true
-    s.phase='entering'
-    s.enterAt=t+D.fade
-    for _,m in ipairs(s.pair) do send(m,1);pulse(m,t) end
-    D.Log(s,'real bodies linked')
+    -- hg.Fake schedules COLLISION_GROUP_IN_VEHICLE for the next frame.
+    -- Leave the native rag in control until that write has completed.
+    s.phase='parking'
+    s.exchangeAt=t+math.max(.04,engine.TickInterval()*2)
 end
 local function check(s,t)
-    if s.phase=='returning' then
-        if t>=s.removeAt then dispose(s) end
-        return
+    if s.phase=='returning' then return dispose(s) end
+    for _,m in ipairs(s.pair) do
+        if not valid(m.p) then return D.End(s,'disconnect') end
+        if not m.p:Alive() or not m.real.alive or D.RealDead(m) then return D.End(s,'real_death') end
     end
     if s.phase=='search' then
         local ok,reason=D.Scan(s)
         if ok==nil then return end
         if not ok then return failure(s,reason) end
-        s.phase='building';s.stage='bot creation'
-        D.Log(s,'room '..tostring(s.center)..' size '..s.size)
-    end
-    -- Player creation runs outside SWEP prediction / CUserCmd processing.
-    -- Recheck actor and slot reservations before the first engine spawn.
-    if s.phase=='building' then
-        if game.MaxPlayers()-player.GetCount()<2 then return failure(s,'pd.slots') end
-        for _,m in ipairs(s.pair) do
-            local available,why=D.Available(m.p,s)
-            if not available or m.p.organism~=m.real then
-                D.Log(s,'user '..m.uid..' '..(why or 'organism changed'),true)
-                return failure(s,'pd.busy')
-            end
-        end
-        for i,m in ipairs(s.pair) do
-            s.stage='spawn bot '..i
-            if not D.MakeBot(m,i) then return failure(s,'pd.actor') end
-            D.Log(s,s.stage..' ok '..tostring(m.bot))
-        end
-        s.phase='loadout';s.stage=s.phase;D.Log(s,'two bots created, checking physiology and bats')
-        s.nextCheck=t+engine.TickInterval()*2
-        return
-    end
-    for _,m in ipairs(s.pair) do
-        local p,b=m.p,m.bot
-        if not valid(p) then return D.End(s,'disconnect') end
-        if not p:Alive() or not m.real.alive then return D.End(s,'real_death') end
-        if not valid(b) or not b:Alive() then return D.End(s,'temporary_death') end
-    end
-    if s.phase=='loadout' then
-        if t<s.nextCheck then return end
-        for _,m in ipairs(s.pair) do
-            s.stage='prepare bot for user '..m.uid
-            if not D.PrepareBot(m) then return failure(s,'pd.actor') end
-            D.Log(s,s.stage..' ok')
-        end
-        s.phase='waiting';s.stage=s.phase;D.Log(s,'waiting for both camera acknowledgements')
-        s.invited=true
-        s.invitedAt=t
+        s.phase='waiting';s.stage='client handshake';s.invited=true;s.invitedAt=t
         for _,m in ipairs(s.pair) do send(m,0) end
         return
     end
-    if s.phase=='waiting' and t>s.invitedAt+8 then return failure(s,'pd.camera') end
-    if t<s.nextCheck then return end
+    if t<(s.nextCheck or 0) then return end
     s.nextCheck=t+.1
     for i,e in ipairs(s.panels) do
         local issue=D.PanelIssue(e)
         if issue then D.Log(s,'panel '..i..' '..issue,true);return D.End(s,'panel_'..i) end
     end
-    for _,m in ipairs(s.pair) do
-        local p,b=m.p,m.bot
-        if b.organism~=m.temporary or not m.temporary.alive then return D.End(s,'temporary_death') end
-        if hg.organism.list[b]~=m.temporary or t-m.lastTemp>2 then return D.End(s,'temporary_physiology') end
-        if not D.Inside(s,BZ.Body(b):WorldSpaceCenter(),2) then return D.End(s,'escaped') end
-        if not D.CheckActor(m) then return failure(s,'pd.actor') end
-        if valid(b.bull) then D.Mark(s,b.bull) end
-        if s.linked then
-            if m.real~=p.organism or not valid(m.rag) or p.FakeRagdoll~=m.rag
-                or m.rag.organism~=m.real then return D.End(s,'integrity') end
-            if BZ.TimeStop.Frozen(p) then m.lastOrg=t
-            elseif t-m.lastOrg>2 then return D.End(s,'physiology') end
-            if t-m.ready>5 then return D.End(s,'camera') end
-            pulse(m,t)
-        end
-    end
     if s.phase=='waiting' then
+        if t>s.invitedAt+8 then return failure(s,'pd.camera') end
         for _,m in ipairs(s.pair) do if not m.ready or t-m.ready>2 then return end end
-        confirm(s,t)
-    elseif s.phase=='entering' and t>=s.enterAt then s.phase='fight';D.Log(s,'fight') end
+        return confirm(s,t)
+    end
+    if s.phase=='parking' then
+        if t<s.exchangeAt then return end
+        for _,m in ipairs(s.pair) do
+            s.stage='exchange '..m.uid
+            D.Exchange(m)
+            if s.phase=='returning' then return end
+        end
+        local a,b=s.pair[1].temporary,s.pair[2].temporary
+        if a==b or a.stamina==b.stamina or a.blood~=b.blood or a.stamina[1]~=b.stamina[1] then
+            error('unequal or shared duel physiology')
+        end
+        s.during=player.GetCount()
+        s.phase='entering';s.stage=s.phase;s.enterAt=t+D.fade
+        for _,m in ipairs(s.pair) do D.Hide(m);send(m,1) end
+        D.Log(s,'native bodies linked, players '..s.before..' -> '..s.during)
+        return
+    end
+    for _,m in ipairs(s.pair) do
+        if t-m.ready>5 then return D.End(s,'camera') end
+        local why=D.CheckBody(m,t)
+        if why then return D.End(s,why) end
+    end
+    if s.phase=='entering' and t>=s.enterAt then
+        for _,m in ipairs(s.pair) do
+            if m.p:GetActiveWeapon()~=m.bat then return failure(s,'pd.actor') end
+        end
+        s.phase='fight';s.stage=s.phase;D.Log(s,'fight')
+    end
 end
 local function tick()
     local t=CurTime()
@@ -238,12 +194,8 @@ local function tick()
     if not next(D.sessions) then idle() end
 end
 local function stop(p,reason)
-    local m=D.members[p] or D.actors[p]
+    local m=D.members[p]
     if m then D.End(m.session,reason) end
-end
-local function died(p)
-    local m=D.members[p] or D.actors[p]
-    if m and m.session.phase~='building' then stop(p,m.bot==p and 'temporary_death' or 'real_death') end
 end
 local function attach()
     if installed then return true end
@@ -251,17 +203,30 @@ local function attach()
     installed=true
     D.AttachPhysiology()
     D.BindBoundary(add)
-    add('StartCommand',D.Command)
-    add('PlayerDeath',died)
-    add('PlayerSilentDeath',died)
-    add('PlayerDisconnected',function(p) stop(p,'disconnect') end)
-    add('PlayerSpawn',function(p)
-        if OverrideSpawn then return end
-        if D.creating then D.ClaimBot(p) end
-        local m=D.members[p] or D.actors[p]
-        if m and m.session.phase~='building' then stop(p,'respawn') end
+    -- No command proxy. Keep native StartCommand, movement and weapon
+    -- prediction intact except during the two short ownership transitions.
+    add('StartCommand',function(p,cmd)
+        local m=D.members[p]
+        if m and m.parking and m.session.phase~='fight' then
+            cmd:ClearButtons();cmd:ClearMovement();cmd:SetImpulse(0)
+        end
     end)
-    add('PlayerDeathThink',function(p) if D.actors[p] then return false end end)
+    add('PlayerDeath',function(p) stop(p,'real_death') end)
+    add('PlayerSilentDeath',function(p) stop(p,'real_death') end)
+    add('PlayerDisconnected',function(p)
+        local m=D.members[p]
+        if not m then return end
+        -- The native PlayerDisconnected hook may have deregistered
+        -- this Player first. In that order, never put it back in list.
+        local removed=not hg.organism.list[p]
+        D.End(m.session,'disconnect')
+        dispose(m.session)
+        if removed and hg.organism.list[p] then hg.organism.Remove(p) end
+        D.waking[p]=nil
+    end)
+    add('PlayerSpawn',function(p)
+        if not OverrideSpawn then stop(p,'respawn') end
+    end)
     add('Tick',tick)
     return true
 end
@@ -277,13 +242,12 @@ function D.Start(a,b,force,admin)
     end
     if game.SinglePlayer() then return reject('pd.native','solo requires bz_dimension_room_test') end
     local h=hg and hg.organism
-    if not h or not h.module or not h.module.metabolism or not h.module.metabolism[2] then
-        return reject('pd.native','missing hg.organism.module.metabolism[2]')
+    if not h or not h.module or not h.module.pulse or not h.module.pulse[2] then
+        return reject('pd.native','missing hg.organism.module.pulse[2]')
     end
-    if not h.list or not h.Clear then return reject('pd.native','missing organism list/Clear') end
-    if not hg.CreateInv or not hg.Fake or not hg.FakeUp then return reject('pd.native','missing CreateInv/Fake/FakeUp') end
-    if not player.CreateNextBot then return reject('pd.native','missing player.CreateNextBot') end
-    if not weapons.GetStored(D.bat) then return reject('pd.native','missing '..D.bat) end
+    if not h.list or not h.Add or not h.Clear or not h.Remove then return reject('pd.native','missing organism API') end
+    if not hg.RenewInv or not hg.ragdollFake or not hg.Fake or not hg.FakeUp then return reject('pd.native','missing inventory/fake API') end
+    if not weapons.GetStored(D.bat) or not weapons.GetStored(D.hands) then return reject('pd.native','missing bat/hands') end
     if D.testRoom then return reject('pd.busy','run bz_dimension_room_remove first') end
     if a==b or OverrideSpawn then return reject('pd.busy','same player or technical spawn') end
     if BZ.Suppressed(a) then return reject('pd.busy','owner suppressed') end
@@ -292,12 +256,11 @@ function D.Start(a,b,force,admin)
     local okTarget,targetWhy=D.Available(b)
     if not okTarget then return reject('pd.busy','target '..targetWhy) end
     if not force and a:GetPos():DistToSqr(b:GetPos())>D.range^2 then return reject('pd.range','target too far') end
-    if game.MaxPlayers()-player.GetCount()<2 then return reject('pd.slots','two free bot slots required') end
     serial=(serial+1)%4294967296
-    local s={id=serial,phase='search',stage='preflight',objects={},pair={},force=force,admin=admin or a}
+    local s={id=serial,phase='search',stage='preflight',objects={},pair={},before=player.GetCount(),created=0,force=force,admin=admin or a}
     D.sessions[s.id]=s
     for i,p in ipairs({a,b}) do
-        local m={session=s,p=p,uid=p:UserID(),real=p.organism,input={}}
+        local m={session=s,p=p,uid=p:UserID(),real=p.organism}
         s.pair[i]=m
         D.members[p]=m
     end

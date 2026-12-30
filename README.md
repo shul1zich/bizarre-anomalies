@@ -1,10 +1,9 @@
 # Bizarre Anomalies v0.23.1 — INVERSE
 
-> **[POCKET DIMENSION · bat duel test](bizarre_anomalies/POCKET_DIMENSION.md)**
-> Both fighters start with a Z-City baseball bat. Powers stay with the original bodies. On a multiplayer test server, run `status`, then `bz_dimension_force 3 7` with the two players’ UserIDs.
-> У обоих бойцов по одной бите Z-City. Сверхспособности остаются у настоящих тел. Для проверки на сервере выполните `status`, затем `bz_dimension_force 3 7`, подставив UserID участников.
-> Solo physics test — run `bz_dimension_debug 1`, then `bz_dimension_room_here`. Wait for `READY` before using `bz_dimension_room_tp`. Use `bz_dimension_room_remove` to return. The paired fight still requires two players and two free slots.
-> Одиночная проверка — включите `bz_dimension_debug 1`, выполните `bz_dimension_room_here` и дождитесь `READY`. Вход через `bz_dimension_room_tp`, возврат через `bz_dimension_room_remove`. Для боя по-прежнему нужны два игрока и два свободных слота.
+> **[POCKET DIMENSION · experimental bat duel](bizarre_anomalies/POCKET_DIMENSION.md)**
+> Two people can start a duel without spare server slots. Each controls their own player in the room. The original bodies stay in the world with their own wounds and inventories. Run `status`, then `bz_dimension_force 3 7` with the participants’ UserIDs. Check `bz_dimension_status` during the fight and after returning.
+> Для пробной дуэли нужны два человека. Дополнительные слоты не требуются. Игроки управляют своими персонажами в комнате, а исходные тела остаются снаружи с прежними травмами и вещами. Узнайте UserID через `status` и подставьте их в `bz_dimension_force 3 7`. Сравните `bz_dimension_status` во время боя и после возврата.
+> Solo room test / одиночная проверка комнаты — `bz_dimension_debug 1` → `bz_dimension_room_here` → `READY` → `bz_dimension_room_tp` → `bz_dimension_room_remove`.
 > Adaptive rooms and [OFF AXIS hit registration](bizarre_anomalies/OFF_AXIS.md) are ready for a private server test. Run `bz_dimension_status` after an attempt and `bz_axis_hitbox_debug 1` as an admin to inspect shots.
 > В этой сборке проверяем подбор комнат и попадания по владельцам OFF AXIS. Введите `bz_dimension_status` после запуска и `bz_axis_hitbox_debug 1` для сравнения зон попадания с моделью.
 

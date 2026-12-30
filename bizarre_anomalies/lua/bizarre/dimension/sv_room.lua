@@ -1,4 +1,4 @@
--- Physical room harness. No session hooks, bot slots, voice, damage, HG
+-- Physical room harness. No session hooks, voice, damage, HG
 -- organism or sleeping bodies are needed for this module.
 local D=BZ.Dimension
 local id='BZ.Pocket.Room'

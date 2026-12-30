@@ -1,10 +1,9 @@
 if BZ.Dimension and BZ.Dimension.CloseTest then BZ.Dimension.CloseTest('reload') end
 if BZ.Dimension and BZ.Dimension.Cleanup then BZ.Dimension.Cleanup('reload') end
 local D={
-    class='weapon_bz_dimension', bat='weapon_bat', panel='bz_dimension_panel',
+    class='weapon_bz_dimension', bat='weapon_bat', hands='weapon_hands_sh', panel='bz_dimension_panel',
     range=400, thickness=16, sizes={1000,768,512,384}, heights={[1000]=400,[768]=320,[512]=256,[384]=192}, spacing=500,
-    fade=.32, mask=bit.bor(IN_ATTACK,IN_ATTACK2,IN_RELOAD,IN_USE,IN_DUCK,IN_JUMP,
-        IN_FORWARD,IN_BACK,IN_MOVELEFT,IN_MOVERIGHT,IN_SPEED,IN_WALK)
+    fade=.32
 }
 BZ.Dimension=D
 -- Floor centre is the single reference for collision, rendering and spawns.

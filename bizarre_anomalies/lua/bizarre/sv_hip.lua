@@ -264,7 +264,10 @@ end
 local function scan()
     local now=CurTime()
     for p,h in pairs(carriers) do
-        if not valid(p) then cleanup(p) elseif not guarded("update scale",scale,p,h) then cleanup(p) end
+        -- A detached carrier is still alive in the original world.
+        if not (IsValid(p) and p:Alive() and p.BZPocketLink) then
+            if not valid(p) or not guarded("update scale",scale,p,h) then cleanup(p) end
+        end
     end
     for p,s in pairs(captives) do
         if not valid(p) or not valid(s.host) or not carriers[s.host] then finish(s,nil)
@@ -313,7 +316,11 @@ local function start()
     hook.Add('EntityTakeDamage',ID,function(ent) if captives[ent] then return true end; local p=ent:IsRagdoll() and ent:GetNWEntity('ply'); if IsValid(p) and captives[p] then return true end end)
     hook.Add('PlayerNoClip',ID,function(p,desired) if desired and (duels[p] or locks[p]) then return false end end)
     hook.Add('CanPlayerEnterVehicle',ID,function(p) if duels[p] or locks[p] then return false end end)
-    hook.Add('Fake',ID,function(p,rag) if carriers[p] then scale(p,carriers[p]) end; if captives[p] then hide(captives[p],rag) end end)
+    hook.Add('Fake',ID,function(p,rag)
+        if BZ.Dimension and BZ.Dimension.actors and BZ.Dimension.actors[p] then return end
+        if carriers[p] then scale(p,carriers[p]) end
+        if captives[p] then hide(captives[p],rag) end
+    end)
     for _,ev in ipairs({'PlayerDeath','PlayerDisconnected'}) do hook.Add(ev,ID,cleanup) end
     hook.Add('PlayerSpawn',ID,function(p) if not OverrideSpawn then cleanup(p) end end)
     hook.Add('PreCleanupMap',ID,function() BZ.ResetHip() end)

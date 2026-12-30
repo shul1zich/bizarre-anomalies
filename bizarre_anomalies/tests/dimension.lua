@@ -50,11 +50,12 @@ local function read() return table.remove(inbox,1) end
 local packet
 local function write(v) packet[#packet+1]=v end
 net={Receive=function(k,f) readers[k]=f end,Start=function(k) packet={k} end,Send=function(p) packet.to=p;packets[#packets+1]=packet end,
-    WriteUInt=write,WriteBool=write,WriteVector=write,WriteString=write,ReadUInt=read,ReadInt=read,ReadBool=read,ReadVector=read}
+    WriteEntity=write,Broadcast=noop,WriteUInt=write,WriteBool=write,WriteVector=write,WriteString=write,ReadUInt=read,ReadInt=read,ReadBool=read,ReadVector=read}
 local function recv(k,p,...) inbox={...};readers['bz_pd_'..k](0,p) end
 local function voice() return false,true end
 hook.Add('PlayerCanHearPlayersVoice','RealisticVoice',voice)
 local E={};E.__index=E
+E.DrawWorldModel=noop
 local objects,humans={},{}
 local function checkAlive()
     local t={}
@@ -98,7 +99,7 @@ function E:SetMoveType(k) self.move=k end
 function E:SetPreventTransmit(p,on) self.hidden[p]=on end
 function E:SetArmor(v) self.armor=v end
 function E:Armor() return self.armor end
-function E:GetWeapons() return self.items end
+function E:GetWeapons() return {unpack(self.items)} end
 function E:GetActiveWeapon() return self.weapon end
 function E:GetWeapon(k) for _,v in ipairs(self.items) do if v.class==k then return v end end end
 function E:HasWeapon(k) return self:GetWeapon(k)~=nil end
@@ -108,17 +109,8 @@ function E:Give(k)
     w.owner=self;self.items[#self.items+1]=w;hook.Run('WeaponEquip',w,self)
     return w
 end
-function E:StripWeapon(k)
-    assert(self.bot and k~='weapon_bat')
-    for i,w in ipairs(self.items) do
-        if w:GetClass()==k then w:Remove();table.remove(self.items,i);return end
-    end
-end
-function E:SelectWeapon(k) self.weapon=self:GetWeapon(k) end
-function E:LegAttack() self.kicks=(self.kicks or 0)+1 end
-function E:Remove() self.valid=false;hook.Run('EntityRemoved',self) end
-function E:GetNWEntity(k) return self[k] end
 function E:Kill(quiet)
+    self.deaths=(self.deaths or 0)+1
     self.alive=false
     local r=self.FakeRagdoll or ent('prop_ragdoll',self.pos)
     self.RagdollDeath=r
@@ -128,8 +120,6 @@ function E:Kill(quiet)
     hook.Run('RagdollDeath',self,r)
 end
 function E:KillSilent() self:Kill(true) end
-function E:Kick() assert(self.bot and not self.alive);hook.Run('PlayerDisconnected',self);self:Remove() end
-function E:Spawn() assert(self.bot);self.alive=true;hook.Run('PlayerSpawn',self) end
 function E:GetVelocity() return vector_origin end
 function E:Health() return self.hp or 100 end
 function E:SetHealth(v) self.hp=v end
@@ -141,7 +131,6 @@ function E:Team() return self.team end
 function E:SetTeam(v) self.team=v end
 function E:HasGodMode() return self.god or false end
 function E:GodDisable() self.god=false end
-function E:SetPlayerClass(v) assert(self.bot);self.PlayerClassName=v or 'none' end
 function E:IsAdmin() return self.admin or false end
 for _,k in ipairs({'PrintMessage','Activate','SetLocalVelocity','UnSpectate','SetNetVar',
     'Freeze','RemoveAllAmmo','SyncArmor','SetCollisionGroup'}) do E[k]=noop end
@@ -149,50 +138,127 @@ for _,k in ipairs({'IsMotionEnabled','IsNPC','IsNextBot','InVehicle','IsFrozen'}
 local nativeSteps=0
 local function metabolism() nativeSteps=nativeSteps+1 end
 hg={organism={list={},module={metabolism={noop,metabolism}},fake_spine1=.5,fake_spine2=.5,fake_spine3=.5},
-    CreateInv=function(b) assert(b.bot);b.inventory={} end,likely_to_phrase=function() return 0 end}
+    likely_to_phrase=function() return 0 end}
 function hg.organism.Clear(o)
-    o.alive=true;o.blood=5000;o.stamina={180,max=180,subadd=0};o.otrub=false;o.canmove=true
+    o.entindex=o.owner:EntIndex();o.wounds={};o.arterialwounds={}
+    o.rarm=0;o.alive=true;o.blood=5000;o.stamina={180,max=180,subadd=0};o.otrub=false;o.canmove=true
     o.pulse=70;o.brain=0;o.stun=0;o.lightstun=0;o.bleed=0;o.spine1=0;o.spine2=0;o.spine3=0
     o.heart=0;o.berserk=0;o.noradrenaline=0;o.assimilated=0;o.thiamine=0;o.liver=0
     o.lungsL={0};o.lungsR={0};o.stomach=0;o.intestines=0;o.healthRegen=math.huge
 end
-function hg.Fake(p)
+unpack=unpack or table.unpack
+local expectedError
+function ErrorNoHalt(e)
+    if expectedError and tostring(e):find(expectedError,1,true) then expectedError=nil;return end
+    error(e)
+end
+function GetConVar() end
+function FindMetaTable(k) assert(k=='Player');return E end
+function Entity(i) return objects[i] end
+local function detach(p,w)
+    for i,item in ipairs(p.items) do if item==w then table.remove(p.items,i);break end end
+    if p.weapon==w then p.weapon=nil end
+    w.owner=nil
+end
+function E:DropWeapon(w)
+    detach(self,w)
+    if self.inventory.Weapons then self.inventory.Weapons[w.class]=nil end
+    hook.Run('PlayerDroppedWeapon',self,w)
+end
+function E:PickupWeapon(w)
+    assert(hook.Run('PlayerCanPickupWeapon',self,w)~=false)
+    self.items[#self.items+1]=w;w.owner=self;hook.Run('WeaponEquip',w,self)
+end
+function E:SelectWeapon(k)
+    local w=self:GetWeapon(k)
+    if hook.Run('PlayerSwitchWeapon',self,self.weapon,w)~=true then self.weapon=w end
+end
+function E:CallOnRemove(id,fn,...)
+    local args={...}
+    self.callbacks=self.callbacks or {}
+    self.callbacks[id]=function(r) fn(r,unpack(args)) end
+end
+function E:RemoveCallOnRemove(id) if self.callbacks then self.callbacks[id]=nil end end
+function E:Remove()
+    for _,fn in pairs(self.callbacks or {}) do fn(self) end
+    if IsValid(self.owner) then detach(self.owner,self) end
+    self.valid=false;hook.Run('EntityRemoved',self)
+end
+function E:GetNetVar(k,def) return self.net and self.net[k] or def end
+function E:SetNetVar(k,v) self.net=self.net or {};self.net[k]=v end
+function E:GetNWEntity(k) return self['nw'..k] end
+function E:SetNWEntity(k,v) self['nw'..k]=v end
+function E:GetNWInt(k,d) return self['nw'..k] or d or 0 end
+E.SetNWInt=E.SetNWEntity;E.SetNWString=E.SetNWEntity;E.SetNWFloat=E.SetNWEntity
+function E:GetNWString(k,d) return self['nw'..k] or d or '' end
+function E:GetParent() return self.parent end
+function E:SetParent(v) self.parent=v end
+function E:GetAmmo() local a={};for k,n in pairs(self.ammo or {}) do a[k]=n end;return a end
+function E:SetAmmo(n,k) self.ammo=self.ammo or {};self.ammo[k]=n end
+function E:RemoveAllAmmo() self.ammo={} end
+function E:GodEnable() self.god=true end
+function E:SetPlayerClass(v) self.PlayerClassName=v or 'none' end
+E.GetHullDuck=E.GetHull
+function E:SyncArmor() self:SetNetVar('Armor',self.armors) end
+function E:GetNoDraw() return self.nodraw or false end
+function E:SetNoDraw(b) self.nodraw=b end
+for _,k in ipairs({'SetHull','SetHullDuck','RemoveSolidFlags','AddSolidFlags','SetRenderMode'}) do E[k]=noop end
+for _,k in ipairs({'RunSpeed','WalkSpeed','SlowWalkSpeed','CrouchedWalkSpeed','ViewOffset','ViewOffsetDucked','LaggedMovementValue','Gravity','JumpPower','ModelScale'}) do
+    local key=k
+    E['Set'..key]=function(p,x) p[key]=x end
+    E['Get'..key]=function(p) return p[key] or 1 end
+end
+local originalKill=E.Kill
+local nativePulse=noop
+hg.ragdollFake={}
+hg.organism.module.pulse={noop,nativePulse}
+function hg.organism.Add(p)
+    p.organism={owner=p}
+    hg.organism.list[p]=p.organism
+    return p.organism
+end
+function hg.organism.Remove(p)
+    if hg.organism.list[p] then hg.organism.list[p].owner=nil end
+    hg.organism.list[p]=nil
+end
+function hg.RenewInv(p)
+    for _,w in ipairs(p.items) do p.inventory.Weapons[w.class]=w end
+    p.inventory.Ammo=p:GetAmmo();p:SetNetVar('Inventory',p.inventory)
+end
+function hg.Fake(p,r)
+    assert(p:IsPlayer(),'Fake called on a detached rag')
     if p.FakeRagdoll then return end
-    local r=ent('prop_ragdoll',p.pos)
-    p.FakeRagdoll=r;r.organism=p.organism
+    r=r or ent('prop_ragdoll',p.pos)
+    r.ply=p;p.FakeRagdoll=r;hg.ragdollFake[p]=r;r.organism=p.organism
+    p:SetNWEntity('FakeRagdoll',r)
+    r:CallOnRemove('Fake',function()
+        if not r.override and p.FakeRagdoll==r then p.FakeRagdoll=nil;p:Kill() end
+    end)
     hook.Run('Ragdoll_Create',p,r)
     hook.Run('Fake',p,r)
 end
+function hg.RagdollOwner(r) if r.ply and r.ply.FakeRagdoll==r then return r.ply end end
+function hg.GetUpPos(_,pos) return pos end
 function hg.FakeUp(p,forced)
     if not forced and (p.organism.otrub or p.organism.fake or hook.Run('Should Fake Up',p)~=nil) then return false end
-    local r=p.FakeRagdoll;p.pos=r.pos;p.FakeRagdoll=nil
+    local r=p.FakeRagdoll;p.pos=r.pos;p.FakeRagdoll=nil;hg.ragdollFake[p]=nil;p:SetNWEntity('FakeRagdoll',nil)
     OverrideSpawn=true;hook.Run('PlayerSpawn',p);OverrideSpawn=nil
     r:Remove();return true
 end
+
 function BZ.Body(p) if IsValid(p) then return p.FakeRagdoll or p end end
 function BZ.PlayerOfBody(e) return e and (e:IsPlayer() and e or e.organism and e.organism.owner) end
 BZ.Notify=noop;BZ.Console=noop;BZ.Axis={Active=no};BZ.Diver={active={}};BZ.Suppressed=no
 BZ.Paradox={Protected=no};BZ.TimeStop={Frozen=no}
 local function patient(bot,name,pos)
-    local p=ent('player',pos);p.name=name;p.bot=bot;p.alive=true;p.inventory={meds=2}
+    local p=ent('player',pos);p.name=name;p.bot=bot;p.alive=true;p.inventory={Weapons={},Ammo={},Attachments={}};p.armors={};p.team=2
     local o={owner=p};p.organism=o;hg.organism.list[p]=o;hg.organism.Clear(o)
     if not bot then humans[#humans+1]=p end
     return p
 end
-local failsAt,count,seedBot
-player={GetHumans=function() return humans end,GetCount=function() return #humans end}
-function player.CreateNextBot(name)
-    count=(count or 0)+1
-    if failsAt==count then return end
-    local b=patient(true,name)
-    hook.Run('PlayerInitialSpawn',b);b.initialspawn=true;b:Spawn()
-    if b.initialspawn then b:KillSilent() end
-    if count%2==0 then b.given=b:Give('weapon_hands_sh') end
-    b:Give('extra_item')
-    if seedBot then seedBot(b) end
-    return b
-end
-local D
+local created=0
+player={GetHumans=function() return humans end,GetCount=function() return #humans end,
+    CreateNextBot=function() created=created+1;error('unexpected server slot') end}
 local full,ceiling,blocked,traceTarget,los,badPanel=false,9000
 local volume,skyTest,brush,occupants,returnFloor,returnBlocked
 ents={FindByClass=function(k) if k=='sky_camera' and skyTest then return {skyTest} end;return {} end,
@@ -273,12 +339,14 @@ end
 local function nativeDamage(e,d)
     local o=e.organism
     o.blood=o.blood-d.n
-    if d.n>=5000 then o.owner:Kill() end
+    if d.n>=5000 then
+        if o.owner:IsPlayer() then o.owner:Kill() else o.alive=false end
+    end
 end
 hook.Add('EntityTakeDamage','homigrad-damage',nativeDamage)
 include('bizarre/sv_damage.lua')
 include('bizarre/dimension/sh_config.lua')
-D=BZ.Dimension
+local D=BZ.Dimension
 -- Test the physical module before loading a single session function.
 local hgBackup,bots,damage=hg,player.CreateNextBot,BZ.Damage
 hg=nil;player.CreateNextBot=nil;BZ.Damage=nil
@@ -362,11 +430,13 @@ local function hit(e,attacker,n)
 end
 local function nativeTick(p,o)
     o.needotrub=o.blood<2200 or o.brain>=.3
-    hg.organism.module.metabolism[2](p,o,.1)
+    if p:IsPlayer() then hg.organism.module.metabolism[2](p,o,.1) end
+    if o.brain>=.7 then o.alive=false end
+    hg.organism.module.pulse[2](p,o,.1)
     o.otrub=o.needotrub
     o.canmove=not o.otrub
-    if o.otrub then hg.Fake(p) end
-    if o.brain>=.7 then p:Kill() end
+    if p:IsPlayer() and o.otrub then hg.Fake(p) end
+    if p:IsPlayer() and not o.alive then p:Kill() end
 end
 -- Isolate blood loss and terminal hypoxia from the engine's wound/blood
 -- particle system. Oxygen depletion itself is an injected test condition.
@@ -376,7 +446,20 @@ end
 local function hypoxia(o,dt)
     o.brain=math.min(o.brain+dt/(o.brain<.3 and 300 or 120),1)
 end
-local nativeBat
+local nativeBat,loot,transfuse
+local deferred={}
+function timer.Simple(t,fn) assert(t==0);deferred[#deferred+1]=fn end
+E.EmitSound=noop
+function E:FlashlightIsOn() return false end
+function E:CanUseFlashlight() return self.useLight~=false end
+function E:AllowFlashlight(v) self.useLight=v end
+E.GetAngles=E.EyeAngles;E.SetAngles=E.SetEyeAngles;E.DropObject=noop;E.IsOnFire=no
+function E:IsWeapon() return self.class:find('^weapon_')~=nil end
+function hg.BreakNeck(e)
+    local p=hg.RagdollOwner(e) or e
+    if p:Alive() then p:Kill() end
+    e.organism.spine3=1
+end
 local z=os.getenv('BZ_ZCITY_FULL_ROOT')
 if z then
     local function file(name)
@@ -403,7 +486,40 @@ if z then
     bleed=glua('return function(org,wound,mulTime) local max=math.max; '..loss..' end')
     local damage=slice(file(root..'modules/sv_lungs'),'org.brain = min(org.brain + timeValue / (org.brain <','\n')
     hypoxia=glua('return function(org,timeValue) local min=math.min; '..damage..' end')
+    glua(slice(file('organism/tier_0/sv_tier_0'),'function hg.organism.Add','function hg.organism.Clear'))
+    glua(slice(file('organism/tier_0/sv_tier_0'),'function hg.organism.Remove','hook.Add("PlayerInitialSpawn"'))
+    glua(slice(file('fake/sv_tier_0'),'function hg.RagdollOwner','hook.Add("PlayerDisconnected", "hg-killniers"'))
     glua(driver,{module=m,send_organism=noop,send_bareinfo=noop})
+    -- Exercise the actual unlink / reattach contract. The engine model
+    -- constructor and the get-up Spawn are still simulated.
+    local src=file('fake/sv_tier_0')
+    local function makeRag(p)
+        local r=ent('prop_ragdoll',p.pos)
+        r.ply=p
+        r:SetNWEntity('ply',p)
+        hook.Run('Ragdoll_Create',p,r)
+        return r
+    end
+    hook.Add('Fake','organism',function(p,r) r.organism=p.organism end)
+    glua(slice(src,'local function NET_Fake(self','local function NET_Up(')..
+        slice(src,'local function RemoveRag(self','hg.queue_ragdolls =')..
+        slice(src,'function hg.Fake(ply','local hg_ragdollcombat ='),
+        {Ragdoll_Create=makeRag,hook_Run=hook.Run})
+    glua(slice(file(root..'sv_input'),'function hg.BreakNeck(ent)','timer.Simple(0.1, function()')..'end')
+    glua(slice(src,'function hg.GetCurrentCharacter(ply)','hook.Add("PlayerDisconnected", "Fake"'))
+    local bag=file('../weapons/weapon_bloodbag')
+    local infusion=slice(bag,'local old = -(-ent.organism.blood)','self.modeValues[1] = math.max')
+    hg.organism.bloodtypes={['o-']={['o-']=true}}
+    transfuse=glua('return function(self,ent) local ent=hg.GetCurrentCharacter(ent) '..infusion..' end',
+        {FrameTime=function() return .1 end})
+    local inv=file('sv_inventory')
+    hg.eyeTrace=function(p) return {HitPos=p:GetPos()} end
+    loot=glua('local TakeItem={} '..slice(inv,'TakeItem["Weapons"] = function','TakeItem["Ammo"] = function')..
+        'return TakeItem.Weapons',{isentity=IsValid,hook={Run=function(...)
+            local result=hook.Run(...)
+            return result~=false
+        end}})
+
     -- Execute the actual bat configuration, swing, first stamina charge
     -- and block decision. Physics traces and animation playback require GMod.
     nativeBat={}
@@ -440,13 +556,15 @@ if z then
     check(file('dynamic_anims_util/animations/legkick/sv_legkick'):find('weapon_hands_sh',1,true))
     check(file('../weapons/homigrad_base/sv_drop'):find('or wep.NoDrop then return',1,true))
     check(file('cl_camera'):find('hook.Add("RenderScene", "jopa"',1,true))
-    print('Z-City Org Think driver + native blood knockout and brain death branches loaded (other modules stubbed)')
+    print('Z-City Org Think, Fake, RemoveRag, weapon loot and injury branches loaded (partial engine simulation)')
 end
 local function advance(n)
     for i=1,n do
         now=now+.11
+        local callbacks=deferred;deferred={}
+        for _,fn in ipairs(callbacks) do fn() end
         for p,o in pairs(hg.organism.list) do
-            if p.valid and p.alive then nativeTick(p,o,.11) end
+            if p.valid and (p.alive or o.fakePlayer) then nativeTick(p,o,.11) end
         end
         hook.Run('Tick')
     end
@@ -467,9 +585,13 @@ local function scan(p)
     advance(2)
     return ticks
 end
+local beforePulse,beforeNeck,beforeSilent=hg.organism.module.pulse[2],hg.BreakNeck,E.KillSilent
 local function clear()
     advance(24)
     check(not next(D.sessions) and not next(D.members) and not next(D.actors) and not next(D.waking),'registries')
+    check(not next(D.originals) and E.Kill==originalKill and E.KillSilent==beforeSilent and hg.BreakNeck==beforeNeck and hg.organism.module.pulse[2]==beforePulse,'restored guards')
+    check(created==0 and player.GetCount()==math.min(4,capacity),'connection count')
+    for p,org in pairs(hg.organism.list) do assert(p:IsPlayer() and org==p.organism and org.owner==p) end
     check(not next(hooks.Tick) and not next(hooks.StartCommand) and not next(timers),'scoped hooks')
     check(hooks.PlayerCanHearPlayersVoice.RealisticVoice==voice and hg.organism.module.metabolism[2]==metabolism)
     check(hooks.EntityTakeDamage['homigrad-damage']==nativeDamage and zb.CheckAlive==checkAlive)
@@ -481,19 +603,21 @@ local function enter(p,q)
     local x,y=D.members[p],D.members[q];local s=x.session
     scan(p)
     check(s.phase=='waiting' and not x.link and not y.link,'room preflight')
-    recv('ready',p,s.id,true,false);advance(1);check(not x.link,'one client is not enough')
-    recv('ready',q,s.id,true,false);advance(6)
+    recv('ack',p,s.id);advance(1);check(not x.link,'one client is not enough')
+    recv('ack',q,s.id);advance(7)
     check(s.phase=='fight' and x.link and y.link,s.phase..' '..tostring(s.reason))
-    check(x.bot:GetPos():DistToSqr(y.bot:GetPos())==math.min(500,s.size-128)^2)
-    local given=x.bot.given and x or y
-    check(not IsValid(given.bot.given) and #x.bot.items==1 and #y.bot.items==1)
-    check(x.bat~=y.bat and not p:HasWeapon(D.bat) and not q:HasWeapon(D.bat))
+    check(p:GetPos():DistToSqr(q:GetPos())==math.min(500,s.size-128)^2)
+    check(x.bat~=y.bat and player.GetCount()==s.before and s.before==s.during and created==0)
     for _,m in ipairs(s.pair) do
-        check(m.bat:GetClass()=='weapon_bat' and m.bat:GetOwner()==m.bot and m.bat==m.bot:GetActiveWeapon())
-        check(m.bat.NoDrop and m.bat.bigNoDrop and m.bat.BZPocket==s.id)
+        local human,rag=m.p,m.rag
+        check(m.bat:GetClass()=='weapon_bat' and m.bat:GetOwner()==human and m.bat==human:GetActiveWeapon())
+        check(m.bat.NoDrop and m.bat.BZPocket==s.id and human:HasWeapon(D.hands))
+        check(m.temporary==human.organism and m.real==rag.organism and m.real~=m.temporary)
+        check(hg.organism.list[rag]==m.real and hg.organism.list[human]==m.temporary)
+        check(m.real.owner==rag and m.temporary.owner==human and m.real.fakePlayer and not hg.RagdollOwner(rag))
+        check(m.real.otrub and not human.organism.otrub and human.organism.blood==5000 and not human.FakeRagdoll)
+        check(m.real.wounds~=m.temporary.wounds and m.real.stamina~=m.temporary.stamina)
     end
-    check(x.bot.organism~=y.bot.organism and x.bot.organism~=p.organism and x.bot.organism.blood==5000)
-    check(p.organism.otrub and q.organism.otrub and x.rag.organism==p.organism)
     return x,y,s
 end
 local v=ent('world')
@@ -527,150 +651,149 @@ traceTarget=c;check(D.Target(a)==c)
 traceTarget=nil;check(D.Target(a)==b)
 los=v;check(not D.Target(a));los=nil
 check(not D.Start(a,d,false))
-capacity=5;check(not D.Start(a,b,true));capacity=32
+-- Two connected humans on a two-slot server. An active simulated body
+-- already occupies each available slot, so there is no fallback capacity.
+capacity=2;humans[4]=nil;humans[3]=nil
+c.valid,d.valid=false,false
+hg.organism.list[c],hg.organism.list[d]=nil,nil
+local boundWeapon=a:GetWeapon(D.class)
+boundWeapon.weight=29
+do
+    local x,y,s=enter(a,b)
+    local count=0
+    for _ in pairs(hg.organism.list) do count=count+1 end
+    check(s.before==2 and s.during==2 and #checkAlive()==2 and count==4)
+    check(not a:IsBot() and not b:IsBot() and x.real.stamina~=x.temporary.stamina)
+    check(boundWeapon.weight==0 and D.members[a].gear.keep[boundWeapon].weight==29)
+    hg.BreakNeck(b)
+    clear()
+    check(D.last:find('players=2/2/2',1,true) and not a.deaths and not b.deaths)
+    check(boundWeapon.weight==29 and b.organism.spine3==0)
+    check(not IsValid(x.rag) and not IsValid(y.rag))
+end
+c.valid,d.valid=true,true
+hg.organism.list[c],hg.organism.list[d]=c.organism,d.organism
+humans[3]=c;humans[4]=d;capacity=4
+check(player.GetCount()==game.MaxPlayers(),'run all paired scenarios on a full server')
 full=true;check(D.Start(a,b,true));check(scan(a)>1 and D.last:find('pd.space',1,true));full=false
 check(not a.FakeRagdoll and not b.FakeRagdoll)
-failsAt=2;count=0;check(D.Start(a,b,true));scan(a);failsAt=nil
-clear();check(not a.FakeRagdoll and D.last:find('pd.actor',1,true))
-check(D.Start(a,b,true));capacity=5;scan(a);capacity=32
-clear();check(not a.FakeRagdoll and D.last:find('pd.slots',1,true))
-D.anchor=Vector(0,0,8950);check(D.Start(a,b,true));scan(a);check(not D.members[a]);D.anchor=nil
-check(D.Start(a,b,true))
-scan(a);advance(78);clear();check(not a.FakeRagdoll and not b.FakeRagdoll,'camera handshake rollback')
-blocked=true
+check(D.Start(a,b,true));scan(a);advance(78);clear()
+check(not a.FakeRagdoll and not b.FakeRagdoll,'camera handshake rollback')
+local outside=a.organism
+outside.blood=3870;outside.rarm=1;outside.rlegamputated=true
+a.armors={torso='vest'};a.armors_health={torso=43};a:SetArmor(65);a:SetAmmo(75,2)
+local prior=a:Give('weapon_bat')
+local steal=a:Give('weapon_glock17')
+local other=a:Give('weapon_knife')
+a:SelectWeapon('weapon_bat')
 local x,y,s=enter(a,b)
-check(s.size==768 and D.heights[s.size]==320);blocked=false
-check(#zb:CheckAlive()==4 and #checkAlive()==6,'spectator isolation')
-local outsider={origin=s.center+vector_up*30,GetOrigin=function(q) return q.origin end,
-    SetOrigin=function(q,v) q.origin=v end,SetVelocity=function(q,v) q.velocity=v end}
-hook.Run('FinishMove',c,outsider)
-check(outsider.origin==c:GetPos() and outsider.velocity==vector_origin)
-local extra=ent('player')
-hook.Run('PlayerInitialSpawn',extra)
-check(x.bot.hidden[extra] and x.bat.hidden[extra])
-extra:Remove()
-check(not D.Start(c,b,true))
-check(x.bot.hidden[c] and not x.bot.hidden[b] and s.panels[1].hidden[c])
-check(hook.Run('PlayerCanHearPlayersVoice',a,b)==true)
-check(hook.Run('PlayerCanHearPlayersVoice',c,a)==false)
-check(hook.Run('PlayerCanHearPlayersVoice',a,c)==false)
-check(hook.Run('ZB_CanLootInventory',c,x.rag)==nil)
-check(hook.Run('PlayerCanPickupWeapon',c,x.bat)==false)
-check(hook.Run('PlayerCanPickupWeapon',a,x.bat)==false and hook.Run('PlayerCanPickupWeapon',y.bot,x.bat)==false)
-check(hook.Run('PlayerCanPickupWeapon',x.bot,ent('weapon_bat'))==false)
-check(hook.Run('PlayerSwitchWeapon',x.bot,x.bat,a.weapon)==true)
-check(hook.Run('PlayerSwitchWeapon',x.bot,nil,x.bat)==nil)
-check(hook.Run('Should Fake Up',a)==false)
+check(not D.Start(a,c,true) and not D.Start(d,b,true))
+check(#checkAlive()==4 and #zb:CheckAlive()==4)
+check(x.rag.inventory.Weapons.weapon_bat==prior and prior~=x.bat and x.rag.inventory.Weapons.weapon_glock17==steal)
+check(a:Armor()==0 and not next(a.armors) and not next(a:GetAmmo()))
+check(x.rag.armors.torso=='vest' and x.rag.armors_health.torso==43)
+check(x.real.blood==3870 and not x.temporary.rlegamputated and x.temporary.rarm==0)
+check(a.hidden[c] and not a.hidden[b] and x.bat.hidden[d] and s.panels[1].hidden[d])
+check(hook.Run('PlayerCanHearPlayersVoice',a,b)==true and hook.Run('PlayerCanHearPlayersVoice',c,a)==false)
+check(hook.Run('ZB_CanLootInventory',c,x.rag)==nil and hook.Run('PlayerCanPickupWeapon',c,x.bat)==false)
+check(hook.Run('PlayerSwitchWeapon',a,x.bat,a:GetWeapon(D.class))==true)
+check(hook.Run('PlayerCanLegAttack',a)==nil and not readers.bz_pd_input)
 local before=#packets
-check(hook.Run('EntityEmitSound',{Entity=x.bot,SoundName='impact.wav'})==false)
+check(hook.Run('EntityEmitSound',{Entity=a,SoundName='bat.wav'})==false)
 check(#packets==before+1 and packets[#packets].to[1]==a and packets[#packets].to[2]==b)
 check(hook.Run('EntityEmitSound',{Entity=x.rag,SoundName='drag.wav'})==nil)
-local cmd={ClearMovement=function(k) k.f=0 end,ClearButtons=function(k) k.keys=0 end,SetImpulse=noop,SetViewAngles=noop,
-    SetButtons=function(k,n) k.keys=n end,SetForwardMove=function(k,n) k.f=n end,SetSideMove=noop}
-local keys=bit.bor(IN_ATTACK,IN_DUCK,IN_JUMP)
-recv('input',a,s.id,1,140,124,808,200,keys)
-recv('input',a,s.id,0,0,0,0,0,0)
-recv('input',b,s.id+1,2,0,0,1,1,keys)
-D.Command(x.bot,cmd);check(cmd.keys==keys and cmd.f==808)
-D.Command(a,cmd);check(cmd.keys==0 and cmd.f==0)
-advance(3);D.Command(x.bot,cmd);check(cmd.keys==0,'stale buttons')
+local outsider={origin=s.center+vector_up*30,GetOrigin=function(q) return q.origin end,
+    SetOrigin=function(q,v) q.origin=v end,SetVelocity=function(q,v) q.velocity=v end}
+hook.Run('FinishMove',c,outsider);check(outsider.origin==c:GetPos() and outsider.velocity==vector_origin)
+local extra=ent('player');hook.Run('PlayerInitialSpawn',extra);check(a.hidden[extra] and x.bat.hidden[extra]);extra:Remove()
+admin('status',c)
 if z then
-    local club=x.bot:GetActiveWeapon()
+    local club=a:GetActiveWeapon()
     for k,v in pairs(nativeBat) do club[k]=v;y.bat[k]=v end
     club:PrimaryAttack()
     check(club:GetInAttack() and club.animation=='attack' and club:GetAttackLength()==65)
-    club:PrimaryAttack()
-    check(club.plays==1 and club:GetAttackWait()==.95)
-    club:Attack(x.bot,x.bot,200,false,0)
-    check(x.temporary.stamina.subadd==10 and a.organism.stamina.subadd==0)
-    recv('input',b,s.id,2,0,0,0,0,IN_ATTACK2)
-    D.Command(y.bot,cmd)
-    y.bot.keys=cmd.keys;y.bat:CheckBlock(y.bot)
-    check(y.bat:GetBlocking() and y.bat:GetStartedBlocking()==now)
-    y.bot.keys=0;y.bat:CheckBlock(y.bot);check(not y.bat:GetBlocking())
+    club:PrimaryAttack();check(club.plays==1 and club:GetAttackWait()==.95)
+    club:Attack(a,a,200,false,0)
+    check(a.organism.stamina.subadd==10 and outside.stamina.subadd==0)
+    b.keys=IN_ATTACK2;y.bat:CheckBlock(b);check(y.bat:GetBlocking())
+    b.keys=0;y.bat:CheckBlock(b);check(not y.bat:GetBlocking())
     advance(12);x.temporary.larmamputated=true;club:PrimaryAttack()
     check(club.plays==1,'native two-handed restriction')
-    x.temporary.larmamputated=nil
 end
-recv('action',a,s.id,1);check(not x.bot.kicks)
-recv('action',a,s.id,2);check(IsValid(x.bot.FakeRagdoll))
-x.bat.fakeGun=ent('prop_physics');x.bot.weapon=nil;advance(1)
-check(x.bat.fakeGun.BZPocket==s.id and not x.bot.weapon)
-recv('action',a,s.id,2);check(not x.bot.FakeRagdoll and x.link)
-advance(1);check(x.bot.weapon==x.bat and #x.bot.items==1)
-local inv=a.inventory;inv.meds=1
-local pos=Vector(1500,-120,80)
-x.rag:SetPos(pos)
-check(hit(x.bot,c,100)==true and x.temporary.blood==5000)
-check(hit(d,x.bot,100)==true and d.organism.blood==5000)
-hit(x.rag,c,700);check(x.real.blood==4300 and x.temporary.blood==5000)
-x.real.blood=x.real.blood+200
-x.real.bleed=3
-hit(y.bot,x.bot,3300);y.temporary.rarm=1;advance(2)
-check(y.temporary.otrub and y.bot.FakeRagdoll and not b.organism.rarm)
-hit(y.bot.FakeRagdoll,x.bot,5000);clear()
-check(a.alive and b.alive and a.pos==pos and a.organism.blood==4500 and a.organism.bleed==3)
-check(not a.organism.otrub and a.inventory==inv and a.inventory.meds==1)
-check(not IsValid(x.bat) and not IsValid(y.bat) and not IsValid(x.bat.fakeGun))
--- Simulate only the private server's class grants, not a second damage system.
+-- Loot, treatment, outside damage and a native temporary rag at the same time.
+if loot then
+    loot(c,x.rag,'weapon_glock17')
+else
+    x.rag.inventory.Weapons.weapon_glock17=nil;steal:SetParent(nil);c:PickupWeapon(steal)
+end
+check(not x.rag.inventory.Weapons.weapon_glock17 and c:GetWeapon('weapon_glock17')==steal)
+x.rag.inventory.Ammo[2]=17;x.rag.armors.torso=nil
+if transfuse then
+    x.real.pulse=70
+    transfuse({modeValues={1}},x.rag)
+    check(x.real.blood==3895 and x.temporary.blood==5000,'native blood bag heals outside only')
+else
+    x.real.blood=x.real.blood+25
+end
+x.rag.organism.lleg=1
+hit(x.rag,c,400)
+check(hit(a,c,900)==true and hit(c,a,1000)==true and c.organism.blood==5000)
+hit(a,b,3200);advance(2)
+local inside=a.FakeRagdoll
+check(inside~=x.rag and inside.organism==x.temporary and inside.BZPocket==s.id)
+check(not hg.RagdollOwner(x.rag) and hg.RagdollOwner(inside)==a)
+check(a.organism.blood==1800 and outside.blood==3495 and a.organism.otrub)
+hit(inside,b,100);check(x.temporary.blood==1700 and x.real.blood==3495)
+local moved=Vector(1500,-120,80);x.rag:SetPos(moved)
+x.bat.fakeGun=ent('prop_physics')
+hit(inside,b,5000);clear()
+check(not a.deaths and not b.deaths and a.pos==moved and a.organism==outside and outside.blood==3495)
+check(a.organism.lleg==1 and a.organism.rlegamputated and not a.organism.larmamputated)
+check(not IsValid(x.bat) and not IsValid(x.bat.fakeGun) and not IsValid(inside))
+check(a:GetWeapon('weapon_bat')==prior and a.weapon==prior and not prior.NoDrop and not a.hidden[c])
+check(a:GetWeapon('weapon_knife')==other and steal.owner==c and not a:HasWeapon('weapon_glock17'))
+check(a:GetAmmo()[2]==17 and not a.armors.torso and not a:HasWeapon(D.hands))
+outside.rlegamputated=nil;outside.blood=5000;advance(3)
+if a.FakeRagdoll then hg.FakeUp(a) end
+a:SetPos(Vector())
+-- Failure inside the second transfer, after the first has already moved.
+do
+    local old=D.Arm
+    D.Arm=function(m) if m.p==b then error('injected second loadout failure') end;old(m) end
+    expectedError='injected second loadout failure'
+    check(D.Start(a,b,true));scan(a)
+    local key=D.members[a].session.id
+    recv('ack',a,key);recv('ack',b,key);clear()
+    check(not expectedError and a.organism==outside and a:GetWeapon('weapon_bat')==prior and not a.FakeRagdoll)
+    check(not a.BZPocketLink and not b.BZPocketLink and not a.deaths and not b.deaths)
+    D.Arm=old
+end
 do
     local getStored=weapons.GetStored
     weapons.GetStored=function(k) if k~='weapon_bat' then return getStored(k) end end
-    local ok,reason=D.Start(a,b,true)
-    check(not ok and reason=='pd.native' and not next(D.members))
+    local ok,why=D.Start(a,b,true)
+    check(not ok and why=='pd.native' and not next(D.members))
     weapons.GetStored=getStored
-    b:SetMoveType(MOVETYPE_NOCLIP)
-    check(not D.Start(a,b,true),'free noclip is not a special class')
-    b:SetMoveType(MOVETYPE_WALK)
-    BZ.Diver.active[b]={}
-    check(not D.Start(a,b,true),'no ragdoll inside BSP')
-    BZ.Diver.active[b]=nil
+    b:SetMoveType(MOVETYPE_NOCLIP);check(not D.Start(a,b,true));b:SetMoveType(MOVETYPE_WALK)
+    BZ.Diver.active[b]={};check(not D.Start(a,b,true));BZ.Diver.active[b]=nil
     BZ.Suppressed=function(p) return p==a end
-    check(not D.Start(a,b,true),'suppressed caster')
+    check(not D.Start(a,b,true))
     BZ.Suppressed=function(p) return p==b end
     BZ.Axis.Active=function(p) return p==b end
-    b.BZExamplePower={max=50}
-    local real,grant=b.organism,b.BZExamplePower
-    local originalBat=b:Give('weapon_bat')
-    b:SelectWeapon('weapon_bat')
-    a:SetPos(Vector())
-    traceTarget=b;SWEP.PrimaryAttack(a.weapon)
-    check(D.members[b] and D.members[a] and D.members[b].real==real)
-    traceTarget=nil
-    local session=D.members[b].session
-    scan(a);recv('ready',a,session.id,true,false);recv('ready',b,session.id,true,false);advance(6)
-    local enemy=D.members[b]
-    check(session.phase=='fight' and not enemy.bot.BZExamplePower and enemy.bat~=originalBat)
-    check(not originalBat.BZPocket and not originalBat.NoDrop)
-    hit(enemy.bot,session.pair[1].bot,5000);clear()
-    check(b.BZExamplePower==grant and b.organism==real and b:GetActiveWeapon()==originalBat and IsValid(originalBat))
-    originalBat:Remove();b.weapon=nil;b.items={};b.BZExamplePower=nil
-    a:SetPos(pos)
-    BZ.Suppressed=no;BZ.Axis.Active=no
-
-    -- The supplied OOSD contract ties powers to PlayerClassName and the
-    -- levitation NW flag. Neither belongs to the two actor organisms.
+    local real=b.organism
     for _,role in ipairs({'gladvalakas','vihorkov'}) do
         b.PlayerClassName=role
         local w=b:Give(role=='gladvalakas' and 'weapon_walkie_talkie' or 'weapon_vihorkov_hands')
         b:SetNWBool('OOSD_Levitating',true);b:SetMoveType(MOVETYPE_NOCLIP)
         local m,n,duel=enter(a,b)
-        check(not n.bot:GetNWBool('OOSD_Levitating',false) and n.bot:GetMoveType()==MOVETYPE_WALK)
-        check(not n.bot:HasWeapon(w:GetClass()) and not n.bot.PlayerClassName)
-        check(b.PlayerClassName==role and b:GetNWBool('OOSD_Levitating') and not w.BZPocket)
-        hit(m.bot,n.bot,5000);clear()
+        check(not b:GetNWBool('OOSD_Levitating',false) and b:GetMoveType()==MOVETYPE_WALK)
+        check(b.PlayerClassName=='none' and n.rag.PlayerClassName==role and b:GetActiveWeapon()==n.bat)
+        hit(a,b,5000);clear()
         check(b.organism==real and b.PlayerClassName==role and IsValid(w) and b:GetWeapon(w:GetClass())==w)
         b:SetMoveType(MOVETYPE_WALK);b:SetNWBool('OOSD_Levitating',false)
-        b.PlayerClassName=nil;w:Remove();b.items={}
+        b.PlayerClassName=nil;w:Remove()
     end
-
-    -- A late suppression still blocks the caster before either human links.
-    check(D.Start(a,b,true));scan(a)
-    local pending=D.members[a].session
-    BZ.Suppressed=function(p) return p==a end
-    recv('ready',a,pending.id,true,false);recv('ready',b,pending.id,true,false);advance(1)
-    check(not pending.linked and not a.FakeRagdoll and not b.FakeRagdoll)
-    BZ.Suppressed=no;clear()
+    BZ.Suppressed=no;BZ.Axis.Active=no
     local original=hg.Fake
     local tb={NW={Flying='TB_Flying'}}
     THEBOYS=tb
@@ -693,58 +816,43 @@ do
         end
         hg.Fake=tb.FakeWrapped
     end
-    function tb.StopStates(p) assert(p:IsBot());p.stopped=true end
-    function tb.Clear(p) assert(p:IsBot());p.TB=nil;p.TB_Flying=false end
-    b.TB={ability='homelander'}
-    hg.Fake=function() error('foreign ragdoll error') end
-    check(not pcall(D.Link,{p=b,real=real}) and b.TBForceFake==nil,'restore even on error')
-    hg.Fake=tb.FakeWrapped
-    seedBot=function(p)
-        p.TB={ability='kimiko'};p.TBSaved={ability='kimiko'};p.TBRevive=Vector()
-        p.PlayerClassName='vihorkov';p.god=true;p.organism.superfighter=true
-        p:SetHealth(2000);p:SetMaxHealth(2000);p:SetArmor(200)
-    end
+    function tb.StopStates(p) assert(p==b) end
+    function tb.Clear(p) assert(p==b);p.TB=nil end
     for _,state in ipairs({'flying','landing','atrain'}) do
-        local active={ability=state=='atrain' and 'atrain' or 'homelander'}
+        local active={ability=state=='atrain' and 'atrain' or 'homelander',cooldown=now+60}
         local saved={ability=active.ability}
         b.TB,b.TBSaved=active,saved
         if state=='flying' then b.TB_Flying=true;b:SetMoveType(MOVETYPE_NOCLIP)
         elseif state=='landing' then b.TB.flyOff=now+1.5
         else b.TBAT={safe=now+1.5} end
         b.TBForceFake=false
-        real.superfighter=true
+        real.superfighter=true;b.god=true;b:SetHealth(2000);b:SetMaxHealth(2000);b:SetRunSpeed(1200)
         hg.Fake(b,nil,true);check(not IsValid(b.FakeRagdoll),'native veto '..state)
+        local deadline=active.cooldown
         local m,n,duel=enter(a,b)
-        check(b.TB==active and b.TBSaved==saved and b.TBForceFake==false and real.superfighter)
-        for _,k in ipairs(duel.pair) do
-            local actor=k.bot
-            check(actor.stopped and not actor.TB and not actor.TBSaved and not actor.TBRevive)
-            check(actor.PlayerClassName=='none' and actor:Team()==TEAM_SPECTATOR and not actor:HasGodMode())
-            check(not actor.organism.superfighter and actor:Health()==100 and actor:Armor()==0)
-        end
-        local actor=n.bot
-        hit(actor,m.bot,750);actor:SetHealth(73)
-        actor.PlayerClassName='gladvalakas';actor:SetTeam(1);actor:SetArmor(80)
-        actor.organism.superfighter=true;actor.TB={ability='kimiko'};actor.TBSaved={}
-        local extra=actor:Give('weapon_vihorkov_hands')
-        real.otrub=false -- TB_BlastRestore while consciousness is in the room
+        check(not b.TB and not b.TBSaved and b.TBForceFake==false and real.superfighter)
+        check(b:GetRunSpeed()==a:GetRunSpeed() and b:Health()==100 and not b:HasGodMode())
+        hit(b,a,750);b:SetHealth(73);n.rag:SetHealth(1832)
+        b.PlayerClassName='gladvalakas';b:SetArmor(80);b.organism.superfighter=true;b.TB={ability='kimiko'};b.TBSaved={}
+        local extra=b:Give('weapon_vihorkov_hands')
         advance(1)
-        check(n.link and real.otrub and not real.canmove and b.TB==active)
-        check(actor.organism.blood==4250 and actor:Health()==73 and actor:Armor()==0)
-        check(not actor.TB and not actor.TBSaved and not actor.organism.superfighter and actor:Team()==TEAM_SPECTATOR)
-        check(not IsValid(extra) and actor:GetActiveWeapon()==n.bat and #actor:GetWeapons()==1)
-        hit(actor,m.bot,5000);clear()
+        check(n.link and real.otrub and not b.TB and not b.TBSaved)
+        check(b.organism.blood==4250 and b:Health()==73 and b:Armor()==0)
+        check(not IsValid(extra) and not b.organism.superfighter and b:GetActiveWeapon()==n.bat)
+        hit(b,a,5000);clear()
         check(b.organism==real and b.TB==active and b.TBSaved==saved and real.superfighter and not b.BZPocketLink)
+        check(b:Health()==1832 and b:HasGodMode() and b:GetRunSpeed()==1200 and b.TB.cooldown==deadline)
         b.TB,b.TBSaved,b.TBAT,b.TBForceFake,b.TB_Flying=nil,nil,nil,nil,nil
-        b:SetMoveType(MOVETYPE_WALK);real.superfighter=nil
+        b:SetMoveType(MOVETYPE_WALK);real.superfighter=nil;b.god=false;b:SetHealth(100);b:SetMaxHealth(100)
     end
-    seedBot=nil;hg.Fake=original;THEBOYS=nil
+    hg.Fake=original;THEBOYS=nil
 end
+
 -- Bounded async search, below an elevated playspace, plus stale cache.
 D.ResetCache()
 local saved=a.pos
 a:SetPos(Vector(0,0,3200))
-x,y,s=enter(a,b);check(s.search.kind=='below' and s.center.z+D.heights[s.size]<a.pos.z)
+x,y,s=enter(a,b);check(s.search.kind=='below' and s.center.z+D.heights[s.size]<x.rag.pos.z)
 local old=s.center
 D.End(s,'admin');clear()
 x,y,s=enter(a,b);check(s.search.kind=='cache' and s.center:DistToSqr(old)==0)
@@ -799,11 +907,11 @@ hook.Run('PreCleanupMap');full=false;clear()
 -- A late second ACK cannot put both real players to sleep after the
 -- first client's camera has stopped responding.
 check(D.Start(a,b,true));scan(a);s=D.members[a].session
-recv('ready',a,s.id,true,false);advance(22)
-recv('ready',b,s.id,true,false);advance(1);check(not s.linked and not a.FakeRagdoll and not b.FakeRagdoll)
+recv('ack',a,s.id,true,false);advance(22)
+recv('ack',b,s.id,true,false);advance(1);check(not s.linked and not a.FakeRagdoll and not b.FakeRagdoll)
 D.Cleanup('admin_cleanup');clear()
 x,y,s=enter(a,b)
-a.organism.blood=1300;advance(2)
+x.real.blood=1300;advance(2)
 D.End(s,'admin');clear()
 check(a.organism.otrub and a.FakeRagdoll and a.organism.blood==1300,'natural coma')
 a.organism.blood=4900;advance(3);hg.FakeUp(a)
@@ -811,52 +919,46 @@ x,y,s=enter(a,b)
 local u,w,t=enter(c,d)
 check(t.size==1000 and t.center:DistToSqr(s.center)>0)
 check(hook.Run('PlayerCanHearPlayersVoice',b,c)==false)
-check(hit(x.bot,w.bot,300)==true and x.temporary.blood==5000)
-check(hook.Run('PlayerCanPickupWeapon',w.bot,x.bat)==false)
-check(hook.Run('PlayerCanPickupWeapon',c,y.bat)==false)
-check(hit(x.bot,w.bat,300)==true and x.temporary.blood==5000)
-check(hook.Run('PlayerCanPickupWeapon',x.bot,u.bat)==false)
+check(hit(a,w.bat,300)==true and a.organism.blood==5000)
+check(hook.Run('PlayerCanPickupWeapon',d,x.bat)==false)
 D.End(s,'admin');advance(5);check(u.link and D.sessions[t.id]==t)
 hook.Run('PreCleanupMap');clear()
-x,y,s=enter(a,b)
-x.bat.owner=nil;advance(1)
-check(s.phase=='returning' and not y.bot:HasWeapon('weapon_hands_sh'))
-check(hook.Run('PlayerCanPickupWeapon',c,x.bat)==false)
-clear();check(not IsValid(x.bat) and not IsValid(y.bat))
-x,y,s=enter(a,b)
-hook.Run('PlayerDisconnected',b);clear()
-x,y,s=enter(a,b)
-recv('ready',a,s.id-1,false);check(s.phase=='fight')
-recv('ready',a,s.id,false);clear();check(D.last:find('camera',1,true))
-x,y,s=enter(a,b)
-advance(52);clear();check(D.last:find('camera',1,true),'heartbeat timeout')
-x,y,s=enter(a,b)
-s.panels[1]:SetPos(vector_origin);clear();check(D.last:find('panel_',1,true))
-x,y,s=enter(a,b)
-hg.organism.list[x.bot]=nil;clear();check(D.last:find('temporary_physiology',1,true))
-x,y,s=enter(a,b)
-s.panels[2]:Remove();clear();check(D.last:find('panel_',1,true))
-x,y,s=enter(a,b)
-x.bot:SetPos(Vector(1,1,1));clear();check(D.last:find('escaped',1,true))
-x,y,s=enter(a,b)
-x.real.brain=.8;advance(1);clear()
-check(not a.alive and b.alive and D.last:find('real_death',1,true))
-x,y,s=enter(b,c)
-hit(y.rag,d,5000);clear()
-check(not c.alive and b.alive)
+x,y,s=enter(a,b);hook.Run('PlayerDisconnected',b);clear()
+x,y,s=enter(a,b);x.rag:Remove();clear()
+check(a.organism==x.real and a:Alive() and a:GetWeapon('weapon_bat')==prior and not a.BZPocketLink)
+x,y,s=enter(a,b);advance(52);clear();check(D.last:find('camera',1,true),'heartbeat timeout')
+x,y,s=enter(a,b);s.panels[1]:SetPos(vector_origin);clear();check(D.last:find('panel_',1,true))
+x,y,s=enter(a,b);hg.organism.list[a]=nil;clear();check(D.last:find('organism_changed',1,true))
+x,y,s=enter(a,b);s.panels[2]:Remove();clear();check(D.last:find('panel_',1,true))
+x,y,s=enter(a,b);a:SetPos(Vector(1,1,1));clear();check(D.last:find('escaped',1,true))
+x,y,s=enter(a,b);a.organism.brain=.8;clear()
+check(a.alive and not a.deaths and a.organism==x.real and D.last:find('temporary_death',1,true))
+hg.Fake(a)
+local wasDown=a.FakeRagdoll
+x,y,s=enter(a,b);hg.Fake(a);hg.FakeUp(a);advance(1)
+check(s.phase=='fight' and not a.FakeRagdoll)
+D.End(s,'admin');clear()
+check(a.FakeRagdoll==wasDown and wasDown.organism==outside);hg.FakeUp(a)
 for i=1,5 do
     x,y,s=enter(b,d)
-    if i%2==0 then x.bot:Kill() else hook.Run('ZB_EndRound') end
+    if i==2 then b:KillSilent() elseif i==4 then b:Kill() else hook.Run('ZB_EndRound') end
     clear()
+    check(not b.deaths and not d.deaths)
 end
+x,y,s=enter(a,c)
+hit(x.rag,d,5000);hg.BreakNeck(y.rag)
+check(y.real.spine3==1 and not y.real.alive and y.temporary.spine3==0)
+clear()
+check(a.deaths==1 and c.deaths==1 and not a:Alive() and not c:Alive())
+check(a.RagdollDeath==x.rag and c.RagdollDeath==y.rag)
 x,y,s=enter(b,d)
 local org=x.real
 org.o2={10};org.skull=0
 local injury={34}
 for i=1,1700 do
     if i%7==1 then
-        recv('ready',b,s.id,true,true,x.spawn)
-        recv('ready',d,s.id,true,true,y.spawn)
+        recv('ack',b,s.id,true,true,x.spawn)
+        recv('ack',d,s.id,true,true,y.spawn)
     end
     bleed(org,injury,.11)
     if org.blood<100 then
@@ -865,7 +967,7 @@ for i=1,1700 do
     end
     advance(1)
     if not b.alive then break end
-    assert(s.phase=='fight' and b.organism.otrub and x.temporary.blood==5000)
+    assert((s.phase=='fight' or s.phase=='returning') and x.real.otrub and x.temporary.blood==5000)
 end
 check(not b.alive and org.blood<100 and org.brain>=.7 and d.alive,'blood loss + simulated hypoxia')
 clear()
