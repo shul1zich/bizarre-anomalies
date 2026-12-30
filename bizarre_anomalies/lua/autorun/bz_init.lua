@@ -24,6 +24,9 @@ if SERVER then
     AddCSLuaFile('bizarre/dimension/sh_config.lua')
     AddCSLuaFile('bizarre/dimension/cl_view.lua')
     AddCSLuaFile('bizarre/dimension/cl_room.lua')
+    AddCSLuaFile('bizarre/dimension/sh_gamble.lua')
+    AddCSLuaFile('bizarre/dimension/cl_gamble_scene.lua')
+    AddCSLuaFile('bizarre/dimension/cl_gamble.lua')
     AddCSLuaFile('bizarre/sh_axis.lua')
     AddCSLuaFile('bizarre/axis/sh_geometry.lua')
     AddCSLuaFile('bizarre/axis/sh_motion.lua')
@@ -87,6 +90,7 @@ if SERVER then
 end
 include('bizarre/sh_config.lua')
 include('bizarre/dimension/sh_config.lua')
+include('bizarre/dimension/sh_gamble.lua')
 -- Register the physical room before any Z-City-dependent gameplay modules.
 if SERVER then include('bizarre/dimension/sv_room.lua') else include('bizarre/dimension/cl_room.lua') end
 if SERVER then include('bizarre/locale/sv_messages.lua') else include('bizarre/locale/cl_main.lua') end
@@ -110,6 +114,7 @@ if SERVER then
             if asset:match('%.png$') or asset:match('%.wav$') then resource.AddFile(root..asset) end
         end
     end
+    resource.AddFile('sound/bizarre_anomalies/dimension/aftershot.wav')
     resource.AddFile(BZ.Schultz.C.grantSound)
     resource.AddFile(BZ.Schultz.C.cycleSound)
     resource.AddFile('sound/'..BZ.Schultz.C.triggerSound)
@@ -181,5 +186,7 @@ else
     include('bizarre/cl_neural_trials.lua')
     include('bizarre/cl_puppet.lua')
     include('bizarre/cl_admin.lua')
+    include('bizarre/dimension/cl_gamble_scene.lua')
+    include('bizarre/dimension/cl_gamble.lua')
     include('bizarre/dimension/cl_view.lua')
 end

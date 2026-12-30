@@ -65,7 +65,14 @@ function D.PanelReady(s,e)
     e:SetCustomCollisionCheck(true)
     e:CollisionRulesChanged()
     e:DrawShadow(false)
-    for p in pairs(s.private[e].hidden) do
+    D.RefreshPrivacy(s,e)
+end
+-- Spawn and owner changes can rebuild an entity's transmit state. Only
+-- reapply exclusions this room owns, never unhide a third party's entities.
+function D.RefreshPrivacy(s,e)
+    local x=s.private[e]
+    if not x then return end
+    for p in pairs(x.hidden) do
         if valid(p) then e:SetPreventTransmit(p,true) end
     end
 end

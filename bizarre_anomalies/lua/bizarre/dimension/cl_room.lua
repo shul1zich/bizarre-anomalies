@@ -41,6 +41,7 @@ local function quad(t,p,x,y,n,w,h,a,b,c,d,u,v)
     t[i+6]=vertex(r,n,u,v+h,d or a)
 end
 local function build(s)
+    if D.Scene and s.id then return D.Scene.Build(s,quad,surfaceMaterial) end
     palette()
     local solid,wall,floor={},{},{}
     local size,center=s.size,s.center
@@ -115,6 +116,7 @@ local function build(s)
 end
 function D.FreeRoom(s)
     if not s or not s.meshes then return end
+    if s.scene then D.Scene.Free(s) end
     for _,mesh in ipairs(s.meshes) do mesh:Destroy() end
     s.meshes=nil
     -- Don't let a light survive a fast return or a map cleanup.
@@ -138,6 +140,7 @@ function D.BuildRoom(s)
 end
 function D.DrawRoom(s)
     if not s.meshes or not D.Inside(s,EyePos(),12) then return false end
+    if s.scene then D.Scene.Draw(s);return true end
     for i,mesh in ipairs(s.meshes) do
         render.SetMaterial(materials[i])
         mesh:Draw()
@@ -146,6 +149,7 @@ function D.DrawRoom(s)
 end
 function D.LightRoom(s)
     if not s.meshes or not D.Inside(s,EyePos(),12) then return end
+    if s.scene then D.Scene.Light(s);return end
     for i,pos in ipairs(s.lights) do
         local light=DynamicLight(32590+i)
         if light then

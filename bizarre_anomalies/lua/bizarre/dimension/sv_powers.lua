@@ -3,7 +3,7 @@ local D=BZ.Dimension
 -- BZR removal/reissue, or Org Clear on a participant's real organism.
 local keys={'TB','TBSaved','TBRevive','TBAT','TBNoAmp','TBBlastT','TBSnap','IsRadiatedSoldier',
     'JumpPowerMul','move','CurrentSpeed','SpeedGainMul','InertiaBlend','lastFake','fakecd',
-    'HitBones','AddForceRag','ActiveWeapon','bleeding','bleed','willsuicide'}
+    'HitBones','AddForceRag','ActiveWeapon','bleeding','bleed','willsuicide','suiciding','startsuicide','DrumCD','posture'}
 local network={
     String={'Ability','Drug'}, Int={'Tier','Mode'},
     Bool={'Invisible','Shrunk','Virus','Broken','Radiated'},

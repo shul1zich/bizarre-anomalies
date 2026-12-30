@@ -53,7 +53,7 @@ function D.ParkGear(m)
         if w.RemoveFake then w:RemoveFake() end
         if bound(w) then
             -- CalculateWeight iterates all weapons, including a locked
-            -- anomaly SWEP. Keep both duelists at bat + hands weight.
+            -- anomaly SWEP. Keep the weight of the trial loadout only.
             g.keep[w]={weight=w.weight}
             if k~=D.hands then w.weight=0 end
         else
@@ -98,7 +98,7 @@ end
 function D.Disarm(m)
     local p=m.p
     m.issuing=nil
-    -- Drop before removing so a looted/returned bat of the same class
+    -- Drop before removing so a returned weapon of the same class
     -- cannot be stripped by a deferred class-wide StripWeapon.
     local function remove(w)
         if not valid(w) then return end

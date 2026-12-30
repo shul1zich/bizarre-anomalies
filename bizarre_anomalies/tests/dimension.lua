@@ -30,7 +30,11 @@ function V:Dot(b) return self.x*b.x+self.y*b.y+self.z*b.z end
 function V:LengthSqr() return self:Dot(self) end
 function V:DistToSqr(b) return (self-b):LengthSqr() end
 function V:GetNormalized() return self*(1/math.max(.001,math.sqrt(self:LengthSqr()))) end
-function Angle(p,y,r) return {p=p,y=y,r=r,p,y,r} end
+local function forward(a)
+    local p,y=math.rad(a.p),math.rad(a.y)
+    return Vector(math.cos(y)*math.cos(p),math.sin(y)*math.cos(p),-math.sin(p))
+end
+function Angle(p,y,r) return {p=p,y=y,r=r,p,y,r,Forward=forward} end
 vector_origin=Vector();vector_up=Vector(0,0,1)
 local hooks,timers,commands,readers,inbox,packets={},{},{},{},{},{}
 hook={GetTable=function() return hooks end,Add=function(k,n,f) hooks[k]=hooks[k] or {}; hooks[k][n]=f end,
@@ -453,7 +457,10 @@ do
 end
 hg,player.CreateNextBot,BZ.Damage=hgBackup,bots,damage
 D.ResetCache()
+include('bizarre/dimension/sh_gamble.lua')
 include('bizarre/dimension/sv_session.lua')
+local roulette=D.Trial
+include('bizarre/dimension/sv_bat.lua')
 local function hit(e,attacker,n)
     local dmg={n=n,GetAttacker=function() return attacker end,GetInflictor=function() return attacker end,
         SetDamageForce=noop,SetDamage=function(d,num) d.n=num end,IsDamageType=no}
@@ -648,9 +655,11 @@ local function enter(p,q)
     recv('ack',p,s.id,4);advance(1);check(not x.detached,'missing other blackout')
     recv('ack',q,s.id,4);advance(1)
     check(s.phase=='entering' and x.link,'exchange after both blackouts')
+    if D.Trial==roulette then advance(33) end
     recv('ack',p,s.id,1);advance(9);check(s.phase=='entering','both must see room')
     recv('ack',q,s.id,1);advance(1)
     check(s.phase=='fight' and x.link and y.link,s.phase..' '..tostring(s.reason))
+    if D.Trial==roulette then return x,y,s end
     check(p:GetPos():DistToSqr(q:GetPos())==math.min(500,s.size-128)^2)
     check(x.bat~=y.bat and player.GetCount()==s.before and s.before==s.during and created==0)
     for _,m in ipairs(s.pair) do
@@ -664,6 +673,245 @@ local function enter(p,q)
         check(m.real.wounds~=m.temporary.wounds and m.real.stamina~=m.temporary.stamina)
     end
     return x,y,s
+end
+-- Exercise the shipped mode before the legacy bat regression fixture.
+do
+    local R=D.RR
+    local bat=D.Trial
+    D.Trial=roulette
+    local create=ents.Create
+    local instances,damage=0,0
+    E.SetNWVector=E.SetNWEntity
+    E.DrawShadow=noop
+    function E:SetClip1(n) self.clip=n end
+    function E:Clip1() return self.clip end
+    function E:AddSolidFlags() self.locked=true end
+    function E:RemoveSolidFlags() self.locked=false end
+    FSOLID_NOT_SOLID,DMG_BULLET=4,2
+    net.WriteFloat=write
+    SWEP={Primary={}}
+    dofile('lua/weapons/weapon_bz_gamble/shared.lua')
+    local model=SWEP
+    function ents.Create(k)
+        if k~=R.weapon then return create(k) end
+        instances=instances+1
+        local w=ent(k)
+        for f,v in pairs(model) do w[f]=v end
+        w.Spawn,w.Activate=w.InitializePost,noop
+        return w
+    end
+    local stored=weapons.GetStored
+    local native={}
+    local unload
+    if z then
+        local f=assert(io.open(z..'/lua/weapons/weapon_revolver2.lua'))
+        local body=assert(f:read('*a'):match('(function SWEP:ShiftDrum.-)\nfunction SWEP:Step'))
+        f:close()
+        assert(load(body,'MR96','t',setmetatable({SWEP=native},{__index=_G})))()
+        f=assert(io.open(z..'/lua/weapons/homigrad_base/sh_options.lua'))
+        local src=assert(f:read('*a'):match('(net%.Receive%("unload_ammo", function%(len, ply%).-\n\tend%))'))
+        f:close()
+        local receiver={Receive=function(_,fn) unload=fn end,ReadEntity=function() return a.weapon end}
+        E.GetNWFloat=function(_,k,def) return def end
+        assert(load(src,'HG unload','t',setmetatable({net=receiver,ishgweapon=function() return true end},{__index=_G})))()
+    else
+        function native:ShiftDrum(n)
+            local d=table.Copy(self.Drum)
+            for i=1,6 do self.Drum[i]=d[(i+n-1)%6+1] end
+            self:SetNWInt('drumroll',self:GetNWInt('drumroll')+n)
+        end
+    end
+    function weapons.GetStored(k) if k==R.base then return native end;return stored(k) end
+    function DamageInfo()
+        return {SetDamageType=noop,SetDamageForce=noop,SetDamagePosition=noop,
+            SetDamage=function(t,v) t.damage=v end,
+            SetAttacker=function(t,v) t.attacker=v end,GetAttacker=function(t) return t.attacker end,
+            SetInflictor=function(t,v) t.inflictor=v end,GetInflictor=function(t) return t.inflictor end}
+    end
+    local victim
+    function E:TakeDamageInfo(dmg)
+        local block,allowed=D.Barrier(self,dmg)
+        check(not block and allowed and dmg.damage==120 and self==victim)
+        damage=damage+1
+        self:Kill()
+    end
+    local rng=math.random
+    for i=1,6 do
+        math.random=function(n) assert(n==6);return i end
+        local drum=roulette.Cylinder()
+        for j=1,i do check(drum:Pull()==(i==j)) end
+        check(not pcall(drum.Pull,drum))
+        for j=1,6 do
+            local d=roulette.Cylinder()
+            math.random=function() return j end
+            d:Spin()
+            check(d.index==j-1 and d:Pull()==(i==j))
+            math.random=function() return i end
+        end
+    end
+    math.random=rng
+    local old=a:Give('weapon_revolver2')
+    old:SetClip1(3);a:SelectWeapon(old.class)
+    local function confirm(s,n)
+        recv('ack',a,s.id,1)
+        recv('ack',b,s.id,1)
+        advance(n)
+    end
+    local function ready()
+        local count=instances
+        local first,second,room=enter(a,b)
+        local game=room.game
+        check(game.state==R.table and game.owner==1 and not game.holder)
+        check(game.gun.locked and game.gun.hidden[c] and not game.gun.hidden[a])
+        check(room.size==384 and math.abs((a.pos-b.pos).x)==110 and instances==count+1)
+        check(a:GetMoveType()==MOVETYPE_NONE and b:GetMoveType()==MOVETYPE_NONE)
+        check(a.fakecd==math.huge and hook.Run('PlayerCanPickupWeapon',c,game.gun)==false)
+        check(hook.Run('PlayerCanHearPlayersVoice',a,b)==true and hook.Run('PlayerCanHearPlayersVoice',a,c)==false)
+        local cmd={ClearMovement=noop,SetImpulse=noop,ClearButtons=function(self) self.cleared=true end,
+            GetViewAngles=function() return Angle(78,170,41) end,SetViewAngles=function(self,v) self.view=v end}
+        hook.Run('StartCommand',a,cmd)
+        check(cmd.cleared and cmd.view.p==45 and cmd.view.y==69 and cmd.view.r==0)
+        confirm(room,15)
+        local gun=game.gun
+        check(game.state==R.ready and game.holder==first and a.weapon==gun and b.weapon==second.hands)
+        if unload then unload(0,a) end
+        check(not gun:CanUse() and not gun:InsertAmmo(6) and not gun:ShiftDrum(1))
+        check(not gun.Drum and not gun.nwdrum and not gun:Unload() and not gun:Reload() and not gun:Shoot() and gun:Clip1()==1)
+        check(hook.Run('PlayerSwitchWeapon',a,gun,first.hands)==true)
+        check(hit(b,a,999)==true and hit(b,c,999)==true and b.organism.blood==5000)
+        check(player.GetCount()==room.before and room.before==room.during and created==0)
+        a:SetEyeAngles(Angle(0,0,0));b:SetEyeAngles(Angle(0,180,0))
+        return room,game,gun
+    end
+    local function live(target,action)
+        local s,g,w=ready()
+        local before=damage
+        victim=target
+        g.cylinder.Drum={1,0,0,0,0,0}
+        recv('play',a,s.id,g.seq,action)
+        confirm(s,9)
+        check(s.phase=='returning' and damage==before+1 and w:Clip1()==0 and g.cylinder.spent)
+        check(s.reason=='temporary_death' and a:Alive() and b:Alive())
+        clear()
+        check(not IsValid(w) and a.weapon==old and old:Clip1()==3 and (a.fakecd or 0)<CurTime() and a:GetMoveType()==MOVETYPE_WALK)
+        check(a.organism==s.pair[1].real and b.organism==s.pair[2].real and not a.deaths and not b.deaths)
+    end
+    local s,g,w=ready()
+    local seq=g.seq
+    recv('play',b,s.id,seq,R.inward)
+    recv('play',c,s.id,seq,R.shot)
+    recv('play',a,s.id-1,seq,R.shot)
+    check(g.seq==seq)
+    recv('play',a,s.id,seq,R.turn)
+    recv('play',a,s.id,seq,R.inward)
+    recv('play',a,s.id,g.seq,R.shot)
+    check(g.state==R.spin and g.used)
+    confirm(s,11)
+    check(g.state==R.ready and g.holder.p==a)
+    recv('play',a,s.id,g.seq,R.turn)
+    recv('play',a,s.id,seq,R.shot)
+    check(g.state==R.ready and g.used)
+    g.cylinder.Drum={0,0,1,0,0,0}
+    recv('play',a,s.id,g.seq,R.inward)
+    confirm(s,14)
+    check(g.state==R.ready and g.owner==1 and g.cylinder.Drum[2]==1 and g.used)
+    a:SetEyeAngles(Angle(0,66,0))
+    recv('play',a,s.id,g.seq,R.shot)
+    check(g.state==R.ready and g.cylinder.Drum[2]==1)
+    a:SetEyeAngles(Angle(0,0,0))
+    los=c
+    recv('play',a,s.id,g.seq,R.shot)
+    los=nil
+    check(g.state==R.ready and g.cylinder.Drum[2]==1)
+    seq=g.seq
+    recv('play',a,s.id,seq,R.shot)
+    confirm(s,13)
+    check(g.state==R.pass and not g.holder and not IsValid(w.owner) and w.locked)
+    recv('play',b,s.id,g.seq,R.shot)
+    check(g.state==R.pass and w:Clip1()==1)
+    confirm(s,17)
+    check(g.state==R.ready and g.owner==2 and not g.used and g.holder.p==b and b.weapon==w)
+    check(w.owner==b and not a:HasWeapon(R.weapon) and g.cylinder.Drum[1]==1 and not w.nwdrum)
+    recv('play',a,s.id,seq,R.shot)
+    victim=a
+    recv('play',b,s.id,g.seq,R.shot)
+    confirm(s,4)
+    check(s.reason=='temporary_death' and damage==1 and g.cylinder.spent)
+    clear()
+    check(not IsValid(w) and old:Clip1()==3 and a.weapon==old and not b:HasWeapon(R.weapon))
+    live(a,R.inward)
+    live(b,R.shot)
+    s,g,w=ready()
+    g.cylinder.Drum={0,1,0,0,0,0}
+    recv('play',a,s.id,g.seq,R.shot)
+    confirm(s,13)
+    check(not w.owner)
+    hook.Run('PlayerDisconnected',b)
+    clear()
+    check(not w.valid and damage==3 and old:Clip1()==3)
+    s,g,w=ready()
+    recv('play',a,s.id,g.seq,R.inward)
+    w:Remove()
+    clear()
+    check(damage==3 and a.weapon==old and not a.BZPocketLink)
+    s,g,w=ready()
+    recv('play',a,s.id,g.seq,R.turn)
+    hook.Run('ZB_EndRound')
+    clear()
+    check(not w.valid and old:Clip1()==3)
+    -- Round resets leave the original ragdolls to the gamemode. Simulate the following native getup.
+    for _,p in ipairs({a,b}) do if IsValid(p.FakeRagdoll) then hg.FakeUp(p) end end
+    local power={ability='homelander'}
+    b.TB=power;b.organism.superfighter=true;b.PlayerClassName='vihorkov'
+    s,g,w=ready()
+    check(not b.TB and not b.organism.superfighter and b.PlayerClassName=='none' and b.BZPocketLink)
+    D.End(s,'admin');clear()
+    check(b.TB==power and b.organism.superfighter and b.PlayerClassName=='vihorkov')
+    b.TB=nil;b.organism.superfighter=nil;b.PlayerClassName=nil
+
+    -- Two rooms must never share a gun, accept a foreign turn or
+    -- tear each other down. Keep both camera heartbeats current.
+    s,g,w=ready()
+    confirm(s,1)
+    check(D.Start(c,d,true))
+    scan(c)
+    local second=D.members[c].session
+    recv('ack',c,second.id,0);recv('ack',d,second.id,0)
+    confirm(s,10)
+    recv('ack',c,second.id,4);recv('ack',d,second.id,4)
+    confirm(s,35)
+    recv('ack',c,second.id,1);recv('ack',d,second.id,1)
+    confirm(s,16)
+    check(s.phase=='fight' and second.phase=='fight' and second.game.state==R.ready)
+    check(second.game.gun~=w and second.game.cylinder~=g.cylinder and second.game.gun.hidden[a])
+    recv('play',c,s.id,g.seq,R.inward)
+    check(second.game.state==R.ready and g.state==R.ready)
+    D.End(second,'admin');confirm(s,15)
+    check(s.phase=='fight' and w.valid and not D.members[c] and not D.members[d])
+    D.End(s,'admin');clear()
+
+    -- A real death while the trigger is being pulled wins over that action.
+    local outer=patient(false,'outside',Vector(415,0,0))
+    local first,other,match=enter(a,outer)
+    recv('ack',a,match.id,1);advance(15)
+    local weapon=match.game.gun
+    match.game.cylinder.Drum={1,0,0,0,0,0}
+    recv('play',a,match.id,match.game.seq,R.inward)
+    check(match.game.state==R.self)
+    other.real.alive=false
+    advance(18)
+    check(outer.deaths==1 and not outer.alive and a.alive and not a.deaths and damage==3)
+    check(match.reason=='real_death' and not weapon.valid and not D.members[a])
+    hg.organism.list[outer]=nil;outer:Remove();table.remove(humans)
+    clear()
+    for _,packet in ipairs(packets) do
+        if packet[1]=='bz_pd_turn' then
+            check(#packet==8 and #packet.to==2 and type(packet[6])=='boolean' and type(packet[7])=='boolean')
+        end
+    end
+    old:Remove()
+    D.Trial=bat;ents.Create=create;weapons.GetStored=stored
+    D.ResetCache()
 end
 local v=ent('world')
 local function admin(k,p,...)

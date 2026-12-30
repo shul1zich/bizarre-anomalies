@@ -10,6 +10,11 @@ function D.Barrier(e,d)
     local a=d:GetAttacker()
     local source=room(a) or room(d:GetInflictor())
     if not source and not target then return end
+    if target and D.Trial.AllowDamage then
+        if target==source and target.phase=='fight' and D.Trial.AllowDamage(target,e,d) then return nil,true end
+        d:SetDamage(0);d:SetDamageForce(vector_origin)
+        return true
+    end
     if source and source==target and source.phase=='fight' then return nil,true end
     if target and target.phase=='fight' and not source and valid(a) and a:IsWorld()
         and d:IsDamageType(bit.bor(DMG_FALL,DMG_CRUSH)) then return nil,true end
@@ -64,7 +69,7 @@ end
 local function blockPickup(p,e)
     local m=D.actors[p]
     if m then
-        if m.issuing~=e:GetClass() or e.BZPocket then return false end
+        if m.issuing~=e:GetClass() or e.BZPocket and m.receiving~=e then return false end
     elseif e.BZPocket or room(e) then return false end
 end
 local function noUse(p,e)
@@ -74,7 +79,7 @@ local function equip(w,p)
     local m=D.actors[p]
     if not m or m.gear and m.gear.keep[w] then return end
     D.Mark(m.session,w)
-    if not m.issuing and m.bat and w~=m.bat and w~=m.hands then
+    if not m.issuing and w~=m.hands and not (m.issued and m.issued[w]) then
         m.extra=m.extra or {}
         m.extra[w]=true
     end
@@ -145,7 +150,7 @@ function D.BindBoundary(add)
     add('CanPlayerSuicide',function(p) if D.actors[p] then return false end end)
     add('PlayerCanLegAttack',function(p)
         local m=D.actors[p]
-        if m and m.session.phase~='fight' then return false end
+        if m and (D.Trial.locked or m.session.phase~='fight') then return false end
     end)
 end
 function D.FreeBoundary()

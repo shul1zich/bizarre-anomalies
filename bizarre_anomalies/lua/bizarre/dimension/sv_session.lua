@@ -6,7 +6,7 @@ for _,v in ipairs({'live','ack','sfx'}) do util.AddNetworkString('bz_pd_'..v) en
 if not D.RoomAccess then include('bizarre/dimension/sv_room.lua') end
 include('bizarre/dimension/sv_bodies.lua')
 include('bizarre/dimension/sv_gear.lua')
-include('bizarre/dimension/sv_bat.lua')
+include('bizarre/dimension/sv_roulette.lua')
 include('bizarre/dimension/sv_powers.lua')
 include('bizarre/dimension/sv_boundary.lua')
 local valid=IsValid
@@ -35,6 +35,7 @@ local function send(m,stage)
         net.WriteVector(s.center)
         net.WriteUInt(s.size,12)
         net.WriteUInt((s.pair[1]==m and s.pair[2] or s.pair[1]).uid,32)
+        net.WriteBool(m==s.pair[2])
     end
     net.Send(m.p)
 end
@@ -66,6 +67,7 @@ local function dispose(s,cleanup)
     if s.disposing then return end
     s.disposing=true
     s.phase='closed'
+    if D.Trial.Finish then D.Protect(D.Trial.Finish,s) end
     -- Decide both outcomes before returning either player. Native death
     -- hooks can run synchronously inside Return.
     for _,m in ipairs(s.pair) do
@@ -167,6 +169,10 @@ local function check(s,t)
         for _,m in ipairs(s.pair) do send(m,0) end
         return
     end
+    if s.phase=='fight' and D.Trial.Tick then
+        D.Trial.Tick(s,t)
+        if s.phase~='fight' then return end
+    end
     if t<(s.nextCheck or 0) then return end
     s.nextCheck=t+.1
     for i,e in ipairs(s.panels) do
@@ -199,14 +205,15 @@ local function check(s,t)
         if not D.Separate(a,b) or a.blood~=b.blood or a.stamina[1]~=b.stamina[1] then
             error('unequal or shared duel physiology')
         end
+        if D.Trial.Prepare then D.Trial.Prepare(s) end
         s.during=player.GetCount()
-        s.phase='entering';s.stage=s.phase;s.enterAt=t+D.holdTime+D.openTime
+        s.phase='entering';s.stage=s.phase;s.enterAt=t+D.holdTime+(D.Trial.opening or D.openTime)
         for _,m in ipairs(s.pair) do send(m,1) end
         D.Log(s,'native bodies linked, players '..s.before..' -> '..s.during)
         return
     end
     for _,m in ipairs(s.pair) do
-        if t-m.ready>5 then return D.End(s,'camera') end
+        if t-m.ready>(s.phase=='entering' and 5+(D.Trial.opening or 0) or 5) then return D.End(s,'camera') end
         local why=D.CheckBody(m,t)
         if why then return D.End(s,why) end
     end
@@ -216,6 +223,7 @@ local function check(s,t)
             if not D.Trial.Equipped(m) then return failure(s,'pd.actor') end
         end
         s.phase='fight';s.stage=s.phase;D.Log(s,'fight')
+        if D.Trial.Begin then D.Trial.Begin(s) end
     end
 end
 local function tick()
@@ -236,10 +244,11 @@ local function attach()
     installed=true
     D.AttachPhysiology()
     D.BindBoundary(add)
-    -- No command proxy. Keep native StartCommand, movement and weapon
-    -- prediction intact except during the two short ownership transitions.
+    -- Keep native input for real bodies. Each trial owns its temporary
+    -- carrier's movement policy and never proxies input to another client.
     add('StartCommand',function(p,cmd)
         local m=D.members[p]
+        if m and m.link and D.Trial.Command then return D.Trial.Command(m,cmd) end
         if m and (m.parking or m.session.phase=='closing') and m.session.phase~='fight' then
             cmd:ClearButtons();cmd:ClearMovement();cmd:SetImpulse(0)
         end
@@ -281,7 +290,7 @@ function D.Start(a,b,force,admin)
     end
     if not h.list or not h.Add or not h.Clear or not h.Remove then return reject('pd.native','missing organism API') end
     if not hg.RenewInv or not hg.ragdollFake or not hg.Fake or not hg.FakeUp then return reject('pd.native','missing inventory/fake API') end
-    if not D.Trial.Ready() then return reject('pd.native','missing bat/hands') end
+    if not D.Trial.Ready() then return reject('pd.native','missing trial weapon, revolver base or hands') end
     if D.testRoom then return reject('pd.busy','run bz_dimension_room_remove first') end
     if a==b or OverrideSpawn then return reject('pd.busy','same player or technical spawn') end
     if BZ.Suppressed(a) then return reject('pd.busy','owner suppressed') end

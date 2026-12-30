@@ -2,7 +2,7 @@
 -- Never attach another view entity or synthesize commands for a third body.
 local D=BZ.Dimension
 local id='BZ.Pocket'
-local s,lens
+local s,lens,focus
 local hidden={}
 local function muted(p)
     if not IsValid(p) or not p:IsPlayer() or p==LocalPlayer() then return false end
@@ -44,6 +44,7 @@ net.Receive('bz_pd_occlude',function()
     filters()
 end)
 local function reset()
+    if D.Trial then D.Trial.Exit() end
     D.view=nil
     filters()
     D.FreeRoom(s)
@@ -58,7 +59,7 @@ local function cleanup()
 end
 D.Cleanup=cleanup
 concommand.Add('bz_dimension_fake',function()
-    if D.view and s.stage==1 and s.visible then RunConsoleCommand('fake') end
+    if D.view and s.stage==1 and s.visible and not (D.Trial and D.Trial.locked) then RunConsoleCommand('fake') end
 end)
 local function ack()
     net.Start('bz_pd_ack')
@@ -96,7 +97,7 @@ local function opacity(t)
         if not roomReady(t) then return 1 end
     elseif t-s.start<1 and D.Inside(s,EyePos(),12) then return 1 end
     s.open=s.open or t+D.holdTime
-    return 1-smooth((t-s.open)/D.openTime)
+    return 1-smooth((t-s.open)/(s.stage==1 and D.RR and D.RR.wake or D.openTime))
 end
 local function fade()
     local t=RealTime()
@@ -123,6 +124,17 @@ local function distort()
     if s.stage==0 or s.visible or s.dark then return end
     local a=opacity(RealTime())
     if a<=0 or a>=1 then return end
+    if s.stage==1 and D.RR and a>.2 then
+        focus=focus or Material('pp/blurscreen')
+        focus:SetFloat('$blur',4*(a-.2))
+        focus:Recompute()
+        render.UpdateScreenEffectTexture()
+        cam.Start2D()
+        surface.SetMaterial(focus)
+        surface.SetDrawColor(255,255,255,255)
+        surface.DrawTexturedRect(0,0,ScrW(),ScrH())
+        cam.End2D()
+    end
     if not lens then
         lens=CreateMaterial('bz_pd_transfer','UnlitGeneric',{
             ['$basetexture']='_rt_FullFrameFB',['$ignorez']='1',['$translucent']='0'
@@ -156,6 +168,7 @@ end
 local function close(stage)
     local t=RealTime()
     s.from=opacity(t)
+    if stage==2 and D.Trial then D.Trial.Close() end
     s.stage,s.start,s.nextAck=stage,t,nil
     s.visible,s.open,s.dark=nil,nil,nil
     -- Finite envelope only. Do not write volume/DSP or undo native death audio.
@@ -169,7 +182,7 @@ net.Receive('bz_pd_live',function()
         reset()
         local center,size,other=net.ReadVector(),net.ReadUInt(12),net.ReadUInt(32)
         if not D.heights[size] then return end
-        s={id=n,stage=0,center=center,size=size,other=other,start=RealTime()}
+        s={id=n,stage=0,center=center,size=size,other=other,yaw=net.ReadBool() and 180 or 0,start=RealTime()}
         if not D.BuildRoom(s) then reset();return end
         hook.Add('Think',id,think)
         hook.Add('PostDrawOpaqueRenderables',id,drawRoom)
@@ -182,11 +195,13 @@ net.Receive('bz_pd_live',function()
         elseif stage==1 and s.stage==4 then
             s.stage,s.dark,s.start,s.nextAck=1,nil,RealTime(),nil
             D.view=true
+            if D.Trial then D.Trial.Enter(s) end
             filters()
         elseif stage==2 and s.stage~=0 and s.stage~=3 and s.stage~=2 then
             close(2)
         elseif stage==3 then
             if s.stage==0 then reset();return end
+            if D.Trial then D.Trial.Exit() end
             D.view=nil
             filters()
             s.stage,s.start,s.open,s.dark,s.nextAck=3,RealTime(),nil,nil,nil
