@@ -11,6 +11,30 @@ local network={
 }
 local props={'Health','MaxHealth','Armor','WalkSpeed','RunSpeed','SlowWalkSpeed','JumpPower',
     'CrouchedWalkSpeed','LaggedMovementValue','ModelScale','Gravity','ViewOffset','ViewOffsetDucked'}
+-- A class Off/On can replace the live appearance or edit it in place.
+-- Keep it separate from the temporary rag, without touching saved profiles
+-- or copying any bone manipulations from a wounded temporary body.
+local function appearance(p)
+    local x={model=p:GetModel(),skin=p:GetSkin(),tint=p:GetColor(),
+        playerColor=p:GetPlayerColor(),material=p:GetMaterial(),groups={},materials={},
+        original=p.CurAppearance}
+    for i=0,p:GetNumBodyGroups()-1 do x.groups[i]=p:GetBodygroup(i) end
+    for i=0,math.min(31,#p:GetMaterials()-1) do x.materials[i]=p:GetSubMaterial(i) or '' end
+    return x
+end
+local function dress(p,x)
+    if not x then return end
+    p.CurAppearance=x.original
+    if x.model and x.model~=p:GetModel() then p:SetModel(x.model) end
+    if x.skin~=p:GetSkin() then p:SetSkin(x.skin) end
+    for i,v in pairs(x.groups) do if v~=p:GetBodygroup(i) then p:SetBodygroup(i,v) end end
+    for i,v in pairs(x.materials) do
+        if v~=(p:GetSubMaterial(i) or '') then p:SetSubMaterial(i,v) end
+    end
+    if p:GetMaterial()~=x.material then p:SetMaterial(x.material) end
+    p:SetColor(x.tint)
+    p:SetPlayerColor(x.playerColor)
+end
 function D.Remember(m)
     local p=m.p
     m.original=p:EyeAngles()
@@ -22,6 +46,7 @@ function D.Remember(m)
         speed=p:GetNWInt('SpeedGainClassMul',1),invisible=p:GetNoDraw(),frozen=p:IsFrozen(),
         hull={p:GetHull()},duck={p:GetHullDuck()},levitating=p:GetNWBool('OOSD_Levitating',false)}
     for _,k in ipairs(props) do x[k]=p['Get'..k] and p['Get'..k](p) or nil end
+    x.look=appearance(p)
     x.Health=p:Health()
     x.Armor=p:Armor()
     for _,k in ipairs(keys) do x.fields[k]=p[k] end
@@ -48,6 +73,7 @@ end
 function D.Suspend(m)
     local p,x=m.p,m.saved
     m.suspended=true
+    if x.look.original then p.CurAppearance=table.Copy(x.look.original) end
     if BZ.Axis and BZ.Axis.Suppress then BZ.Axis.Suppress(p,'pocket dimension') end
     local S,R=BZ.Schultz,BZ.Revenant
     local first=S and S.owners[p]
@@ -125,6 +151,7 @@ function D.RestorePowers(m,dead)
     for _,k in ipairs(props) do
         if x[k]~=nil then p['Set'..k](p,x[k]) end
     end
+    D.Protect(dress,p,x.look)
     p:SetHull(unpack(x.hull));p:SetHullDuck(unpack(x.duck))
     p:SetNoDraw(x.invisible)
     p:Freeze(x.frozen)

@@ -11,7 +11,7 @@ CurTime=RealTime
 function RealFrameTime() return 1/60 end
 function ScrW() return 1920 end
 function ScrH() return 1080 end
-function Color(...) return {...} end
+function Color(r,g,b,a) return {r,g,b,a or 255} end
 function DynamicLight() return {} end
 function IsValid(e) return e~=nil end
 function ErrorNoHalt(e) error(e) end
@@ -54,56 +54,154 @@ local function recv(k,...) inbox={...};readers['bz_pd_'..k]() end
 local lp={Alive=yes,IsTyping=no,SetDSP=noop,ConCommand=noop}
 function LocalPlayer() return lp end
 function lp:EntIndex() return 3 end
-local boxes,alpha,plays=0,0,0
-render={SetColorMaterial=noop,DrawBox=function() boxes=boxes+1 end}
-surface={SetDrawColor=function(_,_,_,n) alpha=n end,DrawRect=noop}
+local draws,alpha,plays,wires=0,0,0,0
+local allocated,verts,filters,fades,lights=0,0,{},0,{}
+local where=Vector(600,0,20)
+function EyePos() return where end
+function DynamicLight(i) lights[i]=lights[i] or {};return lights[i] end
+function Material(path)
+    if path=='concrete/concretewall001a' then
+        return {IsError=no,GetTexture=function() return {IsError=no,GetName=function() return 'concrete' end} end}
+    end
+    return {IsError=yes}
+end
+function CreateMaterial(k,shader,f)
+    if k:find('slab',1,true) then
+        if k:find('cast') or k:find('screed') then check(f['$basetexture']=='concrete')
+        else check(f['$basetexture']=='vgui/white') end
+        check(f['$translucent']=='0' and f['$ignorez']=='0' and f['$nocull']=='1' and f['$vertexcolor']=='1')
+    end
+    return {name=k}
+end
+function Mesh()
+    allocated=allocated+1
+    return {
+        BuildFromTriangles=function(self,t)
+            assert(#t>0 and #t%6==0)
+            for _,e in ipairs(t) do
+                local n=e.normal
+                assert(n.x^2+n.y^2+n.z^2==1 and e.color[4]==255 and e.u and e.v)
+                filters[10*n.x+100*n.y+n.z]=true
+            end
+            for i=1,#t,3 do
+                local a,b,c=t[i],t[i+1],t[i+2]
+                local x,y,n=b.pos-a.pos,c.pos-a.pos,a.normal
+                local dot=(x.y*y.z-x.z*y.y)*n.x+(x.z*y.x-x.x*y.z)*n.y+(x.x*y.y-x.y*y.x)*n.z
+                assert(dot>0,'winding agrees with normal')
+            end
+            verts=verts+#t
+        end,
+        Draw=function(self) assert(not self.dead);draws=draws+1 end,
+        Destroy=function(self) assert(not self.dead);self.dead=true;allocated=allocated-1 end
+    }
+end
+local copies,rects=0,0
+render={SetMaterial=noop,FogMode=noop,DrawWireframeBox=function() wires=wires+1 end,
+    UpdateScreenEffectTexture=function() copies=copies+1 end}
+surface={SetDrawColor=function(_,_,_,n) alpha=n end,DrawRect=noop,SetMaterial=noop,
+    DrawTexturedRectUV=function(_,y,_,h,u,v,u2,v2)
+        assert(y>=0 and h>0 and u>=0 and v>=0 and u2<=1 and v2<=1);rects=rects+1 end}
+cam={Start2D=noop,End2D=noop}
 sound={Play=function() plays=plays+1 end}
+local prev=RunConsoleCommand
+function RunConsoleCommand(k,...)
+    if k~='soundfade' then return prev(k,...) end
+    local level,hold,out,into=...
+    check(tonumber(level)<100 and tonumber(hold)+tonumber(out)+tonumber(into)<2,'bounded volume')
+    fades=fades+1
+end
+lp.IsPlayer=yes;lp.GetOwner=noop
+local who={IsPlayer=yes,UserID=function() return 55 end,GetOwner=noop}
+local other={IsPlayer=yes,UserID=function() return 8 end,GetOwner=noop}
 dofile('lua/bizarre/dimension/sh_config.lua')
+dofile('lua/bizarre/dimension/cl_room.lua')
 dofile('lua/bizarre/dimension/cl_view.lua')
 local D=BZ.Dimension
 local function step(dt) clock=clock+dt;run('Think') end
-for n=1,12 do
-    commands.bz_dimension_fake();check(requests==n-1)
-    recv('live',n,0,Vector(0,0,1500),1000)
-    check(sent[#sent][1]=='bz_pd_ack' and sent[#sent][2]==n)
-    recv('live',n-1,1);check(not D.view)
-    recv('live',n,1);step(.16);run('PostRenderVGUI');check(alpha>120 and alpha<135)
-    check(D.view and not hooks.CreateMove and not hooks.PlayerBindPress)
-    commands.bz_dimension_fake();check(requests==n)
-    check(hooks.CalcView['homigrad-view']==oldView and hooks.RenderScene.jopa==oldScene)
-    check(hooks.RenderScreenspaceEffects.homigrad==oldPost)
-    local old=boxes;run('PostDrawOpaqueRenderables',false,false);check(boxes-old==6)
-    recv('sfx',n,'impact.wav',Vector(),75,100,255);recv('sfx',n-1,'old.wav',Vector(),75,100,255)
-    check(plays==n)
-    local count=#sent;step(1.2);check(#sent==count+1)
-    recv('live',n,2);recv('live',n,3);step(.4)
-    check(not D.view and not next(hooks.Think) and not next(hooks.PostRenderVGUI))
+local function frame()
+    if D.view then run('PostDrawOpaqueRenderables',false,false) end
+    run('RenderScreenspaceEffects')
+    alpha=0
+    run('PostRenderVGUI')
 end
-recv('live',100,0,Vector(),384);step(10);check(not next(hooks.Think))
-recv('live',101,0,Vector(),384);recv('live',101,1);run('PreCleanupMap')
-check(not D.view and not next(hooks.PostDrawOpaqueRenderables))
-local wires,where=0,Vector(600,0,20)
-function EyePos() return where end
-render.DrawWireframeBox=function() wires=wires+1 end
-dofile('lua/bizarre/dimension/cl_room.lua')
+local function ack(n,code)
+    local p=sent[#sent]
+    check(p[1]=='bz_pd_ack' and p[2]==n and p[3]==code,'ACK '..code)
+end
+recv('occlude',4,55,true);recv('occlude',3,55,false)
+check(run('PrePlayerDraw',who)==true and not run('PrePlayerDraw',other))
+check(run('PlayerFootstep',who) and run('EntityEmitSound',{Entity=who})==false)
+recv('occlude',4,55,false)
+check(not next(hooks.PrePlayerDraw) and not next(hooks.EntityEmitSound))
+for n=1,12 do
+    local center=Vector(0,0,1500)
+    local size=D.sizes[n%4+1]
+    commands.bz_dimension_fake();check(requests==n-1)
+    recv('live',n,0,center,size,8);frame()
+    check(allocated==3 and alpha==0)
+    ack(n,0)
+    recv('live',n-1,1);check(not D.view)
+    recv('live',n,4);step(.4);frame()
+    check(alpha>0 and alpha<255);ack(n,0)
+    step(.41);ack(n,0);frame();check(alpha==255)
+    ack(n,4)
+    recv('live',n,1);step(.18);frame()
+    check(D.view and alpha==255,'old eye masked');ack(n,4)
+    where=center+vector_up*64
+    step(.1);run('PostRenderVGUI');check(alpha==255,'no opening before opaque draw')
+    local rendered=draws
+    frame();step(.4);frame()
+    check(draws==rendered+6 and alpha>0 and alpha<255)
+    step(.6);frame();check(alpha==0);ack(n,1)
+    check(run('PrePlayerDraw',who) and not run('PrePlayerDraw',other))
+    check(hooks.CalcView['homigrad-view']==oldView and hooks.RenderScene.jopa==oldScene and hooks.RenderScreenspaceEffects.homigrad==oldPost)
+    commands.bz_dimension_fake();check(requests==n)
+    recv('sfx',n-1,'a',where,60,100,100)
+    recv('sfx',n,'a',where,60,100,100)
+    check(plays==n)
+    local v=verts
+    for i=1,50 do step(.025);frame() end
+    check(verts==v and allocated==3,'geometry cached')
+    recv('live',n,2);step(.4);frame();ack(n,1)
+    step(.4);frame();ack(n,2)
+    recv('live',n,3);step(.15);frame()
+    check(allocated==0 and alpha==255 and not D.view and not next(hooks.PrePlayerDraw))
+    where=Vector();frame();step(.45);frame()
+    check(alpha>0 and alpha<255)
+    step(.52)
+    check(not next(hooks.Think) and not next(hooks.PostRenderVGUI) and fades==n*2)
+end
+check(copies>0 and rects==copies*32)
+check(filters[10] and filters[-10] and filters[100] and filters[-100] and filters[1] and filters[-1])
+check(lights[32591].dietime<=clock and lights[32592].dietime<=clock)
+recv('live',98,0,Vector(),384,8)
+recv('live',98,4);step(6.1)
+check(allocated==0 and not D.view and not next(hooks.Think),'blackout timeout')
+recv('live',99,0,Vector(),384,8);recv('live',99,3)
+check(allocated==0 and not next(hooks.PostRenderVGUI),'cancel before transfer')
+recv('live',100,0,Vector(),384,8);step(10);check(not next(hooks.Think) and allocated==0)
+recv('live',101,0,Vector(),384,8);recv('live',101,4);recv('live',101,1);run('PreCleanupMap')
+check(not D.view and not next(hooks.PostDrawOpaqueRenderables) and allocated==0)
 local name='BZ.Pocket.Room'
-boxes=0
+where=Vector(600,0,20)
+draws=0
 recv('room',true,Vector(),384,true)
-local room=hooks.PostDrawTranslucentRenderables
+local room=hooks.PostDrawOpaqueRenderables
+local debugDraw=hooks.PostDrawTranslucentRenderables
 room[name](true,false);room[name](false,true)
-check(boxes==0,'ignore sky and depth passes')
-room[name](false,false)
-check(boxes==6 and wires==6,'admin sees all six faces outside')
+check(draws==0,'ignore sky and depth passes')
+room[name](false,false);debugDraw[name](false,false)
+check(draws==0 and wires==6,'admin sees diagnostic outline only')
 recv('room',true,Vector(),384,false)
 room[name](false,false)
-check(boxes==6,'ordinary viewer outside')
+check(draws==0 and not debugDraw[name],'ordinary viewer outside')
 where=Vector(0,0,64)
 room[name](false,false)
-check(boxes==12 and wires==6,'solid interior without debug')
+check(draws==3 and wires==6,'opaque inside')
 recv('room',false)
-check(room[name]==nil,'renderer detached')
+check(room[name]==nil and allocated==0,'renderer detached')
 local built=0
-ENT={NetworkVar=noop,NetworkVarNotify=function(e,k,f) e.changed=f end,GetPanelHalf=function() return Vector() end}
+ENT={DrawShadow=noop,NetworkVar=noop,NetworkVarNotify=function(e,k,f) e.changed=f end,GetPanelHalf=function() return Vector() end}
 function include(k) dofile('lua/entities/bz_dimension_panel/'..k) end
 dofile('lua/entities/bz_dimension_panel/cl_init.lua')
 ENT.SetMoveType=noop;ENT.SetSolid=noop;ENT.SetCollisionGroup=noop

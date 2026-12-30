@@ -3,6 +3,8 @@
 > **[POCKET DIMENSION · experimental bat duel](POCKET_DIMENSION.md)**
 > Two people can start a duel without spare server slots. Each controls their own player in the room. The original bodies stay in the world with their own wounds and inventories. Run `status`, then `bz_dimension_force 3 7` with the participants’ UserIDs. Check `bz_dimension_status` during the fight and after returning.
 > Для пробной дуэли нужны два человека. Дополнительные слоты не требуются. Игроки управляют своими персонажами в комнате, а исходные тела остаются снаружи с прежними травмами и вещами. Узнайте UserID через `status` и подставьте их в `bz_dimension_force 3 7`. Сравните `bz_dimension_status` во время боя и после возврата.
+> Install matching server and client files. A pair now waits for both screens to go dark before moving. Test voice, footsteps and blood with a third observer and repeat with a late joiner.
+> Обновите серверную и клиентскую части одновременно. Перенос ждёт затемнения у обоих участников. Проверьте голос, шаги и кровь с третьим наблюдателем, затем с игроком, подключившимся посреди боя.
 > Solo room test / одиночная проверка комнаты — `bz_dimension_debug 1` → `bz_dimension_room_here` → `READY` → `bz_dimension_room_tp` → `bz_dimension_room_remove`.
 > Adaptive rooms and [OFF AXIS hit registration](OFF_AXIS.md) are ready for a private server test. Run `bz_dimension_status` after an attempt and `bz_axis_hitbox_debug 1` as an admin to inspect shots.
 > В этой сборке проверяем подбор комнат и попадания по владельцам OFF AXIS. Введите `bz_dimension_status` после запуска и `bz_axis_hitbox_debug 1` для сравнения зон попадания с моделью.

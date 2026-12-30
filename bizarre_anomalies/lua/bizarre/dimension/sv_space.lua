@@ -355,6 +355,9 @@ function D.OpenRoom(s,center,size)
         if IsValid(e) and not e.PDError then
             s.stage='activate '..label
             e:Activate()
+            if IsValid(e) then
+                if s.test then D.TestPanel(s,e) else D.PanelReady(s,e) end
+            end
         end
         if not IsValid(e) or e.PDError or not IsValid(e:GetPhysicsObject()) then
             D.Log(s,label..' '..(IsValid(e) and (e.PDError or 'invalid physics') or 'removed during Spawn/Activate'),true)

@@ -69,14 +69,17 @@ command('status',function(admin)
     for _,s in pairs(D.sessions) do
         local n=0
         for e in pairs(s.objects) do if IsValid(e) then n=n+1 end end
-        report(admin,('#%d %s floor=%s size=%d reason=%s'):format(s.id,s.phase,tostring(s.center),s.size or 0,s.reason or '-'))
+        local private=0
+        for e in pairs(s.private) do if IsValid(e) then private=private+1 end end
+        report(admin,('#%d %s floor=%s size=%d reason=%s private=%d'):format(
+            s.id,s.phase,tostring(s.center),s.size or 0,s.reason or '-',private))
         report(admin,(' players before=%d during=%s now=%d temporary=%d created=%d'):format(
             s.before,tostring(s.during or '-'),player.GetCount(),n,s.created))
         if s.search then report(admin,' '..D.SearchReport(s.search)) end
         for _,m in ipairs(s.pair) do
             local p,r=m.p,m.rag
-            report(admin,(' user=%d control=%s ack_age=%.2f'):format(
-                m.uid,m.link and 'native' or 'outside',m.ready and CurTime()-m.ready or -1))
+            report(admin,(' user=%d control=%s ack=%s ack_age=%.2f'):format(
+                m.uid,m.link and 'native' or 'outside',tostring(m.ack or '-'),m.ready and CurTime()-m.ready or -1))
             if IsValid(p) then
                 report(admin,(' bat=%s active=%s class=%s superfighter=%s TB=%s'):format(
                     tostring(m.bat),tostring(IsValid(m.bat) and p:GetActiveWeapon()==m.bat),

@@ -2,6 +2,7 @@ ENT.Type='anim'
 ENT.Base='base_anim'
 ENT.PrintName='POCKET DIMENSION'
 ENT.Spawnable=false
+ENT.RenderGroup=RENDERGROUP_OPAQUE
 ENT.DoNotDuplicate=true
 ENT.PhysgunDisabled=true
 ENT.DisableDuplicator=true

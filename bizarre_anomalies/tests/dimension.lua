@@ -50,7 +50,7 @@ local function read() return table.remove(inbox,1) end
 local packet
 local function write(v) packet[#packet+1]=v end
 net={Receive=function(k,f) readers[k]=f end,Start=function(k) packet={k} end,Send=function(p) packet.to=p;packets[#packets+1]=packet end,
-    WriteEntity=write,Broadcast=noop,WriteUInt=write,WriteBool=write,WriteVector=write,WriteString=write,ReadUInt=read,ReadInt=read,ReadBool=read,ReadVector=read}
+    WriteEntity=write,WriteTable=write,SendPVS=noop,Broadcast=noop,WriteUInt=write,WriteBool=write,WriteVector=write,WriteString=write,ReadUInt=read,ReadInt=read,ReadBool=read,ReadVector=read}
 local function recv(k,p,...) inbox={...};readers['bz_pd_'..k](0,p) end
 local function voice() return false,true end
 hook.Add('PlayerCanHearPlayersVoice','RealisticVoice',voice)
@@ -96,6 +96,11 @@ function E:EyeAngles() return self.aim or Angle(0,0,0) end
 function E:SetEyeAngles(v) self.aim=v end
 function E:GetMoveType() return self.move or MOVETYPE_WALK end
 function E:SetMoveType(k) self.move=k end
+function E:GetChildren() return self.kids or {} end
+function E:GetCustomCollisionCheck() return self.custom or false end
+function E:SetCustomCollisionCheck(v) self.custom=v end
+function E:CollisionRulesChanged() self.invalidated=true end
+function E:GetPreventTransmit(p) return self.hidden[p] end
 function E:SetPreventTransmit(p,on) self.hidden[p]=on end
 function E:SetArmor(v) self.armor=v end
 function E:Armor() return self.armor end
@@ -103,9 +108,16 @@ function E:GetWeapons() return {unpack(self.items)} end
 function E:GetActiveWeapon() return self.weapon end
 function E:GetWeapon(k) for _,v in ipairs(self.items) do if v.class==k then return v end end end
 function E:HasWeapon(k) return self:GetWeapon(k)~=nil end
+E.IsWalking=no;E.Crouching=no
+function SoundDuration(k) return 1 end
 function E:Give(k)
     local w=ent(k,self.pos)
-    if k=='weapon_bat' then assert(hook.Run('PlayerCanPickupWeapon',self,w)~=false) end
+    if k=='weapon_bat' then
+        assert(hook.Run('PlayerCanPickupWeapon',self,w)~=false)
+        w.Attack=function(_,target) return {Hit=true,Entity=target} end
+        w.SetFakeGun=function(self,e) self.fakeGun=e end
+        w.PlayEffects=function(self) self.traces=(self.traces or 0)+1 end
+    end
     w.owner=self;self.items[#self.items+1]=w;hook.Run('WeaponEquip',w,self)
     return w
 end
@@ -289,7 +301,21 @@ end
 function E:SetSolid(k) self.solid=k end
 function E:EnableMotion(on) self.frozen=not on end
 function E:EnableCollisions(on) self.collides=on end
-E.SetModel=noop;E.DrawShadow=noop;E.Sleep=noop
+E.DrawShadow=noop;E.Sleep=noop
+function E:SetModel(s) self.model=s end
+function E:GetModel() return self.model or 'base' end
+function E:GetNumBodyGroups() return 1 end
+function E:GetMaterials() return {'cloth'} end
+for _,k in ipairs({'Skin','PlayerColor','Color','Material','SubMaterial','Bodygroup'}) do
+    E['Get'..k]=function(self) return self[k] or '' end
+    E['Set'..k]=function(self,a,b) self[k]=b or a end
+end
+function table.Copy(t)
+    local r={}
+    for k,v in pairs(t) do r[k]=type(v)=='table' and table.Copy(v) or v end
+    return r
+end
+function E:SendNetVar(key) self.sentVar=key end
 function ents.Create(k)
     assert(k=='bz_dimension_panel')
     local e=ent(k)
@@ -380,6 +406,10 @@ do
     run('room_here');gone()
     D.BeginSearch=begin
     run('room_test');advanceRoom()
+    local pass=ent('player')
+    hook.Run('PlayerInitialSpawn',pass)
+    check(D.testRoom.panels[1].hidden[pass] and hook.Run('ShouldCollide',pass,D.testRoom.panels[1])==false)
+    pass:Remove()
     check(D.testRoom and D.testRoom.phase=='ready' and #D.testRoom.panels==6)
     run('room_remove');gone()
     host.host=false;game.SinglePlayer=function() return true end
@@ -400,6 +430,7 @@ do
     run('room_tp');check(not r.visitors[host],'do not enter damaged room')
     r.panels[5].solid=SOLID_BBOX
     run('room_tp');check(host.pos==r.pair[1].spawn and r.visitors[host])
+    check(not r.panels[1].hidden[host] and hook.Run('ShouldCollide',host,r.panels[1])==nil)
     run('room_tp');check(r.visitors[host].pos.z==0,'original return preserved')
     returnBlocked=true
     run('room_remove');check(r.visitors[host] and r.phase=='ready')
@@ -586,8 +617,14 @@ local function scan(p)
     return ticks
 end
 local beforePulse,beforeNeck,beforeSilent=hg.organism.module.pulse[2],hg.BreakNeck,E.KillSilent
+local originalStart=net.Start
+local function timeWarp(data) if data.warp then return true end end
+hook.Add('EntityEmitSound','TimeWarpSounds',timeWarp)
 local function clear()
-    advance(24)
+    advance(48)
+    check(net.Start==originalStart and net.SendPVS==noop and net.Broadcast==noop and net.WriteEntity==write)
+    check(hooks.EntityEmitSound.TimeWarpSounds==timeWarp and not next(hooks.HG_PlayerFootstep))
+    check(not next(hooks.OnEntityCreated) and not next(hooks.ShouldCollide),'boundary detached')
     check(not next(D.sessions) and not next(D.members) and not next(D.actors) and not next(D.waking),'registries')
     check(not next(D.originals) and E.Kill==originalKill and E.KillSilent==beforeSilent and hg.BreakNeck==beforeNeck and hg.organism.module.pulse[2]==beforePulse,'restored guards')
     check(created==0 and player.GetCount()==math.min(4,capacity),'connection count')
@@ -603,8 +640,16 @@ local function enter(p,q)
     local x,y=D.members[p],D.members[q];local s=x.session
     scan(p)
     check(s.phase=='waiting' and not x.link and not y.link,'room preflight')
-    recv('ack',p,s.id);advance(1);check(not x.link,'one client is not enough')
-    recv('ack',q,s.id);advance(7)
+    recv('ack',p,s.id,0);advance(1);check(not x.link,'one client is not enough')
+    recv('ack',q,s.id,0);advance(1)
+    check(s.phase=='closing' and not x.link,'pre-fall')
+    advance(8)
+    check(s.phase=='parking' and x.rag and not x.detached,'wait for rendered darkness')
+    recv('ack',p,s.id,4);advance(1);check(not x.detached,'missing other blackout')
+    recv('ack',q,s.id,4);advance(1)
+    check(s.phase=='entering' and x.link,'exchange after both blackouts')
+    recv('ack',p,s.id,1);advance(9);check(s.phase=='entering','both must see room')
+    recv('ack',q,s.id,1);advance(1)
     check(s.phase=='fight' and x.link and y.link,s.phase..' '..tostring(s.reason))
     check(p:GetPos():DistToSqr(q:GetPos())==math.min(500,s.size-128)^2)
     check(x.bat~=y.bat and player.GetCount()==s.before and s.before==s.during and created==0)
@@ -686,7 +731,16 @@ local prior=a:Give('weapon_bat')
 local steal=a:Give('weapon_glock17')
 local other=a:Give('weapon_knife')
 a:SelectWeapon('weapon_bat')
+a.CurAppearance={custom={hat=2}}
+a:SetModel('outside');a:SetSubMaterial(0,'outer');a:SetBodygroup(0,1);a:SetSkin(3)
+a:SetPlayerColor(Vector(1,1,1));a:SetMaterial('mat')
 local x,y,s=enter(a,b)
+a.CurAppearance.custom.hat=4
+a:SetModel('inside');a:SetSubMaterial(0,'other');a:SetBodygroup(0,3);a:SetSkin(1)
+a:SetPlayerColor(Vector(0,0,0));a:SetMaterial('')
+for _,k in ipairs({'WoundsSend','Blood_burst','Blood_burst_input','dmgstack','send_info_org'}) do
+    timer.Create(k..a:EntIndex(),.01,1,noop)
+end
 check(not D.Start(a,c,true) and not D.Start(d,b,true))
 check(#checkAlive()==4 and #zb:CheckAlive()==4)
 check(x.rag.inventory.Weapons.weapon_bat==prior and prior~=x.bat and x.rag.inventory.Weapons.weapon_glock17==steal)
@@ -702,9 +756,66 @@ local before=#packets
 check(hook.Run('EntityEmitSound',{Entity=a,SoundName='bat.wav'})==false)
 check(#packets==before+1 and packets[#packets].to[1]==a and packets[#packets].to[2]==b)
 check(hook.Run('EntityEmitSound',{Entity=x.rag,SoundName='drag.wav'})==nil)
-local outsider={origin=s.center+vector_up*30,GetOrigin=function(q) return q.origin end,
-    SetOrigin=function(q,v) q.origin=v end,SetVelocity=function(q,v) q.velocity=v end}
-hook.Run('FinishMove',c,outsider);check(outsider.origin==c:GetPos() and outsider.velocity==vector_origin)
+do
+    local prev=#packets
+    check(hook.Run('HG_PlayerFootstep',a,a.pos,0,'step.wav',.5)==true)
+    check(#packets==prev+1 and packets[#packets][3]=='zcitysnd/step.wav' and #packets[#packets].to==2)
+    check(hook.Run('HG_PlayerFootstep',c,c.pos,0,'step.wav',.5)==nil)
+    check(hook.Run('EntityEmitSound',{Entity=x.bat,SoundName='bat.wav',warp=true})==false)
+    check(#packets==prev+2 and hook.Run('EntityEmitSound',{Entity=c,SoundName='outside.wav',warp=true}))
+    check(x.bat:Attack(c)==nil and x.bat:Attack(b).Entity==b and x.bat:Attack(x.rag)==nil)
+    x.bat:PlayEffects({Entity=s.panels[1]});check(not x.bat.traces)
+    x.bat:PlayEffects({Entity=b});check(x.bat.traces==1)
+    local f=ent('prop_physics')
+    x.bat:SetFakeGun(f);check(f.hidden[c] and D.RoomOf(f)==s and f.BZPocket==s.id)
+    f:Remove();x.bat:SetFakeGun()
+    local count=0
+    function AddOriginToPVS(pos) assert(pos);count=count+1 end
+    hook.Run('SetupPlayerVisibility',c);check(count==0)
+    hook.Run('SetupPlayerVisibility',a);check(count==7)
+end
+check(hook.Run('ShouldCollide',s.panels[1],c)==false and hook.Run('ShouldCollide',c,a)==false)
+check(hook.Run('ShouldCollide',x.rag,c)==nil and hook.Run('ShouldCollide',s.panels[1],a)==nil)
+check(a.custom and s.panels[1].custom and s.panels[1].invalidated)
+check(a:GetWeapon(D.class).hidden[c] and not x.rag.hidden[c] and not prior.hidden[c])
+do
+    local child=ent('prop_dynamic')
+    hook.Run('OnEntityCreated',child);advance(1)
+    child.parent=x.bat;advance(1)
+    check(child.hidden[c] and not child.hidden[b],'late bat attachment')
+    child:Remove()
+    local function effect(key,writer,source)
+        net.Start(key);net[writer](source)
+        check(net[writer]==write,'first field only')
+    end
+    effect('bloodsquirt2','WriteEntity',x.rag)
+    check(net.Broadcast==noop,'outside wound untouched')
+    net.Broadcast()
+    effect('bloodsquirt','WriteEntity',a)
+    net.Broadcast()
+    check(#packets[#packets].to==2 and packets[#packets].to[2]==b)
+    effect('hg_bloodimpact','WriteVector',s.center+vector_up*25)
+    net.Broadcast()
+    check(packets[#packets].to[1]==a and packets[#packets].to[2]==b)
+    effect('bloody_decal_1','WriteEntity',x.bat)
+    net.SendPVS(s.center)
+    check(packets[#packets].to[1]==a and packets[#packets].to[2]==b)
+    effect('organism_send','WriteTable',x.temporary)
+    net.Send({GetPlayers=function() return {a,c} end})
+    check(#packets[#packets].to==1 and packets[#packets].to[1]==a,'preserve native subset')
+    effect('organism_send','WriteTable',x.temporary);net.Send(b)
+    check(#packets[#packets].to==1 and packets[#packets].to[1]==b,'unicast')
+    net.Start('zbNetVarSet');net.WriteUInt(a:EntIndex(),16);net.WriteString('wounds');net.Broadcast()
+    check(packets[#packets].to[1]==a and packets[#packets].to[2]==b)
+    net.Start('zbNetVarSet');net.WriteUInt(a:EntIndex(),16);net.WriteString('OtherAddon')
+    check(net.Broadcast==noop and net.WriteString==write)
+    net.Start('zbNetVarDelta');net.WriteUInt(a:EntIndex(),16);net.WriteString('Inventory');net.Send(c)
+    check(#packets[#packets].to==0,'no private inventory to late joiner')
+    net.Start('melee_attack');net.WriteTable({anim='swing'});net.WriteEntity(x.bat);net.SendPVS(s.center)
+    check(#packets[#packets].to==2,'melee')
+    net.Start('bloodsquirt2');net.Start('other')
+    check(net.WriteEntity==write and net.Broadcast==noop,'interrupted packet')
+end
 local extra=ent('player');hook.Run('PlayerInitialSpawn',extra);check(a.hidden[extra] and x.bat.hidden[extra]);extra:Remove()
 admin('status',c)
 if z then
@@ -750,23 +861,64 @@ hit(inside,b,5000);clear()
 check(not a.deaths and not b.deaths and a.pos==moved and a.organism==outside and outside.blood==3495)
 check(a.organism.lleg==1 and a.organism.rlegamputated and not a.organism.larmamputated)
 check(not IsValid(x.bat) and not IsValid(x.bat.fakeGun) and not IsValid(inside))
+check(a.CurAppearance.custom.hat==2 and a:GetModel()=='outside' and a:GetSkin()==3 and a:GetBodygroup(0)==1)
+check(a:GetSubMaterial(0)=='outer' and a:GetMaterial()=='mat' and a:GetPlayerColor().x==1)
+check(a.sentVar=='Inventory' and not a.custom and not b.custom,'inventory and collision baseline')
 check(a:GetWeapon('weapon_bat')==prior and a.weapon==prior and not prior.NoDrop and not a.hidden[c])
 check(a:GetWeapon('weapon_knife')==other and steal.owner==c and not a:HasWeapon('weapon_glock17'))
 check(a:GetAmmo()[2]==17 and not a.armors.torso and not a:HasWeapon(D.hands))
 outside.rlegamputated=nil;outside.blood=5000;advance(3)
 if a.FakeRagdoll then hg.FakeUp(a) end
 a:SetPos(Vector())
+-- Failure before handoff must not kill a parked player or enable a
+-- transfer with a partial client handshake.
+do
+    local function parking()
+        check(D.Start(a,b,true));scan(a)
+        local state=D.members[a].session
+        recv('ack',a,state.id,0);recv('ack',b,state.id,0);advance(9)
+        check(state.phase=='parking' and a.FakeRagdoll and b.FakeRagdoll)
+        return state
+    end
+    local state=parking()
+    a.FakeRagdoll:Remove();clear()
+    check(a:Alive() and a.organism==outside and not a.BZPocketLink and not a.deaths)
+    if a.FakeRagdoll then hg.FakeUp(a) end
+    state=parking()
+    recv('ack',a,state.id,4);recv('ack',b,state.id-1,4);clear()
+    check(a:Alive() and not a.BZPocketLink and not b.BZPocketLink and not state.during)
+    state=parking()
+    local delayed='dmgstack'..a:EntIndex()
+    timer.Create(delayed,1,1,noop)
+    recv('ack',a,state.id,4);recv('ack',b,state.id,4);advance(2)
+    check(not D.members[a].detached and a.organism==outside,'keep pending damage on real body')
+    timer.Remove(delayed);advance(1);check(state.phase=='entering')
+    recv('ack',a,state.id,1);recv('ack',b,state.id,1);advance(9)
+    D.End(state,'admin');advance(8);check(D.members[a].link and state.phase=='returning')
+    recv('ack',a,state.id,2);recv('ack',b,state.id,2);advance(1);check(not D.members[a])
+    clear()
+    local member,opponent,job=enter(a,b)
+    local normal=D.Return
+    D.Return=function(m,...) if m==member then error('forced return failure') end;return normal(m,...) end
+    expectedError='forced return failure'
+    D.End(job,'admin');clear()
+    D.Return=normal
+    check(not expectedError and not a.BZPocketLink and a.organism==outside and not a.deaths)
+    check(a:GetWeapon('weapon_bat')==prior and not IsValid(member.bat))
+    check(not a.FakeRagdoll and not b.FakeRagdoll,'wake after failed return')
+end
 -- Failure inside the second transfer, after the first has already moved.
 do
-    local old=D.Arm
-    D.Arm=function(m) if m.p==b then error('injected second loadout failure') end;old(m) end
+    local old=D.Trial.Arm
+    D.Trial.Arm=function(m) if m.p==b then error('injected second loadout failure') end;old(m) end
     expectedError='injected second loadout failure'
     check(D.Start(a,b,true));scan(a)
     local key=D.members[a].session.id
-    recv('ack',a,key);recv('ack',b,key);clear()
+    recv('ack',a,key,0);recv('ack',b,key,0);advance(9)
+    recv('ack',a,key,4);recv('ack',b,key,4);clear()
     check(not expectedError and a.organism==outside and a:GetWeapon('weapon_bat')==prior and not a.FakeRagdoll)
     check(not a.BZPocketLink and not b.BZPocketLink and not a.deaths and not b.deaths)
-    D.Arm=old
+    D.Trial.Arm=old
 end
 do
     local getStored=weapons.GetStored
@@ -907,8 +1059,8 @@ hook.Run('PreCleanupMap');full=false;clear()
 -- A late second ACK cannot put both real players to sleep after the
 -- first client's camera has stopped responding.
 check(D.Start(a,b,true));scan(a);s=D.members[a].session
-recv('ack',a,s.id,true,false);advance(22)
-recv('ack',b,s.id,true,false);advance(1);check(not s.linked and not a.FakeRagdoll and not b.FakeRagdoll)
+recv('ack',a,s.id,0);advance(22)
+recv('ack',b,s.id,0);advance(1);check(not s.linked and not a.FakeRagdoll and not b.FakeRagdoll)
 D.Cleanup('admin_cleanup');clear()
 x,y,s=enter(a,b)
 x.real.blood=1300;advance(2)
@@ -921,11 +1073,37 @@ check(t.size==1000 and t.center:DistToSqr(s.center)>0)
 check(hook.Run('PlayerCanHearPlayersVoice',b,c)==false)
 check(hit(a,w.bat,300)==true and a.organism.blood==5000)
 check(hook.Run('PlayerCanPickupWeapon',d,x.bat)==false)
-D.End(s,'admin');advance(5);check(u.link and D.sessions[t.id]==t)
+D.End(s,'admin');advance(14);check(u.link and D.sessions[t.id]==t and not D.sessions[s.id])
+check(net.Start~=originalStart and not a.hidden[c] and c.hidden[a])
+net.Start('bloodsquirt2');net.WriteEntity(c);net.Broadcast()
+check(packets[#packets].to[1]==c and packets[#packets].to[2]==d)
 hook.Run('PreCleanupMap');clear()
-x,y,s=enter(a,b);hook.Run('PlayerDisconnected',b);clear()
+x,y,s=enter(a,b)
+D.End(s,'admin');advance(2)
+local lastPacket=#packets
+hook.Run('PlayerDisconnected',b);clear()
+do
+    local reset=false
+    for i=lastPacket+1,#packets do
+        local pkt=packets[i]
+        if pkt[1]=='bz_pd_occlude' and pkt[2]==s.id and pkt[3]==y.uid and pkt[4]==false and pkt.to==c then reset=true end
+    end
+    check(reset and not a.hidden[c] and not b.hidden[c],'disconnect during return clears roster')
+end
 x,y,s=enter(a,b);x.rag:Remove();clear()
 check(a.organism==x.real and a:Alive() and a:GetWeapon('weapon_bat')==prior and not a.BZPocketLink)
+do
+    local dropped=setmetatable({},{__mode='v'})
+    local function cycle()
+        local actor,opponent,job=enter(a,b)
+        dropped[1],dropped[2],dropped[3]=actor,opponent,job
+        D.End(job,'admin')
+        clear()
+    end
+    cycle()
+    collectgarbage('collect');collectgarbage('collect')
+    check(next(dropped)==nil,'a closed duel retained its member or session')
+end
 x,y,s=enter(a,b);advance(52);clear();check(D.last:find('camera',1,true),'heartbeat timeout')
 x,y,s=enter(a,b);s.panels[1]:SetPos(vector_origin);clear();check(D.last:find('panel_',1,true))
 x,y,s=enter(a,b);hg.organism.list[a]=nil;clear();check(D.last:find('organism_changed',1,true))
@@ -957,8 +1135,8 @@ org.o2={10};org.skull=0
 local injury={34}
 for i=1,1700 do
     if i%7==1 then
-        recv('ack',b,s.id,true,true,x.spawn)
-        recv('ack',d,s.id,true,true,y.spawn)
+        recv('ack',b,s.id,1)
+        recv('ack',d,s.id,1)
     end
     bleed(org,injury,.11)
     if org.blood<100 then

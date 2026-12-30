@@ -98,6 +98,7 @@ local function releaseRag(m)
     local r=m.rag
     if not valid(r) then return end
     r:RemoveCallOnRemove('BZ.Pocket.Real')
+    r.override=m.override
     if r.Kill==dieOutside then r.Kill=m.ragKill end
     if r.Notify==noRecipient then r.Notify=nil end
 end
@@ -190,6 +191,7 @@ local function publish(p,o)
     if hg.send_organism then hg.send_organism(o,p) end
 end
 
+local lostBody
 function D.Park(m)
     local p=m.p
     D.Remember(m)
@@ -199,11 +201,17 @@ function D.Park(m)
     local r=p.FakeRagdoll
     if not valid(r) or r.organism~=m.real or not live(p) then return false end
     m.rag=r
+    -- Cover the gap between entering fake and handing off the organism.
+    -- HG's RemoveRag would otherwise kill a healthy parked player.
+    D.originals[r]=m
+    m.override=r.override
+    r.override=true
+    r:CallOnRemove('BZ.Pocket.Real',lostBody)
     m.allowLight=p.oldCanUseFlashlight
     m.where=r:GetPos()
     return true
 end
-local function lostBody(r)
+lostBody=function(r)
     local m=D.originals[r]
     if not m then return end
     -- Disconnect the parent before Source reaps its children.
@@ -216,6 +224,15 @@ local function lostBody(r)
     m.missing=true
     D.End(m.session,'original_removed')
 end
+-- HG modules allocate their mutable state at Org Clear. Reject an addon
+-- that installs one shared wound/organ table instead of copying trauma.
+function D.Separate(a,b)
+    if a==b then return false end
+    for k,v in pairs(a) do
+        if k~='owner' and type(v)=='table' and v==b[k] then return false end
+    end
+    return true
+end
 function D.Exchange(m)
     local p,r,o=m.p,m.rag,m.real
     if not valid(r) or p.FakeRagdoll~=r or not live(p) or r.organism~=o or p.organism~=o then
@@ -226,11 +243,11 @@ function D.Exchange(m)
     m.natural=o.otrub
     m.lastReal=CurTime()
     D.originals[r]=m
-    r:CallOnRemove('BZ.Pocket.Real',lostBody)
     bindRag(m)
     -- hg.FakeUp would Spawn the player and delete this very body.
     -- Release only its controller. RemoveRag checks p.FakeRagdoll == self.
     unlinkRag(p,r)
+    m.saved.Health=p:Health()
     r:SetHealth(m.saved.Health)
     r.fullsend=true
     r.PlayerClassName=m.saved.role
@@ -250,16 +267,18 @@ function D.Exchange(m)
     if not t or t==o or t.owner~=p or hg.organism.list[p]~=t then error('HG organism registration') end
     m.lastTemp=CurTime()
     D.actors[p]=m
+    D.Hide(m)
     D.Suspend(m)
     hg.organism.Clear(t)
-    if not live(p) or t.otrub or not t.stamina or t.stamina==o.stamina or t.wounds and t.wounds==o.wounds then
+    if not live(p) or t.otrub or not t.stamina or not D.Separate(t,o) then
         error('HG did not create an independent healthy fighter')
     end
     D.Standard(m)
     walk(p)
     p:SetPos(m.spawn)
     p:SetEyeAngles(m.angle)
-    D.Arm(m)
+    D.Trial.Arm(m)
+    D.InspectChildren(m)
     publish(p,t)
     m.link=true
 end
@@ -278,24 +297,17 @@ function D.CheckBody(m,t)
     if not D.Inside(m.session,BZ.Body(p):WorldSpaceCenter(),2) then return 'escaped' end
     m.where=r:GetPos()
     D.CheckPowers(m)
-    if not valid(m.bat) or m.bat:GetOwner()~=p then return 'bat_lost' end
-    if valid(m.bat.fakeGun) then D.Mark(m.session,m.bat.fakeGun) end
-    if m.extra then
-        for w in pairs(m.extra) do
-            if valid(w) and w:GetOwner()==p and w~=m.bat and w~=m.hands then w:Remove() end
-        end
-        m.extra=nil
-    end
-    if p:GetActiveWeapon()~=m.bat and not valid(p.FakeRagdoll) and not valid(p.OldRagdoll)
-        and m.temporary.canmove and not m.temporary.otrub then p:SelectWeapon(D.bat) end
+    return D.Trial.Check(m)
 end
 
 local function detachTemporary(m)
     local p,t=m.p,m.temporary
     if not t then return end
-    timer.Remove('dmgstack'..p:EntIndex())
-    timer.Remove('send_info_org'..p:EntIndex())
-    timer.Remove('faking_up'..p:EntIndex())
+    -- These callbacks close over an entity index and may otherwise write
+    -- the previous body's wounds/pose into the next one.
+    for _,prefix in ipairs({'dmgstack','send_info_org','faking_up','WoundsSend','Blood_burst','Blood_burst_input'}) do
+        timer.Remove(prefix..p:EntIndex())
+    end
     for _,k in ipairs({'FakeRagdoll','FakeRagdollOld','OldRagdoll'}) do
         local r=p[k]
         if valid(r) and r~=m.rag then
@@ -349,6 +361,40 @@ local function rejoin(m,dead)
         if m.wasDown or m.real.otrub or m.real.fake or not place then D.Protect(sleepBody,p) end
     end
 end
+-- Last-resort rollback if an addon throws outside the individual protected
+-- calls in Return. Never reissue items, run a second death or call Spawn.
+function D.Rescue(m,cleanup)
+    local p,r,o=m.p,m.rag,m.real
+    m.link=nil
+    D.actors[p]=nil
+    if r then
+        D.originals[r]=nil
+        hg.organism.list[r]=nil
+        D.Protect(releaseRag,m)
+    end
+    if not valid(p) then return end
+    p.BZPocketLink=nil
+    if not m.detached then return end
+    if p.organism~=o then
+        D.Protect(D.Disarm,m)
+        D.Protect(detachTemporary,m)
+        o.owner,o.entindex,o.fakePlayer,o.isPly=p,m.realIndex or p:EntIndex(),nil,true
+        o.otrub,o.needotrub=m.natural,m.natural
+        p.organism=o
+        hg.organism.list[p]=o
+        if valid(r) then r.organism=o end
+    end
+    if not p:Alive() then return end
+    local dead=D.RealDead(m)
+    D.Protect(p.SetPos,p,valid(r) and r:GetPos() or m.where or m.pos)
+    D.Protect(D.Show,m)
+    if not m.restoredPowers then D.Protect(D.RestorePowers,m,dead) end
+    if not m.restoredGear then D.Protect(D.ReturnGear,m) end
+    if not valid(p.FakeRagdoll) then D.Protect(rejoin,m,dead) end
+    D.Protect(publish,p,o)
+    if dead and p:Alive() then D.Protect(p.Kill,p) end
+    if not dead and p:Alive() then D.QueueWake(m,cleanup) end
+end
 function D.Return(m,cleanup)
     local p,r=m.p,m.rag
     if not m.parking then return end
@@ -362,6 +408,14 @@ function D.Return(m,cleanup)
         m.real.alive=false
         return
     end
+    if not m.detached and r then
+        D.originals[r]=nil
+        releaseRag(m)
+        if not valid(r) and p:Alive() then
+            unlinkRag(p)
+            D.Protect(rejoin,m,false)
+        end
+    end
     if m.detached then
         D.Protect(D.Disarm,m)
         D.Protect(detachTemporary,m)
@@ -371,8 +425,9 @@ function D.Return(m,cleanup)
             -- If another addon vetoes PickupWeapon, leave it beside the
             -- original rather than on the floor of the disposable room.
             p:SetPos(valid(r) and r:GetPos() or m.where or m.pos)
-            D.Protect(D.RestorePowers,m,dead)
-            D.Protect(D.ReturnGear,m)
+            D.Protect(D.Show,m)
+            m.restoredPowers=D.Protect(D.RestorePowers,m,dead)
+            m.restoredGear=D.Protect(D.ReturnGear,m)
             D.Protect(rejoin,m,dead)
             p.oldCanUseFlashlight=m.allowLight
             if m.allowLight and not valid(p.FakeRagdoll) then p:AllowFlashlight(true) end
@@ -385,7 +440,10 @@ function D.Return(m,cleanup)
         D.Protect(p.Kill,p)
     end
     p.BZPocketLink=nil
-    if dead or not p:Alive() then return end
+    if not dead and p:Alive() then D.QueueWake(m,cleanup) end
+end
+function D.QueueWake(m,cleanup)
+    local p=m.p
     if cleanup and valid(p.FakeRagdoll) then
         D.BeforeCleanup(p)
     elseif not m.wasDown and not m.wasOut and valid(p.FakeRagdoll) then

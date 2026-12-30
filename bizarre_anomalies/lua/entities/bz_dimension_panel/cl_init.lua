@@ -7,6 +7,7 @@ function ENT:ApplyBounds(h)
     if not self.PDError then self.builtHalf=h end
 end
 function ENT:Initialize()
+    self:DrawShadow(false)
     self.readyForBounds=true
     self:ApplyBounds(self:GetPanelHalf())
 end

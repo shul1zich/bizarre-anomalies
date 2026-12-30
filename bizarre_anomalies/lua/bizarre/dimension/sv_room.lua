@@ -25,9 +25,22 @@ function D.Log(s,text,important)
 end
 include('bizarre/dimension/sv_space.lua')
 
+-- A diagnostic room is independent of the trial module. Debug observers
+-- get the wireframe coordinates, only visitors get prediction solids.
+function D.TestPanel(r,e)
+    r.bound[e]=true
+    e:SetCustomCollisionCheck(true)
+    e:CollisionRulesChanged()
+    for _,p in ipairs(player.GetHumans()) do e:SetPreventTransmit(p,true) end
+end
 local function view(p,room)
     if not IsValid(p) then return end
     local show=room and room.phase=='ready' and (room.visitors[p] or D.debug and D.RoomAccess(p))
+    if room and room.phase~='closed' then
+        for e in pairs(room.bound) do
+            if IsValid(e) then e:SetPreventTransmit(p,not room.visitors[p]) end
+        end
+    end
     net.Start('bz_pd_room')
     net.WriteBool(not not show)
     if show then
@@ -110,6 +123,7 @@ function D.CloseTest(reason,admin)
     hook.Remove('PlayerSilentDeath',id)
     hook.Remove('PlayerSpawn',id)
     hook.Remove('PlayerInitialSpawn',id)
+    hook.Remove('ShouldCollide',id)
     hook.Remove('EntityRemoved',id)
     for _,e in ipairs(r.panels) do if IsValid(e) then e:Remove() end end
     r.phase='closed'
@@ -162,7 +176,7 @@ local function start(p,here,args)
         local d=(side*.5+96)/math.max(math.abs(x),math.abs(y))
         center=p:GetPos()+Vector(x*d,y*d,D.thickness+8)
     end
-    local r={test=true,here=here,admin=p,id='test',stage='start',phase='search',visitors={},panels={},pair={{p=p},{}}}
+    local r={test=true,here=here,admin=p,id='test',stage='start',phase='search',visitors={},bound={},panels={},pair={{p=p},{}}}
     D.testRoom=r
     report(p,'accepted '..(here and 'here '..tostring(center) or 'auto')..' size='..tostring(side or 'adaptive'))
     D.BeginSearch(r,center,side)
@@ -177,12 +191,18 @@ local function start(p,here,args)
         end
     end)
     local function died(v)
-        if r.visitors[v] then r.visitors[v]=nil;view(v,r) end
+        if r.visitors[v] then r.visitors[v]=nil;v:CollisionRulesChanged();view(v,r) end
     end
     hook.Add('PlayerDeath',id,died)
     hook.Add('PlayerSilentDeath',id,died)
     hook.Add('PlayerSpawn',id,function(v) if not OverrideSpawn then died(v) end end)
-    hook.Add('PlayerInitialSpawn',id,function(v) if D.debug and D.RoomAccess(v) then view(v,r) end end)
+    hook.Add('ShouldCollide',id,function(a,b)
+        local e=r.bound[a] and b or r.bound[b] and a
+        if not e or e:IsWorld() or r.bound[e] or r.visitors[e] then return end
+        if e:IsRagdoll() and hg and hg.RagdollOwner and r.visitors[hg.RagdollOwner(e)] then return end
+        return false
+    end)
+    hook.Add('PlayerInitialSpawn',id,function(v) if not v:IsBot() then view(v,r) end end)
     hook.Add('PlayerDisconnected',id,function(v)
         r.visitors[v]=nil
         if v==p and not next(r.visitors) then D.CloseTest('disconnect') end
@@ -206,6 +226,7 @@ local function teleport(p)
         if D.SafeSpawn(r,m.spawn) then
             r.visitors[p]={pos=pos,ang=p:EyeAngles()}
             view(p,r)
+            p:CollisionRulesChanged()
             p:SetPos(m.spawn);p:SetLocalVelocity(vector_origin);p:SetEyeAngles(m.angle)
             report(p,'entered '..tostring(m.spawn)..' return='..tostring(pos))
             return

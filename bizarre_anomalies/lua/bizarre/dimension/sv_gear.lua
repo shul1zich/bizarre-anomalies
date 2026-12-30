@@ -85,22 +85,15 @@ function D.ParkGear(m)
     p.bandaged_limbs=nil
     p:SetNetVar('bandaged_limbs',{})
 end
-local function issue(m,class)
+function D.Issue(m,class)
     m.issuing=class
     local w=m.p:Give(class,true)
     m.issuing=nil
     if not valid(w) or w:GetOwner()~=m.p or w:GetClass()~=class then error('could not issue '..class) end
     D.Mark(m.session,w)
+    m.issued=m.issued or {}
+    m.issued[w]=true
     return w
-end
-function D.Arm(m)
-    local p=m.p
-    -- LegAttack uses this SWEP as the kick inflictor even while holding a bat.
-    if not p:HasWeapon(D.hands) then m.hands=issue(m,D.hands) end
-    if p:HasWeapon(D.bat) then error('original bat did not leave inventory') end
-    m.bat=issue(m,D.bat)
-    m.bat.NoDrop,m.bat.bigNoDrop=true,true
-    p:SelectWeapon(D.bat)
 end
 function D.Disarm(m)
     local p=m.p
@@ -119,8 +112,7 @@ function D.Disarm(m)
     for _,w in ipairs(p:GetWeapons()) do
         if w.BZPocket==m.session.id then D.Protect(remove,w) end
     end
-    D.Protect(remove,m.bat)
-    D.Protect(remove,m.hands)
+    for w in pairs(m.issued or {}) do D.Protect(remove,w) end
     if m.extra then for w in pairs(m.extra) do D.Protect(remove,w) end end
 end
 local function take(p,w,x)
@@ -169,6 +161,9 @@ function D.ReturnGear(m)
         if v==true then p.inventory.Weapons[k]=v end
     end
     hg.RenewInv(p)
+    -- ZB's Inventory delta baseline is shared by all clients. Observers
+    -- skipped the temporary changes; rebase with the actual remaining bag.
+    if p.SendNetVar then p:SendNetVar('Inventory') end
     if valid(r) then
         r.inventory=nil
         r:SetNetVar('Inventory',{})

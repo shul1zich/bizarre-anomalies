@@ -1,9 +1,11 @@
 if BZ.Dimension and BZ.Dimension.CloseTest then BZ.Dimension.CloseTest('reload') end
 if BZ.Dimension and BZ.Dimension.Cleanup then BZ.Dimension.Cleanup('reload') end
 local D={
-    class='weapon_bz_dimension', bat='weapon_bat', hands='weapon_hands_sh', panel='bz_dimension_panel',
+    class='weapon_bz_dimension',panel='bz_dimension_panel',
     range=400, thickness=16, sizes={1000,768,512,384}, heights={[1000]=400,[768]=320,[512]=256,[384]=192}, spacing=500,
-    fade=.32
+    -- Both sides use the same timeline. A rendered blackout, not this
+    -- clock alone, authorizes the move into the room.
+    fallAt=.30,closeTime=.78,openTime=.76,holdTime=.12
 }
 BZ.Dimension=D
 -- Floor centre is the single reference for collision, rendering and spawns.

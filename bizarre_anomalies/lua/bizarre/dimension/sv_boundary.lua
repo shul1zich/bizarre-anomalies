@@ -1,52 +1,8 @@
 local D=BZ.Dimension
 local valid=IsValid
-local function private(s,e,p)
-    if p~=s.pair[1].p and p~=s.pair[2].p then e:SetPreventTransmit(p,true) end
-end
-function D.Mark(s,e)
-    if not valid(e) or s.objects[e] or e:IsWorld() then return end
-    if e:IsPlayer() or D.originals[e] then return end
-    s.created=s.created+1
-    e.BZPocket=s.id
-    s.objects[e]=true
-    for _,p in ipairs(player.GetHumans()) do private(s,e,p) end
-end
-local function hide(m,p)
-    if p==m.p or D.members[p] and D.members[p].session==m.session or m.hidden[p] then return end
-    if m.p.GetPreventTransmit and m.p:GetPreventTransmit(p) then return end
-    m.p:SetPreventTransmit(p,true)
-    m.hidden[p]=true
-end
-function D.Hide(m)
-    m.hidden={}
-    for _,p in ipairs(player.GetHumans()) do hide(m,p) end
-end
-function D.Show(m)
-    if not m.hidden or not valid(m.p) then return end
-    for p in pairs(m.hidden) do if valid(p) then m.p:SetPreventTransmit(p,false) end end
-    m.hidden=nil
-end
-local function viewer(p)
-    if p:IsBot() then return end
-    for _,s in pairs(D.sessions) do
-        for e in pairs(s.objects) do if valid(e) then private(s,e,p) end end
-        for _,m in ipairs(s.pair) do if m.hidden then hide(m,p) end end
-    end
-end
-local function visibility(p)
-    local m=D.members[p]
-    if m and m.session.center then
-        AddOriginToPVS(m.session.center+vector_up*48)
-        -- Stream the original again before rejoining a dragged rag.
-        if m.session.phase=='returning' and valid(m.rag) then AddOriginToPVS(m.rag:GetPos()) end
-    end
-end
-local function room(e)
-    if not valid(e) or e:IsWorld() or D.originals[e] then return end
-    if e.BZPocket then return D.sessions[e.BZPocket] end
-    local m=D.actors[e] or D.actors[e:GetOwner()]
-    return m and m.session
-end
+include('bizarre/dimension/sv_isolation.lua')
+include('bizarre/dimension/sv_signals.lua')
+local room=D.RoomOf
 -- First gate at the native damage router, plus a conventional damage hook
 -- for entities whose damage does not run through Z-City.
 function D.Barrier(e,d)
@@ -71,11 +27,11 @@ local function acoustic(data)
     local e=data.Entity
     local s=room(e)
     local pos=data.Pos
-    if not pos and valid(e) and not e:IsWorld() then pos=e:WorldSpaceCenter() end
-    if not s and pos then
-        for _,q in pairs(D.sessions) do
-            if q.center and D.Inside(q,pos,4) then s=q; break end
-        end
+    if valid(e) and not e:IsWorld() then
+        if not s then return end
+        if not pos or not D.Inside(s,pos,48) then pos=e:WorldSpaceCenter() end
+    else
+        s=D.RoomAt(pos)
     end
     if not s then return end
     -- Keep server-side room audio private even in a shared PAS.
@@ -93,14 +49,26 @@ local function acoustic(data)
     return false
 end
 
+-- Native HG runs the foot strain calculation first, then this hook,
+-- then the PAS-wide EmitSound. Only replace that last part for a duel.
+local function step(p,pos,_,path,volume)
+    local m=D.actors[p]
+    if not m then return end
+    if path and not valid(p.FakeRagdoll) and not p:IsWalking() and not p:Crouching() then
+        local custom='zcitysnd/'..path
+        if SoundDuration(custom)>0 then path=custom end
+        acoustic({Entity=p,Pos=pos,SoundName=path,SoundLevel=75,Volume=volume,Pitch=math.random(95,105)})
+    end
+    return true
+end
 local function blockPickup(p,e)
     local m=D.actors[p]
     if m then
         if m.issuing~=e:GetClass() or e.BZPocket then return false end
-    elseif e.BZPocket then return false end
+    elseif e.BZPocket or room(e) then return false end
 end
 local function noUse(p,e)
-    if D.actors[p] or valid(e) and (e.BZPocket or D.actors[e]) then return false end
+    if D.actors[p] or room(e) then return false end
 end
 local function equip(w,p)
     local m=D.actors[p]
@@ -113,7 +81,7 @@ local function equip(w,p)
 end
 local function switch(p,_,w)
     local m=D.actors[p]
-    if m and valid(w) and w~=m.bat and m.issuing~=w:GetClass() then return true end
+    if m and valid(w) and not D.Trial.CanSelect(m,w) then return true end
 end
 local function rag(p,r)
     local m=D.actors[p]
@@ -122,32 +90,10 @@ local function rag(p,r)
         if valid(r.bull) then D.Mark(m.session,r.bull) end
     end
 end
-local function remove(e)
-    if e.BZPocket then
-        local s=D.sessions[e.BZPocket]
-        if s then s.objects[e]=nil end
-    end
-end
-local function fence(p,mv)
-    if D.actors[p] then return end
-    local goal=mv:GetOrigin()
-    for _,s in pairs(D.sessions) do
-        if s.center and D.Inside(s,goal,0) then
-            local prev=p:GetPos()
-            if D.Inside(s,prev,0) then
-                D.End(s,'intrusion')
-            else
-                mv:SetOrigin(prev)
-                mv:SetVelocity(vector_origin)
-            end
-        end
-    end
-end
-
 -- Some callbacks consume the first non-nil result. Wrap the exact Z-City
 -- voice entry so registration order cannot turn the private pair into 3D
 -- voice at the sleeping bodies. Never overwrite another addon's later hook.
-local oldVoice,wrapped
+local oldVoice,wrapped,oldWarp,warp
 function D.BindBoundary(add)
     oldVoice=(hook.GetTable().PlayerCanHearPlayersVoice or {}).RealisticVoice
     if oldVoice then
@@ -161,16 +107,27 @@ function D.BindBoundary(add)
     end
     add('PlayerCanHearPlayersVoice',voice)
     add('HG_PlayerCanHearPlayersVoice',voice)
+    -- A non-nil pitch adjustment can short-circuit EntityEmitSound.
+    oldWarp=(hook.GetTable().EntityEmitSound or {}).TimeWarpSounds
+    if oldWarp then
+        local pitch=oldWarp
+        warp=function(data)
+            local changed=pitch(data)
+            if changed and acoustic(data)==false then return false end
+            return changed
+        end
+        hook.Add('EntityEmitSound','TimeWarpSounds',warp)
+    end
+    add('HG_PlayerFootstep',step)
     add('EntityEmitSound',acoustic)
     add('EntityTakeDamage',D.Barrier)
-    add('PlayerInitialSpawn',viewer)
-    add('SetupPlayerVisibility',visibility)
-    add('FinishMove',fence)
-    add('EntityRemoved',remove)
+    D.BindIsolation(add)
     add('PlayerCanPickupWeapon',blockPickup)
     add('PlayerCanPickupItem',noUse)
     add('PlayerUse',noUse)
     add('PhysgunPickup',noUse)
+    add('CanProperty',function(p,_,e) return noUse(p,e) end)
+    add('CanTool',function(p,tr) return noUse(p,tr.Entity) end)
     add('GravGunPickupAllowed',noUse)
     add('CanPlayerEnterVehicle',noUse)
     add('ZB_CanLootInventory',function(p,e)
@@ -195,5 +152,10 @@ function D.FreeBoundary()
     if wrapped and (hook.GetTable().PlayerCanHearPlayersVoice or {}).RealisticVoice==wrapped then
         hook.Add('PlayerCanHearPlayersVoice','RealisticVoice',oldVoice)
     end
+    if warp and (hook.GetTable().EntityEmitSound or {}).TimeWarpSounds==warp then
+        hook.Add('EntityEmitSound','TimeWarpSounds',oldWarp)
+    end
+    oldWarp,warp=nil,nil
+    D.FreeIsolation()
     oldVoice,wrapped=nil,nil
 end
