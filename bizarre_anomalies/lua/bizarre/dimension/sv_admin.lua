@@ -13,8 +13,7 @@ end
 command('give',function(admin,args)
     local p=user(args[1])
     if not IsValid(p) or not p:Alive() or D.members[p] then BZ.Console(admin,'pd.user');return end
-    if not p:HasWeapon(D.class) then p:Give(D.class,true) end
-    BZ.Console(admin,p:HasWeapon(D.class) and 'pd.given' or 'pd.giveFailed')
+    BZ.Console(admin,D.Apply(p) and 'pd.given' or 'pd.giveFailed')
 end)
 command('force',function(admin,args)
     local a,b=user(args[1]),user(args[2])

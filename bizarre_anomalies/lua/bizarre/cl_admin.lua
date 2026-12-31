@@ -1,4 +1,5 @@
 local frame,status
+local guide=BZ.Guide
 local function click() surface.PlaySound("buttons/lightswitch2.wav") end
 local function soft() surface.PlaySound("buttons/blip1.wav") end
 local betaFill,betaText=Color(86,68,122),Color(239,227,255)
@@ -38,13 +39,15 @@ local function picker(parent)
         b.DoRightClick=function() BZ.SetLanguage('auto') end
     end
 end
--- A denied !bzr request offers only personal language settings, no catalog.
+-- The personal view has the same local guide but no admin catalog.
 local personal
 hook.Add('BZRLanguagePanel','BZ.Language',function()
     if IsValid(personal) then personal:MakePopup(); return end
     personal=vgui.Create('DFrame')
-    personal:SetSize(392,86); personal:Center(); personal:SetTitle('BZR'); personal:MakePopup()
+    personal:SetSize(math.min(392,ScrW()-32),132); personal:Center(); personal:SetTitle('BZR'); personal:MakePopup()
     picker(personal)
+    personal.OnRemove=guide.Close
+    local browse=guide.Browse(personal,personal); browse:Dock(BOTTOM); browse:DockMargin(4,4,4,4)
     local hint=vgui.Create('DLabel',personal)
     hint:Dock(FILL); hint:SetWrap(true)
     BZ.BindText(hint,'SetText','menu.personal')
@@ -55,6 +58,7 @@ end
 local function open(catalog)
     if IsValid(frame) then frame:Remove() end
     frame=vgui.Create('DFrame'); frame:SetSize(math.min(860,ScrW()-40),math.min(580,ScrH()-40)); frame:Center(); BZ.BindText(frame,'SetTitle','menu.title'); frame:MakePopup(); picker(frame); soft(); frame.OnClose=function() surface.PlaySound('buttons/button19.wav') end
+    frame.OnRemove=guide.Close
     local left=vgui.Create('DPanel',frame); left:Dock(LEFT); left:SetWide(230); left:DockMargin(0,0,8,0)
     local label=vgui.Create('DLabel',left); label:Dock(TOP); BZ.BindText(label,'SetText','menu.target'); label:SetDark(true); label:DockMargin(8,6,0,6)
     local players=vgui.Create('DListView',left); players:Dock(FILL); players:SetMultiSelect(false); BZ.BindText(players:AddColumn(''),'SetName','menu.player')
@@ -107,7 +111,13 @@ local function open(catalog)
         local panel=vgui.Create('DPanel',tabs); panel:DockPadding(7,7,7,7)
         local search=vgui.Create('DTextEntry',panel); search:Dock(TOP); BZ.BindText(search,'SetPlaceholderText','menu.search'); search:DockMargin(0,0,0,6)
         if kind==1 then
-            local hint=vgui.Create('DLabel',panel); hint:Dock(TOP); hint:SetTall(frame:GetWide()<730 and 38 or 25); hint:SetWrap(true); hint:SetDark(true); BZ.BindText(hint,'SetText','menu.toggle')
+            local bar=vgui.Create('DPanel',panel); bar:Dock(TOP); bar:DockMargin(0,0,0,6)
+            bar.Paint=function() end
+            local narrow=frame:GetWide()<730
+            bar:SetTall(narrow and 70 or 36)
+            local browse=guide.Browse(bar,frame); browse:Dock(narrow and TOP or RIGHT)
+            local hint=vgui.Create('DLabel',bar); hint:Dock(FILL); hint:DockMargin(0,0,6,0)
+            hint:SetWrap(true); hint:SetDark(true); BZ.BindText(hint,'SetText','menu.toggle')
         end
         if kind==2 then
             local hint=vgui.Create('DLabel',panel); hint:Dock(TOP); hint:SetTall(32); hint:SetWrap(true); hint:SetDark(true); BZ.BindText(hint,'SetText','menu.global')
@@ -120,11 +130,12 @@ local function open(catalog)
             local card=scroll:Add('DPanel'); card:Dock(TOP); card:DockMargin(0,0,0,8)
             card.Paint=function(self,w,h) draw.RoundedBox(7,0,0,w,h,Color(35,38,44)) end
             local head=vgui.Create('DButton',card); head:Dock(TOP); head:SetTall(58); head:SetText('')
+            guide.Attach(head,id,frame,true)
             head.Paint=function(self,w,h)
                 local on=BZ.EventActive(id)
                 draw.RoundedBox(7,0,0,w,h,on and palette.active or self:IsHovered() and palette.hover or palette.neutral)
                 draw.RoundedBox(2,0,7,4,h-14,on and palette.green or Color(143,125,190))
-                draw.SimpleText(name,'DermaDefaultBold',14,10,palette.text)
+                BZ.DrawLabel(w-92,name,'DermaDefaultBold',14,10,palette.text)
                 draw.SimpleText(on and BZ.L('menu.active') or BZ.L('menu.inactive'),'DermaDefault',14,32,on and palette.green or palette.muted)
                 draw.SimpleText(expanded[id] and '−' or '+','DermaLarge',w-19,h/2,palette.text,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
             end
@@ -202,7 +213,8 @@ local function open(catalog)
                     local row=scroll:Add('DButton'); row:Dock(TOP); row:DockMargin(0,0,0,5); row:SetTall(52); row:SetText('')
                     local help=kind==1 and ('help.'..id) or ('weapon.'..id:sub(11))
                     if BZ.L(help)~=help then BZ.BindText(row,'SetTooltip',help) end
-                    local badge=kind==1 and id=='schultz_ii' and 'BETA'
+                    guide.Attach(row,id,frame)
+                    local badge=kind==1 and (id=='schultz_ii' or id=='deadly_gamble') and 'BETA'
                     local titleWidth,badgeWidth
                     if badge then
                         surface.SetFont('DermaDefaultBold')
@@ -214,17 +226,17 @@ local function open(catalog)
                         draw.RoundedBox(5,0,0,w,h,on and palette.active or self:IsHovered() and palette.hover or palette.neutral)
                         if on then draw.RoundedBox(2,0,4,4,h-8,palette.green) end
                         if badge then
-                            local limit=math.max(1,w-32-badgeWidth)
+                            local limit=math.max(1,w-68-badgeWidth)
                             BZ.DrawLabel(limit,name,'DermaDefaultBold',12,10,palette.text)
                             local x=20+math.min(titleWidth,limit)
                             draw.RoundedBox(4,x,8,badgeWidth,18,betaFill)
                             draw.SimpleText(badge,'DermaDefaultBold',x+6,10,betaText)
                         else
-                            draw.SimpleText(name,'DermaDefaultBold',12,10,palette.text)
+                            BZ.DrawLabel(w-60,name,'DermaDefaultBold',12,10,palette.text)
                         end
                         local sub=kind==1 and (not IsValid(target) and BZ.L('menu.choose') or on and BZ.L('menu.remove') or BZ.L('menu.give')) or id
                         if item.missing and not on then sub=BZ.L('menu.missing') end
-                        BZ.DrawLabel(w-24,sub,'DermaDefault',12,30,on and palette.green or palette.muted)
+                        BZ.DrawLabel(w-60,sub,'DermaDefault',12,30,on and palette.green or palette.muted)
                     end
                     row.DoClick=function()
                         if item.missing and not BZ.AnomalyActive(selected(),id) then

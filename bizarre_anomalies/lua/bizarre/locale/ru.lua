@@ -1,5 +1,7 @@
 -- Client-facing BZR copy. Keep IDs and format arguments aligned across languages.
 local text={
+    ['help.deadly_gamble']="Слот 6. Наведи на игрока и нажми кнопку огня.\nНастоящие тела останутся без сознания.",
+
     ['pd.mine']="ВАШ ХОД",
     ['pd.theirs']="ХОД ПРОТИВНИКА",
     ['pd.spin']="ПРОКРУТИТЬ БАРАБАН",
@@ -21,8 +23,8 @@ local text={
     ['pd.error']="Ошибка измерения. Проверьте серверную консоль.",
     ['pd.target']="Наведитесь на другого игрока в пределах 400 units.",
     ['pd.user']="Проверьте UserID игрока командой status.",
-    ['pd.given']="POCKET DIMENSION выдан в слот 6.",
-    ['pd.giveFailed']="Не удалось выдать тестовое оружие.",
+    ['pd.given']="DEADLY GAMBLE теперь в слоте 6.",
+    ['pd.giveFailed']="Не удалось выдать DEADLY GAMBLE.",
     ['pd.prepare']="Подготовка комнаты и проверка обоих клиентов.",
     ['pd.end']="Завершение сеанса.",
     ['pd.empty']="Активных комнат нет.",
@@ -100,7 +102,7 @@ local text={
     ['admin.breakable']="Разрушимые · реакция по типу",
     ['admin.breaking']="Разрушение дверей",
     ['admin.cleared']="Все эффекты сброшены.",
-    ['admin.denied']="[BZR] Только администратор.",
+    ['admin.denied']="[BZR] Выдавать аномалии могут только админы. Справочник открыт всем.",
     ['admin.done']="Событие выполнено.",
     ['admin.doors']="Одиннадцать случайных типов дверей. E — взаимодействие, R с кулаками — стук.",
     ['admin.failed']="Не удалось выполнить. Проверь состояние игрока и консоль.",
@@ -277,7 +279,7 @@ local text={
     ['menu.no']="Нет",
     ['menu.noWeapons']="В BZR пока нет собственного оружия.",
     ['menu.none']="Пока нет зарегистрированных элементов.",
-    ['menu.personal']="Консоль доступна только администраторам. Здесь можно выбрать свой язык. ПКМ — как в игре.",
+    ['menu.personal']="Здесь можно почитать про все аномалии. Чтобы вернуть язык игры, нажми ПКМ на флаг.",
     ['menu.player']="Игрок",
     ['menu.refresh']="Обновить список",
     ['menu.remove']="АКТИВНО — нажми, чтобы снять",
@@ -734,4 +736,5 @@ local text={
     ['woud.wound']="есть открытая рана",
 }
 for i,phrase in ipairs(include('bizarre/locale/typing_ru.lua')) do text['typing.'..i]=phrase end
+for id,value in pairs(include('bizarre/locale/guide_ru.lua')) do text[id]=value end
 return text

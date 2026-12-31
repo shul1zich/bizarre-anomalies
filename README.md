@@ -1,4 +1,13 @@
-# Bizarre Anomalies v0.24.0 — DEADLY GAMBLE
+# Bizarre Anomalies v0.25.0 · DEADLY GAMBLE & ANOMALY GUIDE
+**EN** · Type `!bzr` and open **Anomalies → Anomaly guide**. All 19 entries are available to everyone, including the four weapons and the server event. Click **?** on a card to check your controls without changing the selected player’s loadout. Expand a move to see its limits. Close with the cross, Escape or a click outside.
+
+**RU** · Напишите `!bzr` и откройте **Аномалии → Справочник аномалий**. Внутри все 19 описаний, включая четыре оружия и событие. Кнопка **?** на карточке показывает ваши клавиши и условия применения. Нажмите на название приёма для подробностей. Закрыть окно можно крестиком, клавишей Escape или щелчком за пределами окна.
+
+**19 · DEADLY GAMBLE · BETA**
+
+Admins can now toggle the challenge under **Anomalies**. Select the player, click **19 · DEADLY GAMBLE** and have them equip the ability in slot 6. Aim at another human within 400 units and use primary fire. Click the card again to revoke it. Removing it from the initiator brings both players back.
+
+Администратор выбирает игрока во вкладке **Аномалии** и нажимает **19 · DEADLY GAMBLE**. Владелец берёт способность в шестом слоте, наводится на другого игрока в пределах 400 юнитов и нажимает ЛКМ. Повторный клик администратора снимает способность. Если снять её у инициатора во время партии, оба участника вернутся.
 
 > **[POCKET DIMENSION · RUSSIAN ROULETTE](bizarre_anomalies/POCKET_DIMENSION.md)**
 >
@@ -6,9 +15,9 @@
 >
 > Два игрока, один MR-96 и один патрон. Первым ходит инициатор. Наведитесь на соперника и нажмите ЛКМ или удерживайте Q, чтобы прокрутить барабан либо выстрелить в себя. Холостой спуск в себя сохраняет ход, в соперника — передаёт ему оружие. Настоящие тела остаются уязвимыми снаружи.
 >
-> Update both clients and the server together. Run `status`, then `bz_dimension_force 3 7` with the two UserIDs. Check `bz_dimension_status` during the handoff. No bots or spare slots required.
+> Update the server and clients together. For a forced test run `status`, then `bz_dimension_force 3 7` with the two UserIDs. Check `bz_dimension_status` during the handoff. No bots or spare slots required.
 >
-> Обновите сервер и оба клиента одновременно. Для запуска замените `3` и `7` в `bz_dimension_force 3 7` на UserID из `status`. В одиночной игре доступна проверка физической комнаты через `bz_dimension_room_here`, `bz_dimension_room_tp` и `bz_dimension_room_remove`. Для самой партии нужны два человека.
+> Обновите сервер и оба клиента одновременно. Для принудительной проверки замените `3` и `7` в `bz_dimension_force 3 7` на UserID из `status`. В одиночной игре доступна проверка физической комнаты через `bz_dimension_room_here`, `bz_dimension_room_tp` и `bz_dimension_room_remove`. Для самой партии нужны два человека.
 
 Bizarre Anomalies is a multiplayer addon for **Garry’s Mod with Z-City**. Stop time, fight for control of another player's mind in a series of skill checks, or send a double ahead while you slip away. The powers interact with Z-City’s weapons, injuries and ragdolls. This build includes both forms of SCHULTZ, TIME STOP, PARALLEL PARADOX and the server-wide Door Paradox event.
 
@@ -41,12 +50,12 @@ Bizarre Anomalies is a multiplayer addon for **Garry’s Mod with Z-City**. Stop
 ### Getting started
 
 1. Install Z-City separately. Put the `bizarre_anomalies` folder in `garrysmod/addons/` and restart the server. Update the server and client files together.
-2. Type `!bzr` in chat. Admins can select a player, grant weapons, toggle anomalies and run events. Hover over an entry for its controls. PARALLEL PARADOX requires a map with a NavMesh.
+2. Type `!bzr` in chat. Admins can select a player, grant weapons, toggle anomalies and run events. Use the question mark on any card to check its controls. PARALLEL PARADOX requires a map with a NavMesh.
 3. Choose **EN** or **RU** in the top right. Everyone can change their own language, including players without admin rights. Right-click either flag to follow the game again. In automatic mode, Russian uses RU and all other settings use EN. Your choice stays on this device across restarts and server changes.
 
 ### Язык интерфейса
 
-Введите `!bzr` в чат. В правом верхнем углу нажмите **EN** или **RU**. ПКМ по любому флагу возвращает автоматический выбор. Если в игре выбран русский, BZR использует русский. Для остальных языков и при отсутствии настройки включается английский. Без прав администратора откроется только выбор языка.
+Введите `!bzr` в чат. В правом верхнем углу нажмите **EN** или **RU**. ПКМ по любому флагу возвращает автоматический выбор. Если в игре выбран русский, BZR использует русский. Для остальных языков и при отсутствии настройки включается английский. Без прав администратора доступны выбор языка и весь справочник.
 
 То же самое можно сделать в клиентской консоли командами `bz_language ru`, `bz_language en` и `bz_language auto`. Выбор сохраняется на этом компьютере после перезапуска и при смене сервера.
 

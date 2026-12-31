@@ -2,6 +2,7 @@
 -- Optionally run Z-City's actual Org Think driver and knockout decisions
 -- against the same controlled events (BZ_ZCITY_FULL_ROOT).
 SERVER=true; CLIENT=false; BZ={}
+function BZ.SetAnomalyActive(p,id,on) p:SetNWBool('BZ.Anomaly.'..id,on) end
 local checks,now,serial,capacity=0,10,0,32
 local function check(x,msg) checks=checks+1;assert(x,(msg or "check").." @ "..debug.traceback()) end
 local function noop() end
@@ -782,6 +783,36 @@ do
         check(player.GetCount()==room.before and room.before==room.during and created==0)
         a:SetEyeAngles(Angle(0,0,0));b:SetEyeAngles(Angle(0,180,0))
         return room,game,gun
+    end
+    -- Both participants may own a grant. Removing the target's separate
+    -- grant must neither end the match nor invalidate its one shared gun.
+    do
+        local flag='BZ.Anomaly.deadly_gamble'
+        b.bot=true;check(not D.Apply(b));b.bot=false
+        check(D.Apply(a) and D.Apply(b) and a:GetNWBool(flag))
+        local grant=a:GetWeapon(D.class)
+        check(D.Apply(a) and D.Owns(a,grant) and a:GetWeapon(D.class)==grant)
+        OverrideSpawn=true;hook.Run('PlayerSpawn',a);OverrideSpawn=nil
+        check(D.Owns(a,grant))
+        local room,game,gun=ready()
+        check(not D.Apply(a) and not D.Apply(b))
+        check(D.Remove(b) and not b:GetNWBool(flag) and room.phase=='fight')
+        check(not D.Remove(b) and IsValid(gun) and game.gun==gun)
+        check(D.Remove(a) and not IsValid(grant) and not a:GetNWBool(flag))
+        check(room.phase=='returning' and room.reason=='admin')
+        clear()
+        check(not IsValid(gun) and a.weapon==old and old:Clip1()==3 and not a:HasWeapon(D.class))
+        check(D.Apply(a))
+        a:GetWeapon(D.class):Remove()
+        check(not a:GetNWBool(flag) and not D.Remove(a))
+        for _,event in ipairs({'PlayerDeath','PlayerSilentDeath','PlayerSpawn','PlayerDisconnected'}) do
+            check(D.Apply(a))
+            hook.Run(event,a)
+            check(not a:GetNWBool(flag) and not a:HasWeapon(D.class),event)
+        end
+        check(D.Apply(a) and D.Apply(b))
+        D.Cleanup('round')
+        check(not a:GetNWBool(flag) and not b:GetNWBool(flag))
     end
     local function live(target,action)
         local s,g,w=ready()

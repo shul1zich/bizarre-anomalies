@@ -1,5 +1,7 @@
 -- Client-facing BZR copy. Keep IDs and format arguments aligned across languages.
 local text={
+    ['help.deadly_gamble']="Slot 6. Aim at a player and fire to challenge them.\nBoth real bodies stay behind, unconscious.",
+
     ['pd.mine']="YOUR TURN",
     ['pd.theirs']="OPPONENT’S TURN",
     ['pd.spin']="SPIN CYLINDER",
@@ -21,8 +23,8 @@ local text={
     ['pd.error']="Room error. Check the server console.",
     ['pd.target']="Aim at another player within 400 units.",
     ['pd.user']="Check the player UserID with status.",
-    ['pd.given']="POCKET DIMENSION equipped in slot 6.",
-    ['pd.giveFailed']="Could not give the test weapon.",
+    ['pd.given']="DEADLY GAMBLE equipped in slot 6.",
+    ['pd.giveFailed']="Couldn’t equip DEADLY GAMBLE.",
     ['pd.prepare']="Preparing the room and checking both clients.",
     ['pd.end']="Ending the session.",
     ['pd.empty']="No active rooms.",
@@ -100,7 +102,7 @@ local text={
     ['admin.breakable']="Breakable · varies by type",
     ['admin.breaking']="Door destruction",
     ['admin.cleared']="All effects cleared.",
-    ['admin.denied']="[BZR] Admins only.",
+    ['admin.denied']="[BZR] Only admins can grant abilities. Everyone can use the guide.",
     ['admin.done']="Event updated.",
     ['admin.doors']="Eleven ways a door can ruin your day. E to use, R with fists to knock.",
     ['admin.failed']="Action failed. Check the player and the console.",
@@ -277,7 +279,7 @@ local text={
     ['menu.no']="No",
     ['menu.noWeapons']="No BZR weapons available.",
     ['menu.none']="Nothing registered yet.",
-    ['menu.personal']="Only admins can use the console. Choose your language above, or right-click to use the game language.",
+    ['menu.personal']="Browse every anomaly here. Right-click a flag to use the game language.",
     ['menu.player']="Player",
     ['menu.refresh']="Refresh players",
     ['menu.remove']="ACTIVE — click to remove",
@@ -754,4 +756,5 @@ local text={
     ['woud.walk']="walking on solid ground",
     ['woud.wound']="an open wound",
 }
+for id,value in pairs(include('bizarre/locale/guide_en.lua')) do text[id]=value end
 return text

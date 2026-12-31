@@ -108,6 +108,7 @@ function D.Cleanup(why)
         dispose(s,why=='map')
     end
     if why=='map' or why=='reload' or why=='shutdown' or why=='round' then
+        D.Reset()
         for p,w in pairs(D.waking) do
             if why=='map' and valid(p) and p:Alive() and valid(w.rag) and p.FakeRagdoll==w.rag then
                 D.Protect(D.BeforeCleanup,p)
@@ -316,6 +317,7 @@ function D.Start(a,b,force,admin)
     return true
 end
 function D.Activate(p)
+    if not D.Owns(p,p:GetActiveWeapon()) or D.members[p] then return end
     local q=D.Target(p)
     if not q then BZ.Notify(p,'pd.target');return end
     local ok,why=D.Start(p,q)
@@ -328,4 +330,5 @@ hook.Add('ZB_EndRound',ID,function() D.Cleanup('round') end)
 hook.Add('ZB_PreRoundStart',ID,function() D.Cleanup('round') end)
 hook.Add('ShutDown',ID,function() D.Cleanup('shutdown') end)
 hook.Add('OnReloaded',ID,function() D.Cleanup('reload') end)
+include('bizarre/dimension/sv_anomaly.lua')
 include('bizarre/dimension/sv_admin.lua')

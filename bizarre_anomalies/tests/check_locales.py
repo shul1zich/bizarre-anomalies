@@ -13,6 +13,9 @@ def check(ok, where, msg):
 
 def keys(code):
     text = (locale / (code+'.lua')).read_text(encoding='utf-8')
+    guide = (locale / ('guide_'+code+'.lua')).read_text(encoding='utf-8')
+    check('—' not in guide, code, 'long dash in guide text')
+    text += guide
     counts = collections.Counter(re.findall(r"^\s*\['([\w.]+)'\]\s*=", text, re.M))
     for k, n in counts.items():
         check(n == 1, code, f'duplicate key {k}')

@@ -1,8 +1,8 @@
 SWEP.Base='weapon_base'
-SWEP.PrintName='POCKET DIMENSION'
+SWEP.PrintName='DEADLY GAMBLE'
 SWEP.Category='Bizarre Anomalies'
 SWEP.Spawnable=false
-SWEP.AdminOnly=true
+SWEP.AdminOnly=false
 SWEP.Slot=5
 SWEP.SlotPos=8
 SWEP.Weight=0

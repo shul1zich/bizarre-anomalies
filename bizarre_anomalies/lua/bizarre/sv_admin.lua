@@ -24,6 +24,7 @@ end
 if BZ.Paradox then BZ.RegisterAnomaly('parallel_paradox','15 — PARALLEL PARADOX',BZ.Paradox.Apply,BZ.Paradox.Remove,BZ.Paradox.Reset) end
 if BZ.Axis then BZ.RegisterAnomaly('off_axis','16 — OFF AXIS',BZ.Axis.Apply,BZ.Axis.Remove,BZ.Axis.Reset) end
 if BZ.Diver then BZ.RegisterAnomaly('diver_down','17 — DIVER DOWN',BZ.Diver.Apply,BZ.Diver.Remove,BZ.Diver.Reset) end
+if BZ.Dimension then BZ.RegisterAnomaly('deadly_gamble','19 — DEADLY GAMBLE',BZ.Dimension.Apply,BZ.Dimension.Remove,BZ.Dimension.Reset) end
 if BZ.Inverse then BZ.RegisterAnomaly('inverse','18 — INVERSE',BZ.Inverse.Apply,BZ.Inverse.Remove,BZ.Inverse.Reset) end
 if BZ.TimeStop then BZ.RegisterAnomaly('time_stop','14 — TIME STOP',BZ.TimeStop.Apply,BZ.TimeStop.Remove,BZ.TimeStop.Reset) end
 if BZ.Revenant then BZ.RegisterAnomaly('schultz_ii','13 — SCHULTZ II · THE REVENANT',BZ.Revenant.Apply,BZ.Revenant.Remove,BZ.Revenant.Reset) end
@@ -115,7 +116,16 @@ net.Receive('bz_admin_action',function(_,p)
     local kind,id,target=net.ReadUInt(2),net.ReadString(),net.ReadEntity()
     if #id>128 then return end
     if kind==3 then local success=BZ.ResetAllAnomalies(); reply(p,success and 'admin.cleared' or 'admin.partial',success); return end
-    if kind~=2 and (not IsValid(target) or not target:IsPlayer() or target.BZPocket or (not target:Alive() and not (kind==1 and (id=='mandom' or id=='schultz_ii') and BZ.AnomalyActive(target,id)))) then reply(p,'admin.living'); return end
+    if kind~=2 then
+        if not IsValid(target) or not target:IsPlayer() then reply(p,'admin.living'); return end
+        local removing=kind==1 and BZ.AnomalyActive(target,id)
+        -- A challenge can be revoked while the owner's real body is parked.
+        -- Never grant a new SWEP or change other powers on a temporary body.
+        local blocked=target.BZPocket and not (removing and id=='deadly_gamble')
+        if blocked or (not target:Alive() and not (removing and (id=='mandom' or id=='schultz_ii'))) then
+            reply(p,'admin.living'); return
+        end
+    end
     local ok,result,msg,n,total
     if kind==0 then
         if not A.weapon[id] then reply(p,'admin.badWeapon'); return end

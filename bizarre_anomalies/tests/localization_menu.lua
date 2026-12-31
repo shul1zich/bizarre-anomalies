@@ -1,7 +1,7 @@
 -- Simulate opening a catalog and changing languages without re-opening it.
 BZ={EventActive=function() return false end,AnomalyActive=function() return false end}
 local s=dofile('tests/fixtures/locale.lua')
-local panels,handlers={},{}
+local panels,handlers,registered={},{},{}
 local function noop() end
 local function yes() return true end
 local p={Nick=function() return 'Delta' end,IsBot=yes,Alive=function() return false end}
@@ -9,16 +9,19 @@ function LocalPlayer() return p end
 player={GetAll=function() return {p} end}
 function IsValid(x) return type(x)=='table' and not x.removed end
 function GetGlobalString(_,d) return d end
-function ScrW() return 800 end
-function ScrH() return 600 end
+TEXT_ALIGN_LEFT,TEXT_ALIGN_CENTER=0,1
+local sw,sh=800,600
+function ScrW() return sw end
+function ScrH() return sh end
 function Color(...) return {...} end
 unpack=unpack or table.unpack
 surface={PlaySound=noop,SetFont=noop,GetTextSize=function(v) return #v*7 end}
 chat={AddText=noop}
-hook={Add=function(key,id,fn)
+hook={Remove=function(key,id) registered[key..id]=nil end,Add=function(key,id,fn)
+    if type(id)=='string' then registered[key..id]=fn end
     s.events[key]=s.events[key] or {}
     table.insert(s.events[key],function(...)
-        if type(id)=='string' then fn(...) elseif IsValid(id) then fn(id,...) end
+        if type(id)=='string' then if registered[key..id]==fn then fn(...) end elseif IsValid(id) then fn(id,...) end
     end)
 end}
 local methods={}
@@ -34,7 +37,20 @@ vgui={Create=function(kind,parent)
 end}
 function methods:GetChildren() return self.children end
 function methods:GetText() return self.Text end
-function methods:SetSize(w) self.Wide=w end
+function methods:SetSize(w,h) self.Wide,self.Tall=w,h end
+function methods:SetPos(x,y) self.x,self.y=x,y end
+function methods:SetTall(h) self.Tall=h end
+function methods:GetTall() return self.Tall end
+function methods:Remove()
+    if self.removed then return end
+    self.removed=true
+    for _,child in ipairs(self.children) do child:Remove() end
+    if self.OnRemove then self:OnRemove() end
+end
+methods.SetZPos=noop
+methods.RequestFocus=noop
+methods.ScrollToChild=noop
+methods.IsHovered=yes
 function methods:GetWide() return self.Wide end
 function methods:Add(kind) return vgui.Create(kind,self) end
 function methods:GetValue() return self.value end
@@ -68,10 +84,10 @@ local function find(kind,attr,val)
     end
     error(kind..' not found: '..tostring(val))
 end
+dofile('lua/bizarre/cl_guide.lua')
 dofile('lua/bizarre/cl_admin.lua')
-receive('bz_admin_open',1,'weapon_bz_wou','11 — WONDER OF U',6,'inverse','18 — INVERSE','diver_down','17 — DIVER DOWN','off_axis','16 — OFF AXIS','parallel_paradox','15 — PARALLEL PARADOX',false,'schultz_ii','13 — SCHULTZ II · THE REVENANT','schultz','SCHULTZ',
-    1,'door_paradox','Door Paradox','admin.doors',2,'mode','admin.scale',2,'rare','admin.rare','all','admin.all',
-    'revenge','admin.breaking',2,'off','admin.unbreakable','on','admin.breakable')
+local catalog=dofile('tests/fixtures/guide_server.lua')
+receive(unpack(catalog))
 receive('bz_admin_reply','doors.started',true,4,10)
 local frame=find('DFrame')
 local list=find('DListView')
@@ -84,7 +100,7 @@ local function check(lang)
     find('column','Name',BZ.L('menu.player'))
     find('DTab','Text',BZ.L('menu.events'))
     find('DButton','Tooltip',BZ.L('weapon.wou'))
-    for _,key in ipairs({'help.inverse','help.diver_down','help.off_axis','help.parallel_paradox','help.schultz_ii','help.schultz','weapon.wou'}) do
+    for _,key in ipairs({'help.deadly_gamble','help.inverse','help.diver_down','help.off_axis','help.parallel_paradox','help.schultz_ii','help.schultz','weapon.wou'}) do
         local row=find('DButton','Tooltip',BZ.L(key))
         row.IsHovered=yes
         local count,experimental=0,0
@@ -99,7 +115,7 @@ local function check(lang)
         end}
         row:Paint(420,52)
         assert(experimental==0)
-        assert(count==(key=='help.schultz_ii' and 1 or 0))
+        assert(count==((key=='help.schultz_ii' or key=='help.deadly_gamble') and 1 or 0))
     end
     find('DLabel','Text',BZ.L('doors.started',4,10))
     find('DLabel','Text',BZ.L('admin.scale'))
@@ -117,5 +133,125 @@ BZ.Notify(p,'admin.denied') -- bots do not receive messages
 assert(#panels==total)
 BZ.Notify({IsBot=function() return false end},'admin.denied')
 find('DLabel','Text',BZ.L('menu.personal'))
-assert(#panels==total+5)
+assert(#panels==total+6)
 print('Admin and personal language panels, in-place switch, selections, event options, modal and tooltips OK')
+
+-- Dispatch the actual nested buttons. The packet stub raises on ANY send.
+local personal=panels[total+1]
+local browse=personal.children[2]
+assert(personal.kind=='DFrame' and browse.kind=='DButton')
+local questions={}
+for _,obj in ipairs(panels) do
+    if obj.Tooltip==BZ.L('guide.open') then questions[#questions+1]=obj end
+end
+assert(#questions==19 and #BZ.Guide.cards==19)
+local titles={}
+local ids={'hip','voice','weapon_bz_mirror','door_paradox','mandom','debt','weapon_bz_puppet','rage','evade',
+    'weapon_bz_erasure','weapon_bz_wou','schultz','schultz_ii','time_stop','parallel_paradox','off_axis','diver_down','inverse','deadly_gamble'}
+for n,c in ipairs(BZ.Guide.cards) do
+    assert(c.id==ids[n] and c.number==string.format('%02d',n))
+    titles[c.name]=c
+end
+KEY_J,KEY_ESCAPE=20,70
+gui={HideGameUI=noop}
+input={LookupBinding=function(k)
+    return ({['+attack']='mouse1',['+attack2']='mouse2',['+menu']='b',['+use']='f',['+jump']='space'})[k] or 'u'
+end,GetKeyName=function(k) return k==20 and 'j' or 'p' end}
+function GetConVar(k)
+    return {GetInt=function() return k=='bz_ts_key' and 0 or k=='bz_debt_key' and 0 or 41 end}
+end
+BZ.Axis={Key=function() return 'L' end}
+local function pixels(str) return utf8.len(str)*8,17 end
+surface.CreateFont=noop
+surface.GetTextSize=pixels;s.width=pixels
+surface.SetDrawColor=noop;surface.DrawRect=noop;surface.DrawLine=noop
+math.Approach=function(_,target) return target end
+function RealFrameTime() return .016 end
+local function lastPanel()
+    for i=#panels,1,-1 do if panels[i].kind=='EditablePanel' and IsValid(panels[i]) then return panels[i] end end
+end
+local seen={}
+draw={RoundedBox=noop,SimpleText=function(str)
+    assert(not str:find('^guide%.'),str)
+    seen[str]=true
+end}
+local function paint(modal)
+    seen={}
+    local sheet=modal.children[#modal.children]
+    assert(sheet.x>0 and sheet.y>0 and sheet.x+sheet.Wide<=sw and sheet.y+sheet.Tall<=sh)
+    modal:Paint(sw,sh);sheet:Paint(sheet.Wide,sheet.Tall)
+    local scroll=sheet.children[2]
+    assert(scroll.Wide>0 and scroll.Tall>0 and scroll.y+scroll.Tall<=sheet.Tall)
+    for _,row in ipairs(scroll.children) do
+        assert(row.Tall>0)
+        row:Paint(scroll.Wide-16,row.Tall)
+        if row.DoClick and row~=scroll.children[#scroll.children] then
+            local old=row.Tall
+            row:DoClick();assert(row.expanded and row.Tall>old)
+            row:Paint(scroll.Wide-16,row.Tall)
+            row:DoClick();assert(not row.expanded and row.Tall==old)
+        end
+        for _,entry in ipairs(row.children) do
+            assert(entry.x+entry.Wide<=scroll.Wide-16)
+            entry:Paint(entry.Wide,entry.Tall)
+        end
+    end
+    return sheet,scroll
+end
+local openings=0
+for _,lang in ipairs({'ru','en'}) do
+    s.manualChoice(lang)
+    for _,resolution in ipairs({{480,320},{640,480},{800,600},{1366,768},{2560,1440}}) do
+        sw,sh=table.unpack(resolution)
+        local unique={}
+        for i,q in ipairs(questions) do
+            q:Paint(34,40)
+            q:DoClick()
+            local modal=assert(lastPanel())
+            local sheet,scroll=paint(modal)
+            assert(seen[BZ.L('guide.controls')])
+            for name,card in pairs(titles) do
+                if seen[name] then
+                    assert(not unique[name]);unique[name]=true
+                    if card.id=='mandom' then assert(seen.P) end
+                    if card.id=='time_stop' then assert(seen.J) end
+                    if card.id=='debt' then assert(seen[BZ.L('guide.none')]) end
+                    if card.id=='off_axis' then assert(seen.L) end
+                    if card.id=='deadly_gamble' then assert(seen.B and seen[BZ.L('guide.m1')]) end
+                end
+            end
+            if i%4==0 then
+                modal:OnKeyCodePressed(KEY_ESCAPE)
+            elseif i%4==1 then
+                sheet.children[1]:DoClick()
+            elseif i%4==2 then
+                sheet.LocalCursorPos=function() return 20,20 end
+                modal:OnMousePressed();assert(IsValid(modal))
+                sheet.LocalCursorPos=function() return -1,20 end
+                modal:OnMousePressed()
+            else
+                assert(registered['OnPauseMenuShowBZ.Guide.Modal']()==false)
+            end
+            assert(not IsValid(modal))
+            for key in pairs(registered) do assert(not key:find('BZ.Guide.Modal',1,true)) end
+            openings=openings+1
+        end
+        for name in pairs(titles) do assert(unique[name],name) end
+    end
+end
+browse:Paint(360,30);browse:DoClick()
+local modal=assert(lastPanel())
+local _,scroll=paint(modal)
+for name in pairs(titles) do assert(seen[name],name) end
+scroll.children[1].children[1]:DoClick()
+_,scroll=paint(modal)
+assert(seen['THICC ASS'])
+s.manualChoice('ru');sw,sh=400,350;s.run('OnScreenSizeChanged')
+_,scroll=paint(modal)
+assert(seen['THICC ASS'] and seen[BZ.L('guide.controls')])
+scroll.children[#scroll.children]:DoClick()
+paint(modal)
+assert(seen[BZ.L('guide.all')])
+personal:Remove()
+assert(not lastPanel() and field.value=='WONDER' and list:GetLine(list:GetSelectedLine()).BZTarget==p)
+print('Anomaly guide',openings,'card opens, mock font widths, 5 sizes, live resize, hotkeys, details, close paths and public index OK')
