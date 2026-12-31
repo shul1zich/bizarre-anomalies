@@ -1,5 +1,15 @@
 -- Client-facing BZR copy. Keep IDs and format arguments aligned across languages.
 local text={
+    ['welcome.thanks']="Thanks for downloading Bizarre Anomalies!",
+    ['welcome.command']="Type this command in chat to open the addon menu",
+    ['welcome.sandbox']="This addon was primarily made for messing around with friends in Sandbox.",
+    ['welcome.requires']="Z-City is required.",
+    ['welcome.balance']="I've tried my best to balance everything, but some abilities might still be a little overpowered :)",
+    ['welcome.feedback']="Got a suggestion? Found a bug? Didn't like something? Let me know in the comments on the Steam Workshop page!",
+    ['welcome.play']="Have fun.",
+    ['welcome.ok']="GOT IT",
+    ['welcome.copy']="Copy command",
+    ['welcome.copied']="Copied",
     ['help.deadly_gamble']="Slot 6. Aim at a player and fire to challenge them.\nBoth real bodies stay behind, unconscious.",
 
     ['pd.mine']="YOUR TURN",
@@ -277,9 +287,10 @@ local text={
     ['menu.mesh']="PARALLEL PARADOX requires a map with a NavMesh.",
     ['menu.missing']="UNAVAILABLE · No NavMesh on this map",
     ['menu.no']="No",
-    ['menu.noWeapons']="No BZR weapons available.",
     ['menu.none']="Nothing registered yet.",
-    ['menu.personal']="Browse every anomaly here. Right-click a flag to use the game language.",
+    ['menu.personal']="Click the yellow question mark above to browse the guide. Right-click a flag to use the game language.",
+    ['menu.controls']="LMB  ·  Give / remove      RMB  ·  Guide",
+    ['menu.eventHint']="LMB  ·  Options      RMB  ·  Guide",
     ['menu.player']="Player",
     ['menu.refresh']="Refresh players",
     ['menu.remove']="ACTIVE — click to remove",
@@ -292,8 +303,6 @@ local text={
     ['menu.stop']="Stop",
     ['menu.target']="TARGET",
     ['menu.title']="BZR / Admin console",
-    ['menu.toggle']="Green means active. Click an effect to toggle it.",
-    ['menu.weapons']="Weapons",
     ['menu.yes']="Yes",
 
     ['mind.begin']="INTRUSION STARTED",

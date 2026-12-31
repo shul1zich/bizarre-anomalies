@@ -1,7 +1,12 @@
-# Bizarre Anomalies v0.25.0 · DEADLY GAMBLE & ANOMALY GUIDE
-**EN** · Type `!bzr` and open **Anomalies → Anomaly guide**. All 19 entries are available to everyone, including the four weapons and the server event. Click **?** on a card to check your controls without changing the selected player’s loadout. Expand a move to see its limits. Close with the cross, Escape or a click outside.
+# Bizarre Anomalies v0.26.0 · UI REFINEMENT & WELCOME SCREEN
 
-**RU** · Напишите `!bzr` и откройте **Аномалии → Справочник аномалий**. Внутри все 19 описаний, включая четыре оружия и событие. Кнопка **?** на карточке показывает ваши клавиши и условия применения. Нажмите на название приёма для подробностей. Закрыть окно можно крестиком, клавишей Escape или щелчком за пределами окна.
+**EN** · Type `!bzr` in chat. The yellow **?** next to the language flags opens all 19 guides for everyone. In the admin menu, right-click a card to read its guide. Left-click under **Anomalies** to give or remove a power. Blue means the selected player has the weapon. Green marks other active anomalies. **Events** has the server-wide settings.
+
+New players get a welcome screen after they can control their character. Click `!bzr` to copy it. Use **Got it** or Escape to dismiss the screen on this device. Enter `bz_help` in the client console to reopen it anytime.
+
+**RU** · Напишите `!bzr` в чат. Жёлтый **?** справа от флагов открывает все 19 описаний для любого игрока. В меню администратора ПКМ по карточке открывает справку. Во вкладке **Аномалии** ЛКМ выдаёт или снимает способность. Синий цвет означает, что у выбранного игрока есть оружие, зелёный отмечает остальные активные аномалии. Настройки для всего сервера остались во вкладке **Ивенты**.
+
+При первом знакомстве приветствие появится, когда вы уже управляете персонажем. Нажмите на `!bzr`, чтобы скопировать команду. Кнопка **Понятно** или Escape закроет окно и сохранит выбор на этом компьютере. Чтобы открыть окно снова, введите `bz_help` в клиентской консоли.
 
 **19 · DEADLY GAMBLE · BETA**
 
@@ -50,7 +55,7 @@ Bizarre Anomalies is a multiplayer addon for **Garry’s Mod with Z-City**. Stop
 ### Getting started
 
 1. Install Z-City separately. Put the `bizarre_anomalies` folder in `garrysmod/addons/` and restart the server. Update the server and client files together.
-2. Type `!bzr` in chat. Admins can select a player, grant weapons, toggle anomalies and run events. Use the question mark on any card to check its controls. PARALLEL PARADOX requires a map with a NavMesh.
+2. Type `!bzr` in chat. Admins can select a player, toggle powers and run events. Right-click a card to check the controls. PARALLEL PARADOX requires a map with a NavMesh.
 3. Choose **EN** or **RU** in the top right. Everyone can change their own language, including players without admin rights. Right-click either flag to follow the game again. In automatic mode, Russian uses RU and all other settings use EN. Your choice stays on this device across restarts and server changes.
 
 ### Язык интерфейса

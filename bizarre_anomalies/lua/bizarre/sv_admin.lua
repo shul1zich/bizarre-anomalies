@@ -43,6 +43,7 @@ BZ.RegisterEvent('door_paradox','Door Paradox','admin.doors',{
     {id='mode',title='admin.scale',choices={{'rare','admin.rare'},{'all','admin.all'}}},
     {id='revenge',title='admin.breaking',choices={{'off','admin.unbreakable'},{'on','admin.breakable'}}}
 },function(opts) return BZ.Doors.Start(opts.mode,opts.revenge=='on') end,BZ.Doors.Stop)
+local gear=include('bizarre/sv_admin_gear.lua')
 -- Reset each module independently: a failure in one must not block others.
 function BZ.ResetAllAnomalies()
     local success=true
@@ -64,6 +65,8 @@ function BZ.ResetAllAnomalies()
             if not ok then success=false; ErrorNoHalt('[BZR] reset weapon '..id..': '..tostring(err)..'\n') end
         end
     end
+    local gearOK,gearError=pcall(gear.Reset)
+    if not gearOK then success=false; ErrorNoHalt('[BZR] reset inventory '..tostring(gearError)..'\n') end
     for id,entry in pairs(A.event) do
         if isfunction(entry.reset) then
             local ok,err=pcall(entry.reset)
@@ -81,6 +84,8 @@ local function allowed(p) return IsValid(p) and p:IsPlayer() and p:IsAdmin() end
 local function open(p)
     if not allowed(p) then if IsValid(p) then BZ.Notify(p,'admin.denied') end; return end
     if (p.BZRNextMenu or 0)>CurTime() then return end; p.BZRNextMenu=CurTime()+0.5
+    -- Reconcile once on opening, including loadouts supplied by other addons.
+    for _,target in ipairs(player.GetAll()) do gear.Refresh(target) end
     net.Start('bz_admin_open')
     for _,kind in ipairs({'weapon','anomaly','event'}) do
         local entries={}; for id,a in pairs(A[kind]) do entries[#entries+1]={id,a.title} end
@@ -129,14 +134,8 @@ net.Receive('bz_admin_action',function(_,p)
     local ok,result,msg,n,total
     if kind==0 then
         if not A.weapon[id] then reply(p,'admin.badWeapon'); return end
-        if not weapons.GetStored(id) then reply(p,'admin.loading'); return end
-        local entry=A.weapon[id]
-        if isfunction(entry.give) then ok,result=pcall(entry.give,target,p)
-        else
-            ok,result=pcall(target.Give,target,id)
-            result=ok and (IsValid(result) or target:HasWeapon(id))
-        end
-        msg='admin.given'
+        ok,result,msg=pcall(gear.Toggle,target,id,p)
+        if ok and msg=='admin.loading' then reply(p,msg); return end
     elseif kind==1 then
         local entry=A.anomaly[id]; if not entry then reply(p,'admin.unknown'); return end
         local on=BZ.AnomalyActive(target,id)

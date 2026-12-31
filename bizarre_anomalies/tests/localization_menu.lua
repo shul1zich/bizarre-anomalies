@@ -15,13 +15,16 @@ function ScrW() return sw end
 function ScrH() return sh end
 function Color(...) return {...} end
 unpack=unpack or table.unpack
-surface={PlaySound=noop,SetFont=noop,GetTextSize=function(v) return #v*7 end}
+surface={CreateFont=noop,PlaySound=noop,SetFont=noop,GetTextSize=function(v) return #v*7 end}
 chat={AddText=noop}
-hook={Remove=function(key,id) registered[key..id]=nil end,Add=function(key,id,fn)
-    if type(id)=='string' then registered[key..id]=fn end
+local listeners={}
+hook={Remove=function(key,id)
+    if type(id)=='string' then registered[key..id]=nil else listeners[id]=nil end
+end,Add=function(key,id,fn)
+    if type(id)=='string' then registered[key..id]=fn else listeners[id]=fn end
     s.events[key]=s.events[key] or {}
     table.insert(s.events[key],function(...)
-        if type(id)=='string' then if registered[key..id]==fn then fn(...) end elseif IsValid(id) then fn(id,...) end
+        if type(id)=='string' then if registered[key..id]==fn then fn(...) end elseif IsValid(id) and listeners[id]==fn then fn(id,...) end
     end)
 end}
 local methods={}
@@ -99,9 +102,10 @@ local function check(lang)
     assert(list:GetLine(list:GetSelectedLine())[1]=='Delta'..BZ.L('menu.bot')..BZ.L('menu.dead'))
     find('column','Name',BZ.L('menu.player'))
     find('DTab','Text',BZ.L('menu.events'))
-    find('DButton','Tooltip',BZ.L('weapon.wou'))
-    for _,key in ipairs({'help.deadly_gamble','help.inverse','help.diver_down','help.off_axis','help.parallel_paradox','help.schultz_ii','help.schultz','weapon.wou'}) do
-        local row=find('DButton','Tooltip',BZ.L(key))
+    find('DButton','Tooltip',BZ.L('guide.all'))
+    for _,key in ipairs({'deadly_gamble','inverse','diver_down','off_axis','parallel_paradox','schultz_ii','schultz','weapon_bz_wou'}) do
+        local row=find('DButton','BZGuideID',key)
+        assert(#row.children==0 and row.DoRightClick)
         row.IsHovered=yes
         local count,experimental=0,0
         draw={RoundedBox=noop,SimpleText=function(text,_,x,y)
@@ -115,9 +119,9 @@ local function check(lang)
         end}
         row:Paint(420,52)
         assert(experimental==0)
-        assert(count==((key=='help.schultz_ii' or key=='help.deadly_gamble') and 1 or 0))
+        assert(count==((key=='schultz_ii' or key=='deadly_gamble') and 1 or 0))
     end
-    find('DLabel','Text',BZ.L('doors.started',4,10))
+    find('DPanel','caption',BZ.L('doors.started',4,10))
     find('DLabel','Text',BZ.L('admin.scale'))
     find('DLabel','Text',BZ.L('admin.doors'))
     find('DLabel','Text',BZ.L('menu.confirm'))
@@ -136,13 +140,13 @@ find('DLabel','Text',BZ.L('menu.personal'))
 assert(#panels==total+6)
 print('Admin and personal language panels, in-place switch, selections, event options, modal and tooltips OK')
 
--- Dispatch the actual nested buttons. The packet stub raises on ANY send.
+-- Use the actual right-click handler. The packet stub raises on ANY send.
 local personal=panels[total+1]
 local browse=personal.children[2]
 assert(personal.kind=='DFrame' and browse.kind=='DButton')
 local questions={}
 for _,obj in ipairs(panels) do
-    if obj.Tooltip==BZ.L('guide.open') then questions[#questions+1]=obj end
+    if obj.BZGuideID then questions[#questions+1]=obj end
 end
 assert(#questions==19 and #BZ.Guide.cards==19)
 local titles={}
@@ -198,6 +202,12 @@ local function paint(modal)
     end
     return sheet,scroll
 end
+local tabs={}
+for _,obj in ipairs(panels) do if obj.kind=='DTab' then tabs[#tabs+1]=obj end end
+assert(#tabs==2 and tabs[1].Text==BZ.L('menu.anomalies') and tabs[2].Text==BZ.L('menu.events'))
+for i,q in ipairs(questions) do
+    assert(q.BZGuideID==ids[i==19 and 4 or i>=4 and i+1 or i],q.BZGuideID)
+end
 local openings=0
 for _,lang in ipairs({'ru','en'}) do
     s.manualChoice(lang)
@@ -205,8 +215,7 @@ for _,lang in ipairs({'ru','en'}) do
         sw,sh=table.unpack(resolution)
         local unique={}
         for i,q in ipairs(questions) do
-            q:Paint(34,40)
-            q:DoClick()
+            q:DoRightClick()
             local modal=assert(lastPanel())
             local sheet,scroll=paint(modal)
             assert(seen[BZ.L('guide.controls')])
@@ -239,7 +248,7 @@ for _,lang in ipairs({'ru','en'}) do
         for name in pairs(titles) do assert(unique[name],name) end
     end
 end
-browse:Paint(360,30);browse:DoClick()
+browse:Paint(24,22);browse:DoClick()
 local modal=assert(lastPanel())
 local _,scroll=paint(modal)
 for name in pairs(titles) do assert(seen[name],name) end
@@ -255,3 +264,38 @@ assert(seen[BZ.L('guide.all')])
 personal:Remove()
 assert(not lastPanel() and field.value=='WONDER' and list:GetLine(list:GetSelectedLine()).BZTarget==p)
 print('Anomaly guide',openings,'card opens, mock font widths, 5 sizes, live resize, hotkeys, details, close paths and public index OK')
+
+-- Simulate selection and server flags separately from clicks.
+local q=find('DButton','BZGuideID','weapon_bz_wou')
+local second={Alive=yes}
+local active=true
+BZ.AnomalyActive=function(who,id) return who==p and active and id=='weapon_bz_wou' end
+local bg
+draw.RoundedBox=function(_,_,_,_,h,color) if h==52 then bg=color end end
+q:Paint(418,52);assert(bg[3]>bg[2] and bg[3]>100)
+local first=list:GetSelectedLine()
+list:AddLine('Second').BZTarget=second;list.selected=2
+q:Paint(418,52);assert(bg[3]<100)
+local now,request=0,{}
+function RealTime() now=now+1;return now end
+net.Start=function(k) assert(k=='bz_admin_action');request={} end
+local function put(x) request[#request+1]=x end
+net.WriteString=put;net.WriteEntity=put;net.WriteUInt=put;net.SendToServer=noop
+for i=1,18 do
+    local btn=questions[i]
+    if btn.BZGuideID~='parallel_paradox' then
+        btn:DoClick()
+        assert(request[1]==(btn.BZGuideID:match('^weapon_bz_') and 0 or 1))
+        assert(request[2]==btn.BZGuideID and request[3]==second)
+    end
+end
+list.selected=first
+active=false;q:Paint(418,52);assert(bg[3]<100)
+for _,term in ipairs({'weapon_bz_wou','WONDER','wOu'}) do
+    local n=#panels;field.value=term;field:OnChange()
+    assert(#panels==n+1 and panels[#panels].BZGuideID=='weapon_bz_wou')
+end
+assert(next(listeners))
+frame:Remove()
+assert(not next(listeners),'a language callback retained the closed BZR panel')
+print('BZR merged ordering, class/title search, mouse actions, four weapon lifecycles, reset and listener cleanup OK')

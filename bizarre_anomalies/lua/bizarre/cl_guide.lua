@@ -182,7 +182,7 @@ BZ.Guide=G
 local byId={}
 for n,card in ipairs(G.cards) do
     card.number=string.format('%02d',n)
-    card.section=card.id=='door_paradox' and 'guide.global' or card.id:sub(1,10)=='weapon_bz_' and 'guide.arms' or 'guide.personal'
+    card.section=card.id=='door_paradox' and 'guide.global' or 'guide.personal'
     byId[card.id]=card
 end
 
@@ -252,9 +252,9 @@ end
 
 -- Measure words only when the page, language or viewport changes. No
 -- per-frame wrapping, polling or hidden VGUI trees for unopened entries.
-local function wrap(str,width)
+local function wrap(str,width,font)
     local lines,part={},''
-    surface.SetFont(body)
+    surface.SetFont(font or body)
     for word in str:gmatch('%S+') do
         local nextLine=part=='' and word or part..' '..word
         if part~='' and surface.GetTextSize(nextLine)>width then
@@ -267,6 +267,7 @@ local function wrap(str,width)
     lines[#lines+1]=part
     return lines
 end
+G.Wrap=wrap
 local function paragraph(lines,x,y,w,color)
     for i,str in ipairs(lines) do label(w,str,body,x,y+(i-1)*21+10,color) end
 end
@@ -465,33 +466,27 @@ function G.Open(parent,id)
     show(byId[id])
 end
 
-function G.Browse(parent,owner)
-    local b=button(parent,function() G.Open(owner) end)
-    b:SetTall(30)
-    b:SetWide(168)
-    b.Paint=function(self,w,h)
-        draw.RoundedBox(5,0,0,w,h,self:IsHovered() and hover or base)
-        draw.SimpleText('?','DermaDefaultBold',14,h/2,plum,center,center)
-        label(w-31,BZ.L('guide.all'),'DermaDefaultBold',26,h/2,text)
+local iconFont
+function G.Icon(parent,x,y)
+    if not iconFont then
+        iconFont='BZ.Guide.Icon'
+        surface.CreateFont(iconFont,{font='Roboto',size=19,weight=900,antialias=true})
     end
-    return b
+    local b=button(parent,function() G.Open(parent) end)
+    b:SetSize(24,22); b:SetPos(x,y)
+    BZ.BindText(b,'SetTooltip','guide.all')
+    local mix,tint=0,Color(232,190,84)
+    b.Paint=function(self,w,h)
+        mix=math.Approach(mix,self:IsHovered() and 1 or 0,RealFrameTime()*6)
+        tint.r,tint.g,tint.b=232+23*mix,190+39*mix,84+58*mix
+        draw.SimpleText('?',iconFont,w/2,h/2-mix,tint,center,center)
+    end
 end
 
--- A separate child owns the click. No mouse coordinates are handled in
--- the grant/strip buttons, even for an unavailable or already active card.
-function G.Attach(row,id,owner,event)
+-- DButton dispatches the two clicks separately. The guide never calls
+-- the grant handler, including on unavailable cards and the event header.
+function G.Attach(row,id,owner)
     if not byId[id] then return end
-    local q=button(row,function() G.Open(owner,id) end)
-    q:Dock(RIGHT)
-    q:SetWide(34)
-    q:DockMargin(0,6,event and 36 or 6,6)
-    BZ.BindText(q,'SetTooltip','guide.open')
-    local mix=0
-    local tint=Color(0,0,0)
-    q.Paint=function(self,w,h)
-        mix=math.Approach(mix,self:IsHovered() and 1 or 0,RealFrameTime()*7)
-        tint.r,tint.g,tint.b=78+47*mix,81+24*mix,96+79*mix
-        draw.RoundedBox(11,w/2-11,h/2-11,22,22,tint)
-        draw.SimpleText('?','DermaDefaultBold',w/2,h/2,self:IsHovered() and text or muted,center,center)
-    end
+    row.BZGuideID=id
+    row.DoRightClick=function() G.Open(owner,id) end
 end

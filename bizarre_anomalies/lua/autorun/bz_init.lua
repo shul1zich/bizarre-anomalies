@@ -85,6 +85,7 @@ if SERVER then
     AddCSLuaFile('bizarre/cl_hip.lua')
     AddCSLuaFile('bizarre/cl_guide.lua')
     AddCSLuaFile('bizarre/cl_admin.lua')
+    AddCSLuaFile('bizarre/cl_welcome.lua')
     AddCSLuaFile('bizarre/cl_feedback.lua')
     AddCSLuaFile('bizarre/cl_audio.lua')
     AddCSLuaFile('bizarre/cl_audio_beats.lua')
@@ -193,4 +194,5 @@ else
     include('bizarre/dimension/cl_gamble_scene.lua')
     include('bizarre/dimension/cl_gamble.lua')
     include('bizarre/dimension/cl_view.lua')
+    include('bizarre/cl_welcome.lua')
 end
