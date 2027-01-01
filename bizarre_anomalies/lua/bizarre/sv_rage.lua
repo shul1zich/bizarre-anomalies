@@ -293,8 +293,7 @@ local function installModules()
     if not modules or not modules.blood or not modules.pain or not modules.pulse or not modules.lungs or not modules.stamina then return false end
     for _,k in ipairs({'blood','pain','pulse','lungs','stamina'}) do if type(modules[k][2])~='function' then return false end end
     local function install(k,fn)
-        local tab=modules[k]; local old=tab[2]; local wrapper=function(p,o,t) return fn(old,p,o,t) end
-        installed[k]={tab=tab,old=old,wrapper=wrapper}; tab[2]=wrapper
+        installed[k]=BZ.Damage.Layer(modules[k],fn)
     end
     install('stamina',function(old,p,o,t)
         local f=frames[o]
@@ -359,7 +358,7 @@ local function installModules()
     return true
 end
 local function uninstallModules()
-    for k,a in pairs(installed) do if a.tab[2]==a.wrapper then a.tab[2]=a.old end; installed[k]=nil end
+    for k,release in pairs(installed) do release(); installed[k]=nil end
     modules=nil
 end
 local function bindMain()

@@ -2,6 +2,26 @@
 local D={}; BZ.Damage=D
 local NativeID='homigrad-damage'; local ID='BZ.Damage.Router'
 local handlers={}; local native,wrapper,observed; local rebinds=0; local waiting=false; local replay=0
+-- Two powers can wrap the same HG module. Splice a released layer out
+-- of the chain even when the owners leave in the opposite order.
+local layers={}
+function D.Layer(module,fn)
+    local node={next=module[2],call=fn}
+    local function run(...)
+        if node.call then return node.call(node.next,...) end
+        return node.next(...)
+    end
+    layers[run]=node
+    module[2]=run
+    return function()
+        if module[2]==run then module[2]=node.next end
+        for _,other in pairs(layers) do
+            if other.next==run then other.next=node.next end
+        end
+        layers[run]=nil
+        node.call=nil
+    end
+end
 local function currentHook()
     local hooks=hook.GetTable().EntityTakeDamage
     return hooks and hooks[NativeID]
@@ -73,6 +93,8 @@ local function ensure()
         return inverse(e,d)
     end
     local function mirror(e,d)
+        -- Check the original contact once, before reflection or deferral.
+        if handlers.hitman then handlers.hitman(e,d) end
         local fn=handlers.mirror
         if fn then return fn(debt,e,d) end
         return debt(e,d)

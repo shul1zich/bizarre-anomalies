@@ -74,6 +74,7 @@ function D.Suspend(m)
     local p,x=m.p,m.saved
     m.suspended=true
     if x.look.original then p.CurAppearance=table.Copy(x.look.original) end
+    if BZ.Hitman and BZ.Hitman.Suppress then BZ.Hitman.Suppress(p) end
     if BZ.Axis and BZ.Axis.Suppress then BZ.Axis.Suppress(p,'pocket dimension') end
     local S,R=BZ.Schultz,BZ.Revenant
     local first=S and S.owners[p]

@@ -360,25 +360,38 @@ local function clearHidden(p)
         if p.DrawShadow then p:DrawShadow(true) end
     end
 end
-local function unbindHidden()
+-- VANISH shares the three visual integration points, never the erasure
+-- collision, footstep or bullet filters. Either effect can finish first.
+local masks={}
+local function concealed(p)
+    for _,test in pairs(masks) do if test(p) then return true end end
+end
+local function restoreRender()
     if hg and hg.renderOverride==renderBridge then hg.renderOverride=oldRender end
     if DrawPlayerRagdoll==boneBridge then DrawPlayerRagdoll=oldBones end
     if hg and hg.eyeTrace==eyeBridge then hg.eyeTrace=oldEye end
     oldRender,renderBridge,oldBones,boneBridge,oldEye,eyeBridge=nil,nil,nil,nil,nil,nil
+end
+local function unbindHidden()
+    BZ.Conceal(VID)
     for _,h in ipairs({'PrePlayerDraw','ShouldCollide','EntityFireBullets','PlayerFootstep','Think','PostCleanupMap'}) do hook.Remove(h,VID) end
 end
 local function isHidden(p)
     return IsValid(p) and (hidden[p]~=nil or E.IsActive(p))
 end
 local function ownerOf(e) return BZ.PlayerOfBody(e) end
-local function bindHidden()
+function BZ.Conceal(key,test)
+    local first=not next(masks)
+    masks[key]=test
+    if not next(masks) then restoreRender(); return end
+    if not first then return end
     -- Some Z-City clients draw armor and weapons from a bone callback before
     -- the regular RenderOverride. Guard that native path as well, but retain
     -- local bone calculations required by first-person camera.
     if hg and isfunction(hg.renderOverride) then
         local old=hg.renderOverride; oldRender=old
         renderBridge=function(p,ent,...)
-            if isHidden(p) then return end
+            if concealed(p) then return end
             return old(p,ent,...)
         end
         hg.renderOverride=renderBridge
@@ -386,7 +399,7 @@ local function bindHidden()
     if isfunction(DrawPlayerRagdoll) then
         local old=DrawPlayerRagdoll; oldBones=old
         boneBridge=function(ent,p,...)
-            if p~=LocalPlayer() and isHidden(p) then return end
+            if p~=LocalPlayer() and concealed(p) then return end
             return old(ent,p,...)
         end
         DrawPlayerRagdoll=boneBridge
@@ -397,11 +410,22 @@ local function bindHidden()
         local old=oldEye
         eyeBridge=function(...)
             local tr,extra,head=old(...)
-            if tr and isHidden(ownerOf(tr.Entity)) then return nil end
+            if tr then
+                local p=ownerOf(tr.Entity)
+                if masks[VID] and isHidden(p) then return nil end
+                -- Some Z-City SWEPs use .Entity without a nil check.
+                -- Present an ordinary miss only for the local HUD pass.
+                if BZ.Hitman and BZ.Hitman.hudPass and concealed(p) then
+                    tr={Hit=false,Entity=NULL,Fraction=1,HitPos=tr.HitPos,StartPos=tr.StartPos,HitNormal=tr.HitNormal}
+                end
+            end
             return tr,extra,head
         end
         hg.eyeTrace=eyeBridge
     end
+end
+local function bindHidden()
+    BZ.Conceal(VID,isHidden)
     hook.Add('PrePlayerDraw',VID,function(p) if isHidden(p) then return true end end,HOOK_HIGH or -1)
     hook.Add('PlayerFootstep',VID,function(p) if isHidden(p) then return true end end,HOOK_HIGH or -1)
     hook.Add('ShouldCollide',VID,function(a,b)

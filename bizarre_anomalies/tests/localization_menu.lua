@@ -148,10 +148,10 @@ local questions={}
 for _,obj in ipairs(panels) do
     if obj.BZGuideID then questions[#questions+1]=obj end
 end
-assert(#questions==19 and #BZ.Guide.cards==19)
+assert(#questions==20 and #BZ.Guide.cards==20)
 local titles={}
 local ids={'hip','voice','weapon_bz_mirror','door_paradox','mandom','debt','weapon_bz_puppet','rage','evade',
-    'weapon_bz_erasure','weapon_bz_wou','schultz','schultz_ii','time_stop','parallel_paradox','off_axis','diver_down','inverse','deadly_gamble'}
+    'weapon_bz_erasure','weapon_bz_wou','schultz','schultz_ii','time_stop','parallel_paradox','off_axis','diver_down','inverse','deadly_gamble','hitman'}
 for n,c in ipairs(BZ.Guide.cards) do
     assert(c.id==ids[n] and c.number==string.format('%02d',n))
     titles[c.name]=c
@@ -206,7 +206,7 @@ local tabs={}
 for _,obj in ipairs(panels) do if obj.kind=='DTab' then tabs[#tabs+1]=obj end end
 assert(#tabs==2 and tabs[1].Text==BZ.L('menu.anomalies') and tabs[2].Text==BZ.L('menu.events'))
 for i,q in ipairs(questions) do
-    assert(q.BZGuideID==ids[i==19 and 4 or i>=4 and i+1 or i],q.BZGuideID)
+    assert(q.BZGuideID==ids[i==20 and 4 or i>=4 and i+1 or i],q.BZGuideID)
 end
 local openings=0
 for _,lang in ipairs({'ru','en'}) do
@@ -281,7 +281,7 @@ function RealTime() now=now+1;return now end
 net.Start=function(k) assert(k=='bz_admin_action');request={} end
 local function put(x) request[#request+1]=x end
 net.WriteString=put;net.WriteEntity=put;net.WriteUInt=put;net.SendToServer=noop
-for i=1,18 do
+for i=1,19 do
     local btn=questions[i]
     if btn.BZGuideID~='parallel_paradox' then
         btn:DoClick()

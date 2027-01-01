@@ -39,6 +39,9 @@ if SERVER then
     AddCSLuaFile('bizarre/axis/cl_hud.lua')
     AddCSLuaFile('bizarre/axis/cl_hit_debug.lua')
     AddCSLuaFile('bizarre/sh_diver.lua')
+    AddCSLuaFile('bizarre/hitman/sh_hitman.lua')
+    AddCSLuaFile('bizarre/hitman/cl_hitman.lua')
+    AddCSLuaFile('bizarre/hitman/cl_watcher.lua')
     AddCSLuaFile('bizarre/inverse/sh_rules.lua')
     AddCSLuaFile('bizarre/inverse/cl_inverse.lua')
     AddCSLuaFile('bizarre/inverse/cl_impact.lua')
@@ -106,6 +109,7 @@ include('bizarre/sh_paradox.lua')
 include('bizarre/sh_axis.lua')
 include('bizarre/sh_diver.lua')
 include('bizarre/inverse/sh_rules.lua')
+include('bizarre/hitman/sh_hitman.lua')
 include('bizarre/revenant/sh_actors.lua')
 if SERVER then
     for _,root in ipairs({'materials/bizarre_anomalies/paradox/','sound/bizarre_anomalies/paradox/',
@@ -162,6 +166,7 @@ if SERVER then
     include('bizarre/sv_diver.lua')
     include('bizarre/inverse/sv_inverse.lua')
     include('bizarre/dimension/sv_session.lua')
+    include('bizarre/hitman/sv_hitman.lua')
     include('bizarre/sv_admin.lua')
 else
     include('bizarre/cl_feedback.lua')
@@ -194,5 +199,7 @@ else
     include('bizarre/dimension/cl_gamble_scene.lua')
     include('bizarre/dimension/cl_gamble.lua')
     include('bizarre/dimension/cl_view.lua')
+    include('bizarre/hitman/cl_watcher.lua')
+    include('bizarre/hitman/cl_hitman.lua')
     include('bizarre/cl_welcome.lua')
 end

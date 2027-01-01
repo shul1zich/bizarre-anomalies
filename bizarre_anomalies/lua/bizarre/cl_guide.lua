@@ -177,6 +177,19 @@ local G={cards={
             {'guide.odds','guide.deadly_gambleNote1'},
         },
     },
+    {id='hitman', name='HITMAN', intro='guide.hitman', tip='guide.hitmanTip',
+        keys={
+            {'+attack','guide.hitmanKey1'},
+            {'+walk','guide.hitmanKey2'},
+        },
+        more={
+            {'UNSEEN','guide.hitmanNote1'},
+            {'EXPOSURE','guide.hitmanNote2'},
+            {'VANISH','guide.hitmanNote3'},
+            {'SILENT DISARM','guide.hitmanNote4'},
+            {'BLACKOUT','guide.hitmanNote5'},
+        },
+    },
 }}
 BZ.Guide=G
 local byId={}

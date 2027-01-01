@@ -28,7 +28,7 @@ local function updateWeapon(w)
     w.InfoMarkup=nil
 end
 local function descriptions()
-    for _,suffix in ipairs({'erasure','mirror','puppet','rage','schultz','schultz_ii','wou','inverse','dimension','gamble'}) do
+    for _,suffix in ipairs({'erasure','mirror','puppet','rage','schultz','schultz_ii','wou','inverse','dimension','gamble','hitman'}) do
         updateWeapon(weapons.GetStored('weapon_bz_'..suffix))
     end
     -- Existing SWEP instances may hold their own copy of the metadata.

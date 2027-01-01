@@ -31,7 +31,7 @@ run('dimension/sv_anomaly')
 local B,D=env.BZ,env.BZ.Dimension
 local denial
 B.Notify=function(_,key) denial=key end
-for _,k in ipairs({'Mandom','Debt','Rage','Evade','Axis','Revenant','Schultz','Diver','TimeStop','Inverse','Paradox'}) do
+for _,k in ipairs({'Mandom','Debt','Rage','Evade','Axis','Revenant','Schultz','Diver','TimeStop','Inverse','Paradox','Hitman'}) do
     B[k]={Apply=noop,Remove=noop,Reset=noop}
 end
 B.Paradox.HasMesh=function() return false end

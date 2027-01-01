@@ -1,5 +1,14 @@
 -- Short card copy and optional details, indexed in cl_guide.lua.
 return {
+    ['guide.hitman']="You move fast and make no noise until somebody spots you. Being watched hurts. Get around a corner before a staring contest gets you killed.",
+    ['guide.hitmanTip']="No guns, explosives or armor. Bring a knife. Failing that, you’ve still got your fists.",
+    ['guide.hitmanKey1']="Equip VANISH and disappear for 15s. Click again to come back early. The 35s cooldown starts when you reappear.",
+    ['guide.hitmanKey2']="Walk slowly. While invisible, every other pace makes noise, even a crouch sprint.",
+    ['guide.hitmanNote1']="At zero exposure, walk 35% faster, sprint 65% faster and spend a quarter of the stamina. You can sprint while crouched. Melee weapons deal double damage from behind.",
+    ['guide.hitmanNote2']="The eye opens when people watch you. A gun trained on you makes it worse. Break sight for half a second to start recovering. Passing out won’t make them look away.",
+    ['guide.hitmanNote3']="Switch weapons freely. You can still get hit. Attack, kick, toggle your flashlight or heal yourself and you’re visible again. Anyone nearby can hear you vanish and return.",
+    ['guide.hitmanNote4']="Kick someone in the back while invisible and they’ll drop their weapon. You still can’t pick up their gun.",
+    ['guide.hitmanNote5']="Start with a flashbang. Get another every minute while carrying fewer than two. A fully blinded player can’t spot you.",
     ['guide.axes']="OFF AXIS takes priority if the two share a key. Rebind one of them to use both.",
     ['guide.clock']="You can have MANDOM or TIME STOP. Your friends can pick the other one.",
     ['guide.stances']="SCHULTZ I, SCHULTZ II and PARALLEL PARADOX share the same controls. Pick one of the three.",
