@@ -2,10 +2,12 @@ local D=BZ.Dimension
 local ID='BZ.Pocket'
 D.members,D.actors,D.originals,D.sessions,D.waking={},{},{},{},{}
 local serial=engine.TickCount()%2147483647
-for _,v in ipairs({'live','ack','sfx'}) do util.AddNetworkString('bz_pd_'..v) end
+for _,v in ipairs({'live','ack','sfx','challenge'}) do util.AddNetworkString('bz_pd_'..v) end
 if not D.RoomAccess then include('bizarre/dimension/sv_room.lua') end
 include('bizarre/dimension/sv_bodies.lua')
 include('bizarre/dimension/sv_gear.lua')
+include('bizarre/dimension/sv_penalties.lua')
+include('bizarre/dimension/sv_stakes.lua')
 include('bizarre/dimension/sv_roulette.lua')
 include('bizarre/dimension/sv_powers.lua')
 include('bizarre/dimension/sv_boundary.lua')
@@ -100,7 +102,12 @@ local function dispose(s,cleanup)
         if D.RealDead(m) then s.reason='real_death' end
     end
     for _,m in ipairs(s.pair) do
-        if not D.Protect(D.Return,m,cleanup) then D.Protect(D.Rescue,m,cleanup) end
+        if not D.Protect(D.Return,m,cleanup) then
+            s.failedReturn=true
+            D.Protect(D.Rescue,m,cleanup)
+        elseif m.detached and (not m.restoredPowers or not m.restoredGear) then
+            s.failedReturn=true
+        end
         D.Protect(D.Show,m)
         if s.invited then D.Protect(send,m,3) end
         D.members[m.p]=nil
@@ -115,6 +122,9 @@ local function dispose(s,cleanup)
         s.id,s.reason,s.pair[1].uid,s.pair[2].uid,s.before,tostring(s.during or '-'),player.GetCount(),s.created)
     D.Log(s,'closed '..D.last)
     idle()
+    -- Both original organisms, inventories and powers have been rejoined.
+    -- Death here must reach the native player death pipeline.
+    if s.stakes then D.Protect(D.Stakes.Settle,s) end
 end
 function D.End(s,why)
     if s.disposing or s.phase=='returning' then return end
@@ -143,6 +153,7 @@ function D.Cleanup(why)
             D.waking[p]=nil
         end
     end
+    if why~='admin_cleanup' then D.Penalties.Reset() end
     D.ResetCache()
     idle()
 end
@@ -237,6 +248,9 @@ local function check(s,t)
         s.during=player.GetCount()
         s.phase='entering';s.stage=s.phase;s.enterAt=t+D.holdTime+(D.Trial.opening or D.openTime)
         for _,m in ipairs(s.pair) do send(m,1) end
+        -- Let the existing black frame lift first. The ten-second choice
+        -- begins as the table comes into focus, while the eyes are opening.
+        if D.Trial.stakes then s.offerAt=s.enterAt-D.Trial.opening*.48 end
         D.Log(s,'native bodies linked, players '..s.before..' -> '..s.during)
         return
     end
@@ -249,13 +263,22 @@ local function check(s,t)
         local why=D.CheckBody(m,t)
         if why then return D.End(s,why) end
     end
+    if s.offerAt and t>=s.offerAt then
+        s.offerAt=nil
+        D.Stakes.Open(s,t)
+    end
     if s.phase=='entering' and t>=s.enterAt then
         for _,m in ipairs(s.pair) do
             if m.ack~=1 then return end
             if not D.Trial.Equipped(m) then return failure(s,'pd.actor') end
         end
-        s.phase='fight';s.stage=s.phase;D.Log(s,'fight');D.Diagnose(s,'both awake')
-        if D.Trial.Begin then D.Trial.Begin(s) end
+        s.phase=s.stakes and 'betting' or 'fight'
+        s.stage=s.phase
+        D.Diagnose(s,'both awake')
+        if not s.stakes and D.Trial.Begin then D.Trial.Begin(s) end
+    end
+    if s.phase=='betting' or s.phase=='reveal' then
+        D.Stakes.Advance(s,t)
     end
 end
 local function tick()
@@ -294,6 +317,7 @@ local function attach()
         -- The native PlayerDisconnected hook may have deregistered
         -- this Player first. In that order, never put it back in list.
         local removed=not hg.organism.list[p]
+        m.session.reason='disconnect'
         D.End(m.session,'disconnect')
         dispose(m.session)
         if removed and hg.organism.list[p] then hg.organism.Remove(p) end
@@ -347,13 +371,19 @@ function D.Start(a,b,force,admin)
     end
     return true
 end
-function D.Activate(p)
+function D.Activate(p,expected)
     if not D.Owns(p,p:GetActiveWeapon()) or D.members[p] then return end
     local q=D.Target(p)
-    if not q then BZ.Notify(p,'pd.target');return end
+    -- Never silently challenge a different person if two silhouettes cross
+    -- between the highlighted frame and receipt of the single click.
+    if not q or expected and q:UserID()~=expected then BZ.Notify(p,'pd.target');return end
     local ok,why=D.Start(p,q)
     if not ok then BZ.Notify(p,why) end
 end
+
+net.Receive('bz_pd_challenge',function(_,p)
+    D.Activate(p,net.ReadUInt(32))
+end)
 
 -- Permanent lifecycle hooks carry no polling cost.
 hook.Add('PreCleanupMap',ID,function() D.Cleanup('map') end)

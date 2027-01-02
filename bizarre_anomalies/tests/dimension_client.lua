@@ -248,6 +248,7 @@ do
     end,PressRadialMenu=function(b) hg.radialOptions[1][1](b) end}
     dofile('lua/bizarre/dimension/sh_gamble.lua')
     dofile('lua/bizarre/dimension/cl_gamble_scene.lua')
+    dofile('lua/bizarre/dimension/cl_cards.lua')
     dofile('lua/bizarre/dimension/cl_gamble.lua')
     local R=D.RR
     -- Exercise the same native model through the three ownership states.
@@ -284,8 +285,8 @@ do
         if hooks.PostDrawTranslucentRenderables[inside] then hooks.PostDrawTranslucentRenderables[inside]() end
         check(stack==0)
     end
-    local function turn(seq,pose,owner,spin)
-        recv('turn',200,seq,pose,owner,spin or false,false,CurTime())
+    local function turn(seq,pose,owner,spin,card)
+        recv('turn',200,seq,pose,owner,spin or false,false,CurTime(),card or false)
     end
     local function move(down)
         local cmd={KeyDown=function() return down end,ClearButtons=function(self) self.empty=true end,ClearMovement=noop,
@@ -426,7 +427,19 @@ do
     where=Vector(1000,0,0)
     animate(.3);step(1.1);clean();check(resets==1)
     start()
-    turn(1,R.ready,7);open()
+    turn(1,R.ready,7,false,true)
+    local o=open()
+    check(#o==3 and o[3][2]=='pd.double')
+    local before=#sent
+    o[3][1](1);o[3][1](1)
+    check(#sent==before+1 and sent[#sent][4]==R.double)
+    local noise=plays
+    turn(2,R.aim,7);turn(3,R.dry,7)
+    o[3][1](1)
+    turn(4,R.aim,7);turn(5,R.dry,7)
+    check(#sent==before+1 and plays==noise+2)
+    turn(6,R.ready,7)
+    check(#open()==2)
     run('ShutDown')
     clean()
 end

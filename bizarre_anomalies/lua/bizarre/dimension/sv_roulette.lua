@@ -2,7 +2,7 @@
 -- No state here is keyed by a bare player index or an individual client clock.
 local D=BZ.Dimension
 local R=D.RR
-local B={size=384,spacing=R.distance*2,opening=R.wake,locked=true}
+local B={size=384,spacing=R.distance*2,opening=R.wake,locked=true,stakes=true}
 D.Trial=B
 D.hands='weapon_hands_sh'
 util.AddNetworkString('bz_pd_turn')
@@ -110,6 +110,7 @@ function B.Command(m,cmd)
     cmd:SetImpulse(0)
     if s.phase=='returning' then return end
     local opening=s.phase=='entering' and m.ack~=1 and 1-(s.enterAt-CurTime())/R.wake or nil
+    if not opening and s.stakes and not s.stakes.first then opening=1 end
     cmd:SetViewAngles(R.ClampView(cmd:GetViewAngles(),m.angle.y,opening))
 end
 
@@ -122,6 +123,7 @@ local function cue(s,state)
         g.gun:SetNWInt('pdPose',state)
         g.gun:SetNWFloat('pdTime',t)
         g.gun:SetNWBool('pdSelf',g.inward==true)
+        g.gun:SetNWBool('pdBurst',g.burst==true)
     end
     if D.debug then D.Log(s,B.Status(s)) end
     net.Start('bz_pd_turn')
@@ -132,9 +134,16 @@ local function cue(s,state)
     net.WriteBool(g.used)
     net.WriteBool(g.inward==true)
     net.WriteFloat(t)
+    net.WriteBool(g.card==g.owner)
     net.Send({s.pair[1].p,s.pair[2].p})
 end
-function B.Begin(s) cue(s,R.table) end
+function B.Begin(s,first,advantage)
+    local g=s.game
+    g.owner=first or 1
+    g.card=advantage and g.owner or nil
+    rest(s)
+    cue(s,R.table)
+end
 
 local function receiveGun(m,w)
     -- The dropped entity normally has IsSpawned and cannot be picked
@@ -190,6 +199,12 @@ function B.Play(m,seq,action)
         if g.used then return end
         g.used=true
         cue(s,R.spin)
+    elseif action==R.double then
+        if g.card~=g.owner then return end
+        -- The Q action explicitly names the opposite seat. Reuse the
+        -- same aim, trigger, chamber advance, pause and live-shot path.
+        g.card,g.again,g.burst,g.inward=nil,true,true,false
+        cue(s,R.aim)
     elseif action==R.inward or action==R.shot then
         local other=s.pair[3-g.owner]
         if action==R.shot and not aimedAt(m.p,other.p) then
@@ -235,6 +250,7 @@ local function fatal(s)
     g.hit=nil
     if not ok then return D.End(s,'error') end
     if s.disposing or D.actors[p]~=m then return end
+    D.Stakes.Decide(s,m)
     m.lost=true
     m.temporary.brain=1
     m.temporary.needotrub=true
@@ -275,9 +291,12 @@ function B.Tick(s,t)
         cue(s,R.ready)
     elseif state==R.aim or state==R.self then
         if g.cylinder:Pull() then fatal(s) else cue(s,R.dry) end
+    elseif state==R.dry and g.again then
+        g.again=nil
+        cue(s,R.aim)
     elseif state==R.dry then
         local keep=g.inward
-        g.inward=false
+        g.inward,g.burst=false,nil
         cue(s,keep and R.ready or R.pass)
         if not keep then g.due=g.started+R.setDown end
     end
@@ -300,6 +319,9 @@ local labels={[R.table]='table',[R.take]='take',[R.ready]='ready',[R.spin]='spin
 function B.Status(s)
     local g=s.game
     if not g then return end
+    if s.stakes and s.stakes.untilTime then
+        return ('roulette=table phase=%s remaining=%.2f'):format(s.phase,math.max(0,s.stakes.untilTime-CurTime()))
+    end
     return ('roulette=%s turn=%d seq=%d spun=%s gun=%s'):format(
         labels[g.state],s.pair[g.owner].uid,g.seq,tostring(g.used),tostring(g.gun or 'table'))
 end

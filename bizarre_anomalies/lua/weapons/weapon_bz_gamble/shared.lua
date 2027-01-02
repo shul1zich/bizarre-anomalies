@@ -111,7 +111,17 @@ function SWEP:PosAngChanges(p,pos,ang,...)
         self.setlhik=false
     elseif state==R.aim or state==R.dry then
         local lift=state==R.aim and R.Ease(t/.2) or 1-R.Ease(t/.43)
-        at=at+vector_up*(2.5*lift)+eyes:Forward()*(2*lift)
+        local aim=eyes
+        -- DOUBLE SHOT always targets the opposite seat. Align only the
+        -- temporary weapon and HG hands, leaving the player's view alone.
+        if self:GetNWBool('pdBurst') then
+            local yaw=self:GetNWInt('pdSide',-1)<0 and 0 or 180
+            aim=LerpAngle(lift,eyes,Angle(5,yaw,0))
+            local origin=p:EyePos()
+            local rel,rot=WorldToLocal(at,facing,origin,eyes)
+            at,facing=LocalToWorld(rel,rot,origin,aim)
+        end
+        at=at+vector_up*(2.5*lift)+aim:Forward()*(2*lift)
     elseif state==R.spin then
         local u=math.sin(math.pi*math.Clamp(t/R.duration[R.spin],0,1))
         at=at+eyes:Right()*(3*u)-vector_up*(4*u)
@@ -156,12 +166,14 @@ function SWEP:DrawWorldModel()
     local start=self:GetNWFloat('pdTime',0)
     local state=self:GetNWInt('pdPose',0)
     local sign=self:GetNWInt('pdSide',-1)
-    local x,y,turn=0,0,0
+    local x,y,turn=0,0,state==R.table and sign==1 and 180 or 0
     if start>0 then
         local t=CurTime()-start
         if state==R.table then
             local k=R.Ease(t/R.duration[R.table])
-            x,y,turn=27*k,3*k,38*k
+            -- Starts with the same orientation during both private bids.
+            -- If the second seat wins the opening, rotate during the slide.
+            x,y,turn=27*k,3*k,38*k+(sign==1 and 180*(1-k) or 0)
         elseif state==R.pass then
             local k=math.Clamp((t-R.setDown)/(R.duration[R.pass]-R.setDown),0,1)
             k=1-(1-k)^2

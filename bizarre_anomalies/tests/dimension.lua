@@ -17,7 +17,7 @@ math.Round=function(x) return math.floor(x+.5) end
 math.Clamp=function(x,l,h) return math.min(h,math.max(l,x)) end
 math.NormalizeAngle=function(a) return (a+180)%360-180 end
 math.Approach=function(x,t,d) return x+math.Clamp(t-x,-d,d) end
-bit={bor=function(...) local n=0;for _,k in ipairs({...}) do n=n|k end; return n end,band=function(a,b) return a&b end}
+bit={bxor=function(a,b) return a~b end,bor=function(...) local n=0;for _,k in ipairs({...}) do n=n|k end; return n end,band=function(a,b) return a&b end}
 for i,k in ipairs({'IN_ATTACK','IN_ATTACK2','IN_RELOAD','IN_USE','IN_DUCK','IN_JUMP','IN_FORWARD','IN_BACK','IN_MOVELEFT',
     'IN_MOVERIGHT','IN_SPEED','IN_WALK','MASK_PLAYERSOLID','MASK_SOLID','MASK_WATER','CONTENTS_LADDER','MASK_SHOT','DMG_FALL','DMG_CRUSH',
     'MASK_SOLID_BRUSHONLY','MOVETYPE_WALK','COLLISION_GROUP_PLAYER','TEAM_SPECTATOR','DMG_CLUB','MOVETYPE_NOCLIP'}) do _G[k]=1<<i end
@@ -642,7 +642,7 @@ local function clear()
     check(hooks.EntityTakeDamage['homigrad-damage']==nativeDamage and zb.CheckAlive==checkAlive)
     for _,e in ipairs(objects) do assert(not e.valid or not e.BZPocket,'leaked '..e.class) end
 end
-local function enter(p,q)
+local function enter(p,q,bids)
     local ok,reason=D.Start(p,q,true)
     check(ok,reason)
     local x,y=D.members[p],D.members[q];local s=x.session
@@ -656,11 +656,25 @@ local function enter(p,q)
     recv('ack',p,s.id,4);advance(1);check(not x.detached,'missing other blackout')
     recv('ack',q,s.id,4);advance(1)
     check(s.phase=='entering' and x.link,'exchange after both blackouts')
-    if D.Trial==roulette then advance(33) end
+    if D.Trial==roulette then
+        advance(18)
+        check(s.stakes and s.stakes.untilTime==now+10 and s.game.state==D.RR.table)
+        if bids then bids(s,'opening') end
+        advance(15)
+    end
     recv('ack',p,s.id,1);advance(9);check(s.phase=='entering','both must see room')
     recv('ack',q,s.id,1);advance(1)
+    if D.Trial==roulette then
+        check(s.phase=='betting' and not s.game.due and x.link and y.link)
+        if bids then bids(s,'betting') end
+        if s.phase~='betting' then return x,y,s end
+        advance(math.ceil((s.stakes.untilTime-now)/.11))
+        check(s.phase=='reveal' and s.game.state==D.RR.table,'no early turn')
+        advance(24)
+        check(s.phase=='fight' and not s.stakes.untilTime)
+        return x,y,s
+    end
     check(s.phase=='fight' and x.link and y.link,s.phase..' '..tostring(s.reason))
-    if D.Trial==roulette then return x,y,s end
     check(p:GetPos():DistToSqr(q:GetPos())==math.min(500,s.size-128)^2)
     check(x.bat~=y.bat and player.GetCount()==s.before and s.before==s.during and created==0)
     for _,m in ipairs(s.pair) do
@@ -756,6 +770,7 @@ do
         end
     end
     math.random=rng
+    BZ.Schultz={owners={},Kind=function(w) if w.class=='weapon_revolver2' then return 'gun' end end}
     local old=a:Give('weapon_revolver2')
     old:SetClip1(3);a:SelectWeapon(old.class)
     local function confirm(s,n)
@@ -794,7 +809,9 @@ do
     do
         local flag='BZ.Anomaly.deadly_gamble'
         b.bot=true;check(not D.Apply(b));b.bot=false
+        check(not hooks.PlayerDeath['BZ.DeadlyGamble'])
         check(D.Apply(a) and D.Apply(b) and a:GetNWBool(flag))
+        check(hooks.PlayerDeath['BZ.DeadlyGamble'])
         local grant=a:GetWeapon(D.class)
         check(D.Apply(a) and D.Owns(a,grant) and a:GetWeapon(D.class)==grant)
         OverrideSpawn=true;hook.Run('PlayerSpawn',a);OverrideSpawn=nil
@@ -828,7 +845,20 @@ do
         end
         check(D.Apply(a) and D.Apply(b))
         D.Cleanup('round')
-        check(not a:GetNWBool(flag) and not b:GetNWBool(flag))
+        check(not a:GetNWBool(flag) and not b:GetNWBool(flag) and not hooks.PlayerDeath['BZ.DeadlyGamble'])
+    end
+    local function disarmed(p)
+        advance(17)
+        local k='BZ.Pocket.Penalty.'..p:UserID()..'.1'
+        check(timers[k] and hook.Run('PlayerCanPickupWeapon',p,old)==false,'loser cannot pick up guns')
+        local meds=ent('weapon_bandage_sh')
+        check(not hook.Run('PlayerCanPickupWeapon',p,meds) and not hook.Run('PlayerSwitchWeapon',p,old,meds))
+        check(hook.Run('PlayerSwitchWeapon',p,meds,old)==true and old:Clip1()==3)
+        meds:Remove()
+        check(not hook.Run('PlayerCanPickupWeapon',p==a and b or a,old),'no penalty on winner')
+        local f=timers[k];timers[k]=nil;f()
+        check(not hook.Run('PlayerCanPickupWeapon',p,old))
+        if p==a then a:SelectWeapon(old.class) end
     end
     local function live(target,action)
         local s,g,w=ready()
@@ -839,6 +869,7 @@ do
         confirm(s,9)
         check(s.phase=='returning' and damage==before+1 and w:Clip1()==0 and g.cylinder.spent)
         check(s.reason=='temporary_death' and a:Alive() and b:Alive())
+        disarmed(target)
         clear()
         check(not IsValid(w) and a.weapon==old and old:Clip1()==3 and (a.fakecd or 0)<CurTime() and a:GetMoveType()==MOVETYPE_WALK)
         check(a.organism==s.pair[1].real and b.organism==s.pair[2].real and not a.deaths and not b.deaths)
@@ -886,6 +917,7 @@ do
     recv('play',b,s.id,g.seq,R.shot)
     confirm(s,4)
     check(s.reason=='temporary_death' and damage==1 and g.cylinder.spent)
+    disarmed(a)
     clear()
     check(not IsValid(w) and old:Clip1()==3 and a.weapon==old and not b:HasWeapon(R.weapon))
     live(a,R.inward)
@@ -930,7 +962,7 @@ do
     recv('ack',c,second.id,4);recv('ack',d,second.id,4)
     confirm(s,35)
     recv('ack',c,second.id,1);recv('ack',d,second.id,1)
-    confirm(s,16)
+    confirm(s,127)
     check(s.phase=='fight' and second.phase=='fight' and second.game.state==R.ready)
     check(second.game.gun~=w and second.game.cylinder~=g.cylinder and second.game.gun.hidden[a])
     recv('play',c,s.id,g.seq,R.inward)
@@ -953,9 +985,244 @@ do
     check(match.reason=='real_death' and not weapon.valid and not D.members[a])
     hg.organism.list[outer]=nil;outer:Remove();table.remove(humans)
     clear()
+    -- Timed outcomes are per player, and end on their own schedules.
+    do
+        local nativeTimer=timer.Create
+        local history={}
+        function timer.Create(key,delay,reps,fn)
+            history[key]=delay
+            check(reps==1)
+            nativeTimer(key,delay,reps,fn)
+        end
+        local function key(p,k) return 'BZ.Pocket.Penalty.'..p:UserID()..'.'..k end
+        local function expire(p,k)
+            local name=key(p,k)
+            local f=timers[name]
+            timers[name]=nil;f()
+        end
+        D.Penalties.Apply(a,1)
+        D.Penalties.Apply(a,2)
+        D.Penalties.Apply(c,1)
+        check(history[key(a,1)]==30 and history[key(a,2)]==60)
+        check(hook.Run('PlayerCanPickupWeapon',c,old)==false)
+        expire(a,1)
+        check(not hook.Run('PlayerCanPickupWeapon',a,old) and hook.Run('PlayerCanPickupWeapon',c,old)==false)
+        expire(c,1)
+        check(not next(hooks.EntityFireBullets) and not next(hooks.PlayerCanPickupWeapon) and next(hooks.StartCommand))
+        expire(a,2)
+        check(not next(hooks.StartCommand) and not next(timers))
+        timer.Create=nativeTimer
+        a:SelectWeapon(old.class)
+    end
+    -- A bid never leaves the server until the deadline. The server sees
+    -- the last admissible choice, even if a later command arrives in flight.
+    do
+        local first=#packets+1
+        local _,_,match=enter(a,b,function(room,stage)
+            local w=room.stakes
+            if stage=='opening' then
+                recv('bid',a,room.id,3)
+                recv('bid',a,room.id,7)
+                recv('bid',b,room.id,0)
+                recv('bid',c,room.id,5)
+                recv('bid',b,room.id+1,4)
+                check(w[1]==3 and w[2]==1)
+                return
+            end
+            advance(math.floor((w.untilTime-now)/.11))
+            check(w.untilTime>now and w.untilTime-now<=.11)
+            recv('bid',b,room.id,3)
+            check(w[1]==3 and w[2]==3)
+            for i=first,#packets do
+                local pkt=packets[i]
+                if pkt[1]=='bz_pd_bid' then check(#pkt==4 and not pkt[3] and #pkt.to==2,'private bets') end
+            end
+        end)
+        recv('bid',a,match.id,5)
+        check(match.stakes[1]==3 and not match.game.card and match.game.owner==1)
+        advance(15)
+        local g=match.game
+        recv('play',a,match.id,g.seq,R.double)
+        check(g.state==R.ready and g.cylinder.index==0)
+        D.End(match,'admin');clear()
+        check(a.organism.blood==5000 and b.organism.blood==5000 and not match.stakes)
+    end
+    -- Start either side. Both pulls share one cylinder, use different
+    -- revisions and cannot be interrupted by other actions. The card
+    -- follows its owner if they wait until a later turn to use it.
+    do
+        local function burst(n,reverse)
+            local first,other=reverse and b or a,reverse and a or b
+            local _,_,room=enter(a,b,function(s,stage)
+                if stage=='opening' then
+                    recv('bid',first,s.id,4)
+                    recv('bid',other,s.id,3)
+                end
+            end)
+            local g=room.game
+            local side=reverse and 2 or 1
+            check(g.owner==side and g.card==side)
+            advance(15)
+            local cyl=g.cylinder
+            cyl.Drum={0,0,0,0,0,0};cyl.Drum[n]=1
+            local rev=g.seq
+            local d0=damage
+            local start=#packets+1
+            victim=other
+            recv('play',other,room.id,rev,R.double)
+            check(g.seq==rev and g.card==side)
+            recv('play',first,room.id,rev,R.double)
+            check(not g.card and g.again and g.state==R.aim)
+            recv('play',first,room.id,rev,R.double)
+            recv('play',first,room.id,g.seq,R.turn)
+            advance(3)
+            check(cyl.index==1 and not g.used)
+            recv('play',first,room.id,g.seq,R.inward)
+            recv('play',first,room.id,g.seq,R.double)
+            advance(9)
+            local dry,live=0,0
+            for i=start,#packets do
+                local p=packets[i]
+                if p[1]=='bz_pd_turn' then
+                    if p[4]==R.dry then dry=dry+1 end
+                    if p[4]==R.live then live=live+1 end
+                    check(p[9]==false and p.to[1]==a and p.to[2]==b)
+                end
+            end
+            check(dry==math.min(n-1,2) and live==(n>2 and 0 or 1))
+            if n<=2 then
+                check(cyl.spent and cyl.index==n and damage==d0+1)
+                clear()
+                check(other.organism.blood==3500 and first.organism.blood==5000 and not room.stakes)
+                D.Stakes.Settle(room)
+                check(other.organism.blood==3500,'verdict applied twice')
+                other.organism.blood=5000
+            else
+                check(not cyl.spent and cyl.index==2 and damage==d0)
+                advance(25)
+                check(g.owner~=side and g.holder.p==other and g.state==R.ready and not g.card)
+                recv('play',other,room.id,g.seq,R.double)
+                check(g.state==R.ready)
+                D.End(room,'admin');clear()
+            end
+            check(old.valid and old:Clip1()==3)
+        end
+        burst(1,false)
+        burst(2,true)
+        burst(3,true)
+    end
+    -- Cancellation during the private window does not produce a loser.
+    do
+        local _,_,room=enter(a,b,function(s,stage)
+            if stage=='betting' then
+                recv('bid',b,s.id,5)
+                D.End(s,'admin')
+            end
+        end)
+        clear()
+        check(a.alive and b.alive and not room.stakes)
+        enter(a,b,function(s,stage)
+            if stage=='betting' then
+                recv('bid',a,s.id,5)
+                hook.Run('PlayerDisconnected',b)
+            end
+        end)
+        clear()
+        check(a.alive and b.alive)
+    end
+    do
+        local q=patient(false,'outside during bids',Vector(410,0,0))
+        local _,_,match=enter(a,q,function(s,stage)
+            if stage=='betting' then
+                recv('bid',a,s.id,5)
+                s.pair[2].real.alive=false
+                advance(1)
+            end
+        end)
+        advance(15)
+        check(match.reason=='real_death' and not match.stakes and q.deaths==1 and not a.deaths)
+        hg.organism.list[q]=nil;q:Remove();table.remove(humans)
+        clear()
+    end
+    -- The temporary victim can be the high bidder too. Bankruptcy uses
+    -- the live bag on return. A stolen item still belongs to the looter.
+    do
+        local fists=b:Give(D.hands)
+        local med=b:Give('weapon_bandage_sh')
+        local item=b:Give('weapon_ordinary')
+        local special=b:Give('weapon_bz_inverse')
+        b:SetAmmo(37,8)
+        b.inventory.Attachments.sight=true
+        local x,y,room=enter(a,b,function(s,stage)
+            if stage=='betting' then
+                recv('bid',b,s.id,4)
+                local bag=s.pair[2].rag.inventory
+                bag.Weapons[item.class]=nil
+                item:SetParent(nil);c:PickupWeapon(item)
+            end
+        end)
+        advance(15)
+        victim=b
+        room.game.cylinder.Drum={1,0,0,0,0,0}
+        recv('play',b,room.id,room.game.seq,R.inward)
+        advance(10)
+        clear()
+        check(not IsValid(med) and special:GetOwner()==b and IsValid(special))
+        check(not next(b.inventory.Attachments) and not next(b:GetAmmo()) and b:HasWeapon(D.hands))
+        check(item:GetOwner()==c and a.weapon==old)
+        special:Remove();item:Remove();fists:Remove()
+    end
+    do
+        local x,y,room=enter(a,b,function(s,stage)
+            if stage=='betting' then recv('bid',b,s.id,2) end
+        end)
+        advance(15)
+        victim=b
+        room.game.cylinder.Drum={1,0,0,0,0,0}
+        recv('play',b,room.id,room.game.seq,R.inward)
+        advance(25)
+        local timerName='BZ.Pocket.Penalty.'..b:UserID()..'.2'
+        check(timers[timerName])
+        local cmd={buttons=IN_MOVELEFT+IN_FORWARD+IN_ATTACK+IN_USE,f=210,s=-74}
+        function cmd:GetButtons() return self.buttons end
+        function cmd:SetButtons(k) self.buttons=k end
+        function cmd:KeyDown(k) return bit.band(self.buttons,k)~=0 end
+        function cmd:SetForwardMove(n) self.f=n end
+        function cmd:GetForwardMove() return self.f end
+        function cmd:SetSideMove(n) self.s=n end
+        function cmd:GetSideMove() return self.s end
+        hg.Fake(b)
+        hook.Run('StartCommand',b,cmd)
+        check(cmd.buttons==IN_MOVERIGHT+IN_BACK+IN_ATTACK+IN_USE and cmd.f==-210 and cmd.s==74)
+        hg.FakeUp(b,true)
+        hook.Run('PlayerDisconnected',b)
+        check(not timers[timerName])
+        clear()
+    end
+    -- The maximum stake removes revivals on the actual owner before Kill.
+    do
+        local q=patient(false,'maximum',Vector(410,0,0))
+        local o=q.organism
+        local before=0
+        BZ.RemovePlayerAnomalies=function(p)
+            check(p==q and p:Alive() and p.organism==o and not D.members[p] and not p.BZPocketLink)
+            before=before+1
+        end
+        hook.Add('PlayerDeath','maximum',function(p) if p==q then check(before==1) end end)
+        local x,y,room=enter(a,q,function(s,stage) if stage=='betting' then recv('bid',q,s.id,5) end end)
+        advance(15)
+        victim=q
+        room.game.cylinder.Drum={1,0,0,0,0,0}
+        recv('play',q,room.id,room.game.seq,R.inward)
+        advance(25)
+        check(before==1 and q.deaths==1 and not q.alive and a.alive and not D.waking[q])
+        hook.Remove('PlayerDeath','maximum')
+        hg.organism.list[q]=nil;q:Remove();table.remove(humans)
+        clear()
+    end
     for _,packet in ipairs(packets) do
         if packet[1]=='bz_pd_turn' then
-            check(#packet==8 and #packet.to==2 and type(packet[6])=='boolean' and type(packet[7])=='boolean')
+            check(#packet==9 and type(packet[9])=='boolean' and #packet.to==2 and type(packet[6])=='boolean' and type(packet[7])=='boolean')
         end
     end
     old:Remove()
@@ -987,6 +1254,9 @@ SWEP={}
 dofile('lua/weapons/weapon_bz_dimension/shared.lua')
 a:SelectWeapon(D.class);traceTarget=b
 SWEP.PrimaryAttack(a.weapon)
+recv('challenge',a,c:UserID())
+check(not D.members[a] and not D.members[b],'mismatched click must not retarget')
+recv('challenge',a,b:UserID())
 check(D.members[a] and D.members[b] and not D.members[d])
 admin('cleanup',c);clear()
 traceTarget=c;check(D.Target(a)==c)

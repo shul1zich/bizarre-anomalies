@@ -44,6 +44,7 @@ net.Receive('bz_pd_occlude',function()
     filters()
 end)
 local function reset()
+    if D.Cards then D.Cards.Close() end
     if D.Trial then D.Trial.Exit() end
     D.view=nil
     filters()
@@ -54,6 +55,7 @@ local function reset()
     end
 end
 local function cleanup()
+    if D.Cards then D.Cards.Cleanup() end
     hidden={}
     reset()
 end
@@ -169,6 +171,7 @@ local function think()
     if s.nextAck and t>=s.nextAck then ack() end
 end
 local function close(stage)
+    if D.Cards then D.Cards.Close() end
     local t=RealTime()
     s.from=opacity(t)
     if stage==2 and D.Trial then D.Trial.Close() end
@@ -200,6 +203,7 @@ net.Receive('bz_pd_live',function()
     local n,stage=net.ReadUInt(32),net.ReadUInt(3)
     if stage==0 then
         reset()
+        if D.Cards then D.Cards.Untrack() end
         local center,size,other=net.ReadVector(),net.ReadUInt(12),net.ReadUInt(32)
         if not D.heights[size] then return end
         s={id=n,stage=0,center=center,size=size,other=other,yaw=net.ReadBool() and 180 or 0,start=RealTime()}
@@ -220,12 +224,14 @@ net.Receive('bz_pd_live',function()
             if Player then detach(Player(s.other),s.yaw==0 and b or a) end
             if D.RR then orient(p,Angle(D.RR.pitch,s.yaw,0)) end
             D.view=true
+            if D.Cards then D.Cards.Enter(s) end
             if D.Trial then D.Trial.Enter(s) end
             filters()
         elseif stage==2 and s.stage~=0 and s.stage~=3 and s.stage~=2 then
             close(2)
         elseif stage==3 then
             if s.stage==0 then reset();return end
+            if D.Cards then D.Cards.Close() end
             if D.Trial then D.Trial.Exit() end
             local p=LocalPlayer()
             if net.ReadBool() and p:Alive() then

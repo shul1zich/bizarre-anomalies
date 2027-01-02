@@ -3,9 +3,15 @@
 local D=BZ.Dimension
 local id='deadly_gamble'
 local owners={}
+local events={'PlayerDeath','PlayerSilentDeath','PlayerDisconnected','PlayerSpawn'}
+local listener='BZ.DeadlyGamble'
+local listen
 local function revoke(p,w,lifecycle)
     if not w or owners[p]~=w then return false end
     owners[p]=nil
+    if not next(owners) then
+        for _,event in ipairs(events) do hook.Remove(event,listener) end
+    end
     if IsValid(p) then
         BZ.SetAnomalyActive(p,id,false)
         local bag=p.inventory and p.inventory.Weapons
@@ -27,6 +33,7 @@ function D.Apply(p)
     local w=p:GetWeapon(D.class)
     if not IsValid(w) then w=p:Give(D.class,true) end
     if not IsValid(w) or w:GetOwner()~=p or w:GetClass()~=D.class then return false end
+    if not next(owners) then listen() end
     owners[p]=w
     w:CallOnRemove('BZ.DeadlyGamble',function(removed) revoke(p,removed) end)
     BZ.SetAnomalyActive(p,id,true)
@@ -43,9 +50,11 @@ function D.Reset()
     for p in pairs(owners) do D.Remove(p) end
 end
 local function remove(p) strip(p,true) end
-for _,event in ipairs({'PlayerDeath','PlayerSilentDeath','PlayerDisconnected'}) do
-    hook.Add(event,'BZ.DeadlyGamble',remove)
-end
-hook.Add('PlayerSpawn','BZ.DeadlyGamble',function(p)
+local function spawn(p)
     if not OverrideSpawn then remove(p) end
-end)
+end
+listen=function()
+    for _,event in ipairs(events) do
+        hook.Add(event,listener,event=='PlayerSpawn' and spawn or remove)
+    end
+end

@@ -4,7 +4,7 @@ local R={
     weapon='weapon_bz_gamble',base='weapon_revolver2',distance=55,tableZ=37,
     wake=3.45,pitch=17,setDown=.39,
     table=0,take=1,ready=2,spin=3,aim=4,self=5,dry=6,pass=7,live=8,
-    shot=1,turn=2,inward=3,
+    double=0,shot=1,turn=2,inward=3,
     duration={[0]=.55,[1]=.82,[2]=0,[3]=1.06,[4]=.22,[5]=.83,[6]=.49,[7]=1.24,[8]=.8}
 }
 D.RR=R

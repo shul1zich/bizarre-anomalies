@@ -82,6 +82,10 @@ function G.Toggle(p,class,admin)
     defer(p)
     return not not held,'admin.given'
 end
+function G.Remove(p,class)
+    local w,rag=find(p,class)
+    if w then strip(p,class,w,rag) end
+end
 function G.Reset()
     -- Some modules reset active effects but leave an unused SWEP intact.
     for _,p in ipairs(player.GetAll()) do

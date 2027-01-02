@@ -399,33 +399,3 @@ function D.VerifyRoom(s)
     D.Log(s,'verified six faces and two standing hulls')
     return true
 end
-
--- A direct trace wins. For a near miss, compare visible body points by
--- angular error. Trace each point with the real geometry still in place.
-function D.Target(p)
-    local origin,dir=p:EyePos(),p:GetAimVector()
-    local tr=util.TraceLine({start=origin,endpos=origin+dir*D.range,mask=MASK_SHOT,filter=p})
-    local function usable(q)
-        return IsValid(q) and q~=p and q:IsPlayer() and not q:IsBot() and q:Alive()
-            and p:GetPos():DistToSqr(q:GetPos())<=D.range^2
-    end
-    local hit=BZ.PlayerOfBody(tr.Entity)
-    if usable(hit) then return hit end
-    local best,dot=nil,math.cos(math.rad(6))
-    for _,q in ipairs(player.GetHumans()) do
-        if usable(q) and not D.members[q] then
-            local b=BZ.Body(q)
-            for _,point in ipairs({b:WorldSpaceCenter(),q:EyePos()}) do
-                local delta=point-origin
-                local n=delta:GetNormalized():Dot(dir)
-                if n>dot and delta:LengthSqr()<=D.range^2 then
-                    local sight=util.TraceLine({start=origin,endpos=point,filter=p,mask=MASK_SHOT})
-                    if not sight.Hit or sight.Entity==q or sight.Entity==b then
-                        best,dot=q,n
-                    end
-                end
-            end
-        end
-    end
-    return best
-end

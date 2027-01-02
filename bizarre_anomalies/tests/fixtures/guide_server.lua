@@ -19,7 +19,8 @@ local env=setmetatable({
     isfunction=function(e) return type(e)=='function' end,isstring=function(e) return type(e)=='string' end,
     net={Start=function(name) packet={name} end,Receive=function(k,f) rx[k]=f end,
         WriteUInt=write,WriteString=write,WriteBool=write,Send=noop,ReadUInt=read,ReadEntity=read,ReadString=read},
-    concommand={Add=function(k,f) commands[k]=f end},util={AddNetworkString=noop},hook={Add=function(ev,name,f) hooks[ev]=hooks[ev] or {}; hooks[ev][name]=f end},
+    concommand={Add=function(k,f) commands[k]=f end},util={AddNetworkString=noop},hook={Add=function(ev,name,f) hooks[ev]=hooks[ev] or {}; hooks[ev][name]=f end,
+        Remove=function(ev,name) hooks[ev][name]=nil end},
     timer={Simple=function(delay,fn) assert(delay==0); jobs[#jobs+1]=fn end},
     weapons={GetStored=function(id) return {ClassName=id} end}
 },{__index=_G})
@@ -135,6 +136,22 @@ for _,k in ipairs({'weapon_bz_mirror','weapon_bz_puppet','weapon_bz_erasure','we
     assert(toggle(admin,k,0)=='admin.given' and not nextWeapon.removed)
     flush()
 end
+-- Max stake revokes the losing player's weapons without granting absent
+-- ones, running a global reset, or touching the other owner's inventory.
+local order={}
+for _,k in ipairs({'schultz_ii','mandom','parallel_paradox','schultz','off_axis'}) do
+    B.SetAnomalyActive(target,k,true)
+    B.Admin.anomaly[k].remove=function(p)
+        assert(p==target)
+        order[#order+1]=k
+        B.SetAnomalyActive(p,k,false)
+    end
+end
+B.RemovePlayerAnomalies(target);flush()
+assert(order[1]=='mandom' and order[2]=='schultz_ii' and #order==5 and not next(target.held))
+for k in pairs(B.Admin.weapon) do assert(not present(k) and B.AnomalyActive(other,k)) end
+B.RemovePlayerAnomalies(target);flush()
+assert(#order==5 and not next(target.held))
 D.Cleanup=noop
 assert(B.ResetAllAnomalies());flush()
 assert(not next(target.held) and not next(other.held))

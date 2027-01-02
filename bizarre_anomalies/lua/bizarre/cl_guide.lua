@@ -168,13 +168,15 @@ local G={cards={
             {'guide.scale','guide.inverseNote2'},
         },
     },
-    {id='deadly_gamble', name='DEADLY GAMBLE', intro='guide.deadly_gamble', tip='guide.deadly_gambleTip',
+    {id='deadly_gamble', name='DEADLY GAMBIT', intro='guide.deadly_gamble', tip='guide.deadly_gambleTip',
         keys={
+            {'+attack2','guide.deadly_gambleMenu'},
             {'+attack','guide.deadly_gambleKey1'},
             {'+menu','guide.deadly_gambleKey2'},
         },
         more={
             {'guide.odds','guide.deadly_gambleNote1'},
+            {'guide.stakes','guide.deadly_gambleStakes'},
         },
     },
     {id='hitman', name='HITMAN', intro='guide.hitman', tip='guide.hitmanTip',

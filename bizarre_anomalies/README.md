@@ -1,4 +1,4 @@
-# Bizarre Anomalies v0.27.1 · MULTIPLAYER HOTFIX
+# Bizarre Anomalies v0.28.0 · DOUBLE OR NOTHING
 
 **EN** · Type `!bzr` in chat. The yellow **?** next to the language flags opens all 20 guides for everyone. In the admin menu, right-click a card to read its guide. Left-click under **Anomalies** to give or remove a power. Blue means the selected player has the weapon. Green marks other active anomalies. **Events** has the server-wide settings.
 
@@ -14,9 +14,9 @@ Equip HITMAN and click once to vanish for 15 seconds. Clicking again does nothin
 
 Возьмите HITMAN и нажмите ЛКМ. Невидимость длится 15 секунд, повторный клик её не отменяет. Отсчёт 35 секунд до следующей активации начинается при выходе. Для бесшумного шага зажмите Alt. Начните пинок в невидимости и попадите со спины, чтобы выбить оружие.
 
-**v0.27.1** · Replace the entire addon and restart the server. Both clients must reconnect with matching files. The roulette camera now acknowledges the first fully visible frame once. OFF AXIS adjusts the native weapon pose on walls and ceilings. VANISH uses two new positional sounds.
+**v0.28.0** · Replace the whole addon, restart the server and reconnect both players. The new betting phase requires matching client and server files.
 
-Замените всю папку аддона, перезапустите сервер и переподключите обоих игроков с обновлёнными файлами. Изменился протокол камеры рулетки. В OFF AXIS исправлено направление оружия на стенах и потолке. Для VANISH добавлены два пространственных звука.
+Замените всю папку аддона, перезапустите сервер и переподключите обоих игроков. Для ставок нужны одинаковые версии на сервере и клиентах.
 
 #### HITMAN · Admin test / Проверка администратором
 
@@ -32,21 +32,29 @@ Use the native Z-City kick (`hg_kick`) during VANISH. Compare a rear hit, a fron
 
 Во время VANISH выполните штатный пинок Z-City (`hg_kick`). Сравните попадание сзади, спереди и промах. Для повтора после выхода из невидимости используйте `bz_hitman_resetcd 3`. Звуки входа и выхода находятся в `sound/bizarre_anomalies/hitman/vanish_in.wav` и `vanish_out.wav`.
 
-**19 · DEADLY GAMBLE · BETA**
+**19 · DEADLY GAMBIT · BETA**
 
-Admins can now toggle the challenge under **Anomalies**. Select the player, click **19 · DEADLY GAMBLE** and have them equip the ability in slot 6. Aim at another human within 400 units and use primary fire. Click the card again to revoke it. Removing it from the initiator brings both players back.
+**EN** · Give the power through `!bzr`, equip slot 6 and right-click to pick **Russian Roulette**. Left-click the highlighted player within 400 units. Your bodies stay outside, so pick a safe spot. Word War is a placeholder.
 
-Администратор выбирает игрока во вкладке **Аномалии** и нажимает **19 · DEADLY GAMBLE**. Владелец берёт способность в шестом слоте, наводится на другого игрока в пределах 400 юнитов и нажимает ЛКМ. Повторный клик администратора снимает способность. Если снять её у инициатора во время партии, оба участника вернутся.
+You have 10 seconds to pick **what you lose**. Change your mind as often as you like until the reveal. No pick means DISARM. The higher stake goes first and gets one DOUBLE SHOT in the Q menu. Ties give the first turn to the challenger and no bonus to either player.
 
-> **[POCKET DIMENSION · RUSSIAN ROULETTE](POCKET_DIMENSION.md)**
->
-> Two players, one MR-96 and a single hidden round. The initiator goes first. Aim at your opponent and left-click, or hold Q to spin the cylinder or shoot yourself. An empty chamber keeps the gun in your hand if you chose yourself. Otherwise, slide it across the table. Your original body is still vulnerable outside.
->
-> Два игрока, один MR-96 и один патрон. Первым ходит инициатор. Наведитесь на соперника и нажмите ЛКМ или удерживайте Q, чтобы прокрутить барабан либо выстрелить в себя. Холостой спуск в себя сохраняет ход, в соперника — передаёт ему оружие. Настоящие тела остаются уязвимыми снаружи.
->
-> Update the server and clients together. For a forced test run `status`, then `bz_dimension_force 3 7` with the two UserIDs. Check `bz_dimension_status` during the handoff. No bots or spare slots required.
->
-> Обновите сервер и оба клиента одновременно. Для принудительной проверки замените `3` и `7` в `bz_dimension_force 3 7` на UserID из `status`. В одиночной игре доступна проверка физической комнаты через `bz_dimension_room_here`, `bz_dimension_room_tp` и `bz_dimension_room_remove`. Для самой партии нужны два человека.
+Left-click to shoot across the table. Hold Q to spin once per turn or shoot yourself. A dry click on yourself keeps the turn. A dry click on your opponent passes the gun. DOUBLE SHOT tries the next chamber if the first one clicks. The first live shot ends the game.
+
+**RU** · Выдайте аномалию через `!bzr`. В шестом слоте нажмите ПКМ для выбора русской рулетки. Наведитесь на игрока в пределах 400 юнитов и нажмите ЛКМ, когда появится контур. Найдите укрытие заранее, ваши тела останутся снаружи. WORD WAR пока закрыта.
+
+За 10 секунд решите, **чем рискуете сами**. Выбор можно менять до раскрытия. По умолчанию стоит DISARM. Кто поставил больше, ходит первым и получает одноразовый DOUBLE SHOT в меню Q. При равных ставках начинает инициатор, бонуса нет.
+
+ЛКМ стреляет в соперника. Удерживайте Q, чтобы выстрелить в себя или прокрутить барабан один раз за ход. Щелчок в себя сохраняет ход, в соперника передаёт ему оружие. DOUBLE SHOT пробует следующую камору, если первая пуста. Первый боевой выстрел завершает игру.
+
+| Risk / Ставка | Only the loser pays | Только для проигравшего |
+| --- | --- | --- |
+| 1 · DISARM | No combat weapons for 30 s. Medicine still works. | 30 с без боевого оружия. Лечение доступно. |
+| 2 · CONFUSION | Reversed movement for 60 s. Aim stays normal. | 60 с обратного движения. Камера без изменений. |
+| 3 · BLOOD PRICE | Lose 1,500 ml of blood. | Потеря 1500 мл крови. |
+| 4 · BANKRUPTCY | Lose ordinary gear, weapons and ammo. | Потеря обычного снаряжения, оружия и патронов. |
+| 5 · DEATH SENTENCE | Lose all BZR powers, then die. | Снятие всех аномалий BZR и смерть. |
+
+[Two-player test / Проверка вдвоём](POCKET_DIMENSION.md) · `bz_dimension_force 3 7` **applies real penalties**. Команда запускает партию с реальными последствиями. Для безопасного прерывания до боевого выстрела используйте `bz_dimension_end 3`. Замените номера на UserID из `status`.
 
 Bizarre Anomalies is a multiplayer addon for **Garry’s Mod with Z-City**. Stop time, fight for control of another player's mind in a series of skill checks, or send a double ahead while you slip away. The powers interact with Z-City’s weapons, injuries and ragdolls. This build includes both forms of SCHULTZ, TIME STOP, PARALLEL PARADOX and the server-wide Door Paradox event.
 

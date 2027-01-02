@@ -29,6 +29,7 @@ if SERVER then
     AddCSLuaFile('bizarre/dimension/sh_gamble.lua')
     AddCSLuaFile('bizarre/dimension/cl_gamble_scene.lua')
     AddCSLuaFile('bizarre/dimension/cl_gamble.lua')
+    AddCSLuaFile('bizarre/dimension/cl_cards.lua')
     AddCSLuaFile('bizarre/sh_axis.lua')
     AddCSLuaFile('bizarre/axis/sh_geometry.lua')
     AddCSLuaFile('bizarre/axis/sh_motion.lua')
@@ -124,6 +125,7 @@ if SERVER then
         end
     end
     resource.AddFile('sound/bizarre_anomalies/dimension/aftershot.wav')
+    resource.AddFile('materials/bizarre_anomalies/dimension/stakes.png')
     resource.AddFile(BZ.Schultz.C.grantSound)
     resource.AddFile(BZ.Schultz.C.cycleSound)
     resource.AddFile('sound/'..BZ.Schultz.C.triggerSound)
@@ -198,6 +200,7 @@ else
     include('bizarre/cl_guide.lua')
     include('bizarre/cl_admin.lua')
     include('bizarre/dimension/cl_gamble_scene.lua')
+    include('bizarre/dimension/cl_cards.lua')
     include('bizarre/dimension/cl_gamble.lua')
     include('bizarre/dimension/cl_view.lua')
     include('bizarre/hitman/cl_watcher.lua')

@@ -15,7 +15,7 @@ local function mine()
 end
 local function send(n,seq,action)
     if not mine() or s.id~=n or s.seq~=seq or s.sent and s.sent>RealTime() then return end
-    if action==R.turn and s.used then return end
+    if action==R.turn and s.used or action==R.double and not s.card then return end
     s.sent=RealTime()+1.5
     net.Start('bz_pd_play')
     net.WriteUInt(n,32)
@@ -34,15 +34,24 @@ local dull=Color(110,106,101)
 local function wheelIcons(p,w,h)
     if not s or p~=s.wheel then return end
     -- Z-City replaces text with option[5]. Keep its real labels and
-    -- hover sectors, draw the two glyphs in the unoccupied inner radius.
-    local x,y,r=w*.5+h*.15,h*.5,h*.013
+    -- hover sectors. Follow the same sector centers for two or three items.
+    local function point(i)
+        local a=(i-.5)*math.pi*2/#s.options
+        return w*.5+math.sin(a)*h*.15,h*.5-math.cos(a)*h*.15
+    end
+    local x,y=point(1)
+    local r=h*.013
+    if s.options[3] then
+        local u,v=point(3)
+        D.Cards.Icon(8,u,v,r*2.7,light)
+    end
     surface.SetDrawColor(s.used and dull or light)
     for i=0,5 do
         local a=math.rad(i*60)
         surface.DrawCircle(x+math.cos(a)*r*.64,y+math.sin(a)*r*.64,r*.21,s.used and dull or light)
     end
     surface.DrawCircle(x,y,r,s.used and dull or light)
-    x=w*.5-h*.15
+    x,y=point(2)
     surface.DrawCircle(x,y-r*.55,r*.49,light)
     surface.SetDrawColor(light)
     surface.DrawLine(x-r,y+r,x-r*.66,y+r*.25)
@@ -60,6 +69,7 @@ local function openWheel()
             disabled and Color(23,22,21,160) or Color(126,84,53,185)}
     end
     s.options={option(s.used and 'pd.used' or 'pd.spin',R.turn,s.used),option('pd.self',R.inward)}
+    if s.card then s.options[3]=option('pd.double',R.double) end
     hg.CreateRadialMenu(s.options)
     s.wheel=MENUPANELHUYHUY
     if IsValid(s.wheel) then
@@ -91,6 +101,9 @@ local function move(cmd)
     cmd:SetImpulse(0)
     if s.stage~=1 then return end
     local opening=s.stage==1 and not s.visible and (s.open and (RealTime()-s.open)/R.wake or 0) or nil
+    -- Leave the native opening curve intact. Mouse clicks on stakes never
+    -- move the gun or aim the player while the cursor is free.
+    if not opening and s.deadline and not s.revealed then opening=1 end
     cmd:SetViewAngles(R.ClampView(cmd:GetViewAngles(),s.yaw,opening))
 end
 
@@ -185,6 +198,7 @@ net.Receive('bz_pd_turn',function()
     closeWheel()
     s.seq,s.cue,s.owner=seq,net.ReadUInt(4),net.ReadUInt(32)
     s.used,s.inward,s.cueTime=net.ReadBool(),net.ReadBool(),net.ReadFloat()
+    s.card=net.ReadBool()
     s.receive,s.sent,s.accent=RealTime(),nil,nil
     if s.cue==R.ready and s.owner==LocalPlayer():UserID() and not s.hint then s.hint=RealTime()+3.25 end
     sounds(s.cue)
@@ -193,7 +207,7 @@ function G.Enter(room)
     s=room
     s.held=true
     if IsValid(MENUPANELHUYHUY) then MENUPANELHUYHUY:Remove() end
-    -- Use HG's real two-sector wheel. Its default builder repopulates
+    -- Use HG's real radial wheel. Its default builder repopulates
     -- inventory and unload actions every 250ms unless given explicit options.
     oldBind=(hook.GetTable().PlayerBindPress or {})[native]
     local base=oldBind

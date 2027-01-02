@@ -24,7 +24,7 @@ end
 if BZ.Paradox then BZ.RegisterAnomaly('parallel_paradox','15 — PARALLEL PARADOX',BZ.Paradox.Apply,BZ.Paradox.Remove,BZ.Paradox.Reset) end
 if BZ.Axis then BZ.RegisterAnomaly('off_axis','16 — OFF AXIS',BZ.Axis.Apply,BZ.Axis.Remove,BZ.Axis.Reset) end
 if BZ.Diver then BZ.RegisterAnomaly('diver_down','17 — DIVER DOWN',BZ.Diver.Apply,BZ.Diver.Remove,BZ.Diver.Reset) end
-if BZ.Dimension then BZ.RegisterAnomaly('deadly_gamble','19 — DEADLY GAMBLE',BZ.Dimension.Apply,BZ.Dimension.Remove,BZ.Dimension.Reset) end
+if BZ.Dimension then BZ.RegisterAnomaly('deadly_gamble','19 — DEADLY GAMBIT',BZ.Dimension.Apply,BZ.Dimension.Remove,BZ.Dimension.Reset) end
 if BZ.Hitman then BZ.RegisterAnomaly('hitman','20 — HITMAN',BZ.Hitman.Apply,BZ.Hitman.Remove,BZ.Hitman.Reset) end
 if BZ.Inverse then BZ.RegisterAnomaly('inverse','18 — INVERSE',BZ.Inverse.Apply,BZ.Inverse.Remove,BZ.Inverse.Reset) end
 if BZ.TimeStop then BZ.RegisterAnomaly('time_stop','14 — TIME STOP',BZ.TimeStop.Apply,BZ.TimeStop.Remove,BZ.TimeStop.Reset) end
@@ -45,6 +45,26 @@ BZ.RegisterEvent('door_paradox','Door Paradox','admin.doors',{
     {id='revenge',title='admin.breaking',choices={{'off','admin.unbreakable'},{'on','admin.breakable'}}}
 },function(opts) return BZ.Doors.Start(opts.mode,opts.revenge=='on') end,BZ.Doors.Stop)
 local gear=include('bizarre/sv_admin_gear.lua')
+-- Single-player equivalent of the normal admin removal path. Revivals
+-- must be disarmed before any death hook can run. Never toggle on a
+-- missing weapon or reset a different player's grant.
+function BZ.RemovePlayerAnomalies(p)
+    local function remove(id,fn,...)
+        local ok,err=pcall(fn,...)
+        if not ok then ErrorNoHalt('[BZR] remove '..id..' '..tostring(err)..'\n') end
+    end
+    local done={}
+    local function revoke(id)
+        local entry=A.anomaly[id]
+        if not done[id] and entry and BZ.AnomalyActive(p,id) then
+            done[id]=true
+            remove(id,entry.remove,p)
+        end
+    end
+    for _,id in ipairs({'mandom','schultz_ii','schultz','parallel_paradox'}) do revoke(id) end
+    for id in pairs(A.anomaly) do revoke(id) end
+    for class in pairs(A.weapon) do remove(class,gear.Remove,p,class) end
+end
 -- Reset each module independently: a failure in one must not block others.
 function BZ.ResetAllAnomalies()
     local success=true
