@@ -18,7 +18,7 @@ local env=setmetatable({
     CurTime=function() return now end,IsValid=function(e) return type(e)=='table' and not e.removed end,
     isfunction=function(e) return type(e)=='function' end,isstring=function(e) return type(e)=='string' end,
     net={Start=function(name) packet={name} end,Receive=function(k,f) rx[k]=f end,
-        WriteUInt=write,WriteString=write,WriteBool=write,Send=noop,ReadUInt=read,ReadEntity=read,ReadString=read},
+        WriteUInt=write,WriteString=write,WriteBool=write,Send=noop,ReadUInt=read,ReadBool=read,ReadEntity=read,ReadString=read},
     concommand={Add=function(k,f) commands[k]=f end},util={AddNetworkString=noop},hook={Add=function(ev,name,f) hooks[ev]=hooks[ev] or {}; hooks[ev][name]=f end,
         Remove=function(ev,name) hooks[ev][name]=nil end},
     timer={Simple=function(delay,fn) assert(delay==0); jobs[#jobs+1]=fn end},
@@ -43,6 +43,7 @@ end
 B.ApplyHip,B.ApplyVoice,B.RemoveHip,B.RemoveVoice=noop,noop,noop,noop
 B.Doors={Start=noop,Stop=noop}
 D.members={}
+run('sv_trick')
 run('sv_admin')
 local admin={IsPlayer=function() return true end,IsAdmin=function() return true end}
 local target={IsPlayer=admin.IsPlayer,IsAdmin=noop,IsBot=noop,inventory={Weapons={}},held={}}
@@ -78,6 +79,14 @@ local function toggle(sender,key,kind)
     rx.bz_admin_action(0,sender)
     return packet[2],packet[3]
 end
+env.player.GetHumans=function() return {} end
+for _,case in ipairs({{false,0,'ct.empty'},{false,1,'admin.options'},{true,0,'ct.inactive'}}) do
+    action={2,'cheap_trick',target,case[1],case[2]}
+    now=now+1
+    rx.bz_admin_action(0,admin)
+    assert(packet[2]==case[3] and packet[3]==false)
+end
+packet={}
 commands.bzr(target)
 assert(denial=='admin.denied' and not packet[1])
 assert(not toggle(target) and not target:GetWeapon(D.class))

@@ -44,6 +44,7 @@ BZ.RegisterEvent('door_paradox','Door Paradox','admin.doors',{
     {id='mode',title='admin.scale',choices={{'rare','admin.rare'},{'all','admin.all'}}},
     {id='revenge',title='admin.breaking',choices={{'off','admin.unbreakable'},{'on','admin.breakable'}}}
 },function(opts) return BZ.Doors.Start(opts.mode,opts.revenge=='on') end,BZ.Doors.Stop)
+BZ.RegisterEvent('cheap_trick','CHEAP TRICK','ct.desc',{},BZ.Trick.Start,BZ.Trick.Stop)
 local gear=include('bizarre/sv_admin_gear.lua')
 -- Single-player equivalent of the normal admin removal path. Revivals
 -- must be disarmed before any death hook can run. Never toggle on a

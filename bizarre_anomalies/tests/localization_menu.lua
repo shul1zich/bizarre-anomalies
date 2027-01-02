@@ -124,6 +124,7 @@ local function check(lang)
     find('DPanel','caption',BZ.L('doors.started',4,10))
     find('DLabel','Text',BZ.L('admin.scale'))
     find('DLabel','Text',BZ.L('admin.doors'))
+    find('DLabel','Text',BZ.L('ct.desc'))
     find('DLabel','Text',BZ.L('menu.confirm'))
 end
 find('DButton','Text',BZ.L('menu.reset')).DoClick()
@@ -148,10 +149,10 @@ local questions={}
 for _,obj in ipairs(panels) do
     if obj.BZGuideID then questions[#questions+1]=obj end
 end
-assert(#questions==20 and #BZ.Guide.cards==20)
+assert(#questions==21 and #BZ.Guide.cards==21)
 local titles={}
 local ids={'hip','voice','weapon_bz_mirror','door_paradox','mandom','debt','weapon_bz_puppet','rage','evade',
-    'weapon_bz_erasure','weapon_bz_wou','schultz','schultz_ii','time_stop','parallel_paradox','off_axis','diver_down','inverse','deadly_gamble','hitman'}
+    'weapon_bz_erasure','weapon_bz_wou','schultz','schultz_ii','time_stop','parallel_paradox','off_axis','diver_down','inverse','deadly_gamble','hitman','cheap_trick'}
 for n,c in ipairs(BZ.Guide.cards) do
     assert(c.id==ids[n] and c.number==string.format('%02d',n))
     titles[c.name]=c
@@ -206,7 +207,7 @@ local tabs={}
 for _,obj in ipairs(panels) do if obj.kind=='DTab' then tabs[#tabs+1]=obj end end
 assert(#tabs==2 and tabs[1].Text==BZ.L('menu.anomalies') and tabs[2].Text==BZ.L('menu.events'))
 for i,q in ipairs(questions) do
-    assert(q.BZGuideID==ids[i==20 and 4 or i>=4 and i+1 or i],q.BZGuideID)
+    assert(q.BZGuideID==ids[i==20 and 21 or i==21 and 4 or i>=4 and i+1 or i],q.BZGuideID)
 end
 local openings=0
 for _,lang in ipairs({'ru','en'}) do

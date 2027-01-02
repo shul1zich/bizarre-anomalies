@@ -1,5 +1,7 @@
 BZ = BZ or {}
-BZ.Version = '0.29.0'
+BZ.Version = '0.30.0'
+-- CHEAP TRICK wire operations. Only ON/OFF go to the whole server.
+BZ.Trick={ON=0,OFF=1,GAIN=2,CLEAR=3,RESUME=4,WATCH=5,TEAR=6,grace=10,hold=1.5}
 BZ.Config = {
     Category='Bizarre Anomalies', ScanInterval=0.1, Range=1500, TouchDistance=44,
     TurnRate=290, WalkSpeed=220, MagnetSpeed=520, MagnetAcceleration=2500,

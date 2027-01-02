@@ -100,6 +100,7 @@ if SERVER then
     AddCSLuaFile('bizarre/cl_audio_beats.lua')
     AddCSLuaFile('bizarre/cl_voice.lua')
     AddCSLuaFile('bizarre/cl_doors.lua')
+    AddCSLuaFile('bizarre/cl_trick.lua')
 end
 include('bizarre/sh_config.lua')
 include('bizarre/dimension/sh_config.lua')
@@ -121,6 +122,7 @@ if SERVER then
     for _,root in ipairs({'materials/bizarre_anomalies/paradox/','sound/bizarre_anomalies/paradox/',
         'materials/bizarre_anomalies/timestop/','sound/bizarre_anomalies/timestop/',
         'materials/bizarre_anomalies/diver/','sound/bizarre_anomalies/diver/',
+        'materials/bizarre_anomalies/trick/','sound/bizarre_anomalies/trick/',
         'materials/bizarre_anomalies/inverse/',
         'materials/bizarre_anomalies/mori/','sound/schultz/mori/',
         'materials/bizarre_anomalies/requiem/','sound/schultz/requiem/'}) do
@@ -161,6 +163,7 @@ if SERVER then
     include('bizarre/sv_debt.lua')
     include('bizarre/sv_rage.lua')
     include('bizarre/sv_doors.lua')
+    include('bizarre/sv_trick.lua')
     include('bizarre/sv_mandom_state.lua')
     include('bizarre/sv_mandom.lua')
     include('bizarre/sv_puppet.lua')
@@ -194,6 +197,7 @@ else
     include('bizarre/inverse/cl_inverse.lua')
     include('bizarre/cl_voice.lua')
     include('bizarre/cl_doors.lua')
+    include('bizarre/cl_trick.lua')
     include('bizarre/cl_hip.lua')
     include('bizarre/cl_mandom.lua')
     include('bizarre/cl_debt.lua')

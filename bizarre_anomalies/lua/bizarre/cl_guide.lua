@@ -1,4 +1,4 @@
--- The index also includes the four weapon cards and the server event.
+-- The index also includes the four weapon cards and both global events.
 -- Keep it client-local so anyone can read it without requesting an admin catalog.
 local G={cards={
     {id='hip', name='THICC ASS', intro='guide.hip', tip='guide.hipTip',
@@ -194,18 +194,21 @@ local G={cards={
             {'BLACKOUT','guide.hitmanNote5'},
         },
     },
+    {id='cheap_trick', name='CHEAP TRICK', intro='ct.intro', tip='ct.tip', global=true,
+        keys={{'gaze_time','ct.gaze'},{'grace_time','ct.grace'}},
+    },
 }}
 BZ.Guide=G
 local byId={}
 for n,card in ipairs(G.cards) do
     card.number=string.format('%02d',n)
-    card.section=card.id=='door_paradox' and 'guide.global' or 'guide.personal'
+    card.section=(card.global or card.id=='door_paradox') and 'guide.global' or 'guide.personal'
     byId[card.id]=card
 end
 
 -- Resolve each key when the sheet opens. Space and middle mouse are raw
 -- inputs in the minigames and the orders menu, not +jump and +attack3.
-local names={mouse1='guide.m1',mouse2='guide.m2',mouse3='guide.m3',space='guide.space',cycle='guide.cycle'}
+local names={gaze_time='ct.holdTime',grace_time='ct.graceTime',mouse1='guide.m1',mouse2='guide.m2',mouse3='guide.m3',space='guide.space',cycle='guide.cycle'}
 local function keycap(key)
     if key=='bz_axis_key' and BZ.Axis and BZ.Axis.Key then
         key=BZ.Axis.Key()
