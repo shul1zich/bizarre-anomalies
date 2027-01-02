@@ -1,12 +1,27 @@
-# Bizarre Anomalies v0.29.0 · WORD WAR
+# Bizarre Anomalies v0.30.0 · CHEAP TRICK
 
-**EN** · Type `!bzr` in chat. The yellow **?** next to the language flags opens all 20 guides for everyone. In the admin menu, right-click a card to read its guide. Left-click under **Anomalies** to give or remove a power. Blue means the selected player has the weapon. Green marks other active anomalies. **Events** has the server-wide settings.
+**EN** · Type `!bzr` in chat. The yellow **?** next to the language flags opens all 21 guides for everyone. In the admin menu, right-click a card to read its guide. Left-click under **Anomalies** to give or remove a power. Blue means the selected player has the weapon. Green marks other active anomalies. **Events** has the server-wide settings.
 
 New players get a welcome screen after they can control their character. Click `!bzr` to copy it. Use **Got it** or Escape to dismiss the screen on this device. Enter `bz_help` in the client console to reopen it anytime.
 
-**RU** · Напишите `!bzr` в чат. Жёлтый **?** справа от флагов открывает все 20 описаний для любого игрока. В меню администратора ПКМ по карточке открывает справку. Во вкладке **Аномалии** ЛКМ выдаёт или снимает способность. Синий цвет означает, что у выбранного игрока есть оружие, зелёный отмечает остальные активные аномалии. Настройки для всего сервера остались во вкладке **Ивенты**.
+**RU** · Напишите `!bzr` в чат. Жёлтый **?** справа от флагов открывает весь справочник из 21 статьи для любого игрока. В меню администратора ПКМ по карточке открывает справку. Во вкладке **Аномалии** ЛКМ выдаёт или снимает способность. Синий цвет означает, что у выбранного игрока есть оружие, зелёный отмечает остальные активные аномалии. Настройки для всего сервера остались во вкладке **Ивенты**.
 
 При первом знакомстве приветствие появится, когда вы уже управляете персонажем. Нажмите на `!bzr`, чтобы скопировать команду. Кнопка **Понятно** или Escape закроет окно и сохранит выбор на этом компьютере. Чтобы открыть окно снова, введите `bz_help` в клиентской консоли.
+
+## CHEAP TRICK · Events
+
+**EN** · Open `!bzr` → Events → CHEAP TRICK. One random player hears a whisper. Keep their back in view for 1.5 seconds within 20 m and the curse kills them, then jumps to you. Each carrier has 10 seconds of immunity. The event lasts five minutes.
+
+**RU** · В `!bzr` откройте «Ивенты» → CHEAP TRICK. Случайный игрок услышит шёпот. Если кто-то смотрит ему в спину 1,5 секунды подряд с расстояния до 20 м, носитель погибает. Проклятие переходит к наблюдателю. У каждого носителя есть 10 секунд иммунитета. Ивент длится пять минут.
+
+| Admin console / Команды администратора | EN | RU |
+|---|---|---|
+| `bz_trick_start` | Start or restart | Запуск или перезапуск |
+| `bz_trick_status` | Carrier, timers and observer count | Носитель, таймеры и число наблюдателей |
+| `bz_trick_give 7` | Transfer to UserID 7 from `status` | Передать игроку с UserID 7 из `status` |
+| `bz_trick_stop` | End early | Досрочно завершить |
+
+**Проверка с тремя игроками.** Назначьте носителя и дождитесь конца иммунитета. Сначала прервите взгляд дверью или поворотом корпуса. Затем пусть два игрока посмотрят на спину с разницей в полсекунды. Проклятие должно перейти только к первому. Проверьте вспышку, потерю сознания, VANISH и возвращение из DEADLY GAMBIT. При обычной смерти или выходе носителя сервер выбирает случайного живого игрока вне комнаты. Если подходящих игроков нет, отсчёт ивента продолжается.
 
 **20 · HITMAN**
 
