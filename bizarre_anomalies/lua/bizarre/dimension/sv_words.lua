@@ -69,7 +69,7 @@ local function beginTurn(s,t,event,word)
 end
 local function open(s,t)
     local g=s.words
-    g.prefix=assert(L.Draw(g),'WORD WAR has no starting letters')
+    g.prefix='' -- nil is still loading. An empty prefix is a free opening, even after SKIP.
     beginTurn(s,t,K.start)
 end
 function W.Begin(s,first,advantage)

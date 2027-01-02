@@ -1,5 +1,6 @@
 SWEP.Base='weapon_base'
-SWEP.PrintName='HITMAN · VANISH'
+SWEP.PrintName='HITMAN · VANISH / DISGUISE'
+SWEP.BZHitmanControl=true
 SWEP.Category='Bizarre Anomalies'
 SWEP.Spawnable=false
 SWEP.AdminOnly=true
@@ -26,7 +27,10 @@ function SWEP:PrimaryAttack()
     if SERVER and not BZ.Hitman.Toggle(self:GetOwner(),self) then return end
     self:SetNextPrimaryFire(CurTime()+.25)
 end
-function SWEP:SecondaryAttack() end
+function SWEP:SecondaryAttack()
+    self:SetNextSecondaryFire(CurTime()+.35)
+    if SERVER then BZ.Hitman.Disguise(self:GetOwner(),self) end
+end
 function SWEP:Reload() end
 function SWEP:OnDrop() if SERVER then self:Remove() end end
 function SWEP:ShouldDropOnDie() return false end

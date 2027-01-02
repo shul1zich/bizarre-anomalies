@@ -177,6 +177,7 @@ local G={cards={
         more={
             {'guide.odds','guide.deadly_gambleNote1'},
             {'guide.wordwar','guide.deadly_gambleWords'},
+            {'WORD WAR','guide.deadly_gambleLexicon'},
             {'guide.wordcards','guide.deadly_gambleCards'},
             {'guide.stakes','guide.deadly_gambleStakes'},
         },
@@ -185,6 +186,8 @@ local G={cards={
         keys={
             {'+attack','guide.hitmanKey1'},
             {'+walk','guide.hitmanKey2'},
+            {'+attack2','guide.hitmanKey3'},
+            {'+menu','guide.hitmanKey4'},
         },
         more={
             {'UNSEEN','guide.hitmanNote1'},
@@ -192,6 +195,8 @@ local G={cards={
             {'VANISH','guide.hitmanNote3'},
             {'SILENT DISARM','guide.hitmanNote4'},
             {'BLACKOUT','guide.hitmanNote5'},
+            {'DISGUISE','guide.hitmanNote6'},
+            {'0%','guide.hitmanNote7'},
         },
     },
     {id='cheap_trick', name='CHEAP TRICK', intro='ct.intro', tip='ct.tip', global=true,

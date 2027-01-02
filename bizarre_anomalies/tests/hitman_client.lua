@@ -47,8 +47,8 @@ local function read()
     return table.remove(queue,1)
 end
 local reports,values=0,{}
-net={Receive=function(k,f) rx[k]=f end,ReadBool=read,ReadUInt=read,ReadFloat=read,ReadEntity=read,
-    Start=function(k) assert(k=='bz_hitman_vision');values={} end,WriteUInt=function(n) values[#values+1]=n end,
+net={Receive=function(k,f) rx[k]=f end,ReadBool=read,ReadString=read,ReadUInt=read,ReadFloat=read,ReadEntity=read,
+    Start=function(k) assert(k=='bz_hitman_vision' or k=='bz_hitman_reveal');values={} end,WriteUInt=function(n) values[#values+1]=n end,
     SendToServer=function() reports=reports+1 end}
 local function deliver(k,...)
     queue={...};rx['bz_'..k]();assert(#queue==0,k)
@@ -56,8 +56,8 @@ end
 local function presence(e,mode)
     deliver('hitman_presence',e.id,e.uid,mode)
 end
-local function state(x,n,hidden,ends)
-    deliver('hitman_state',false,x*2,n,3,1,t+59,hidden or false,ends or 0)
+local function state(x,n,hidden,ends,mask)
+    deliver('hitman_state',false,x*2,n,3,1,t+59,hidden or false,ends or 0,mask~=nil,mask)
 end
 timer={Create=function(k,dt,n,fn) timers[k]=fn end,Remove=function(k) timers[k]=nil end}
 hook={Add=function(k,id,f) hooks[k]=hooks[k] or {};hooks[k][id]=f end,
@@ -86,6 +86,7 @@ draw={NoTexture=noop,SimpleTextOutlined=function(text,_,x,y)
     assert(x>=0 and x<width and y>0 and y<height*.67)
     labels[#labels+1]=text
 end}
+BZ.DrawLabel=function(_,name,font,x,y) draw.SimpleTextOutlined(name,font,x,y) end
 TEXT_ALIGN_CENTER=1;MATERIAL_QUADS=7
 render={SetMaterial=noop}
 mesh={Begin=function(kind,n) assert(kind==MATERIAL_QUADS and remaining==0);remaining=n*4 end,
@@ -115,6 +116,12 @@ local function quiet()
     for k,set in pairs(hooks) do assert(not next(set),k) end
     for name,item in pairs(patches) do assert(not item.active,name) end
 end
+local corpse=entity(9)
+corpse.IsRagdoll=function() return true end
+corpse.GetClass=function() return 'prop_ragdoll' end
+corpse.GetNWEntity=function(_,key) if key=='ply' then return q end end
+corpse.GetNWString=function() return 'Alias' end
+q.GetNWEntity=function(_,key) if key=='RagdollDeath' then return corpse end end
 local function frames(n)
     for i=1,n do
         t=t+FrameTime();labels={};arcs=0;vertices=0
@@ -172,12 +179,34 @@ for _,size in ipairs({{800,600},{1366,768},{1920,1080},{3440,1440}}) do
         assert(not next(hooks.HUDPaint) and not patches[H.sounds.pressure].active)
         presence(p,4);state(12,0,false,t+35);frames(80)
         assert(arcs==0 and labels[2]:find('VANISH',1,true))
+        local probes=0
+        hg.eyeTrace=function()
+            probes=probes+1
+            return {Hit=true,Entity=corpse}
+        end
+        p.weapon={BZHitmanControl=true}
+        frames(60)
+        assert(labels[3]==BZ.L('hit.copy') and probes>=7 and probes<=9)
+        p.weapon=nil
+        hg.eyeTrace=nativeEye
+        presence(p,5);state(99,4,false,0,'Alias');frames(50)
+        assert(arcs==12 and vertices==0 and labels[1]==BZ.L('hit.disguised') and labels[2]=='Alias')
+        assert(not patches[H.sounds.pressure].active and not patches[H.sounds.pulse].active)
+        hg.radialOptions={}
+        event('radialOptions')
+        assert(#hg.radialOptions==1 and hg.radialOptions[1][2]==BZ.L('hit.unmask'))
+        local prev=reports
+        hg.radialOptions[1][1]();assert(reports==prev+1)
+        presence(p,3);state(0,0);frames(3);assert(arcs==12)
+        frames(30);assert(arcs==0 and vertices>0 and not next(hooks.radialOptions))
+        hg.radialOptions[1][1]();assert(reports==prev+1)
         presence(p,0);quiet()
     end
 end
 for j=1,100 do
     presence(p,4);state(99,3)
     presence(q,2);frames(2)
+    presence(p,5);state(99,3,false,0,'Alias');frames(2)
     if j%2==0 then event('PreCleanupMap') else presence(p,0);presence(q,0) end
     quiet()
 end

@@ -214,13 +214,15 @@ sound={Play=function(path,_,_,_,volume) assert(volume<.35);sounds[#sounds+1]=pat
 include('bizarre/dimension/cl_word_hud.lua')
 include('bizarre/dimension/cl_words.lua')
 local UI,K=D.WordUI,D.WW
+lp.GetPlayerName=function() return 'Local name' end
+function Player(i) assert(i==19);return {GetPlayerName=function() return 'Other name' end} end
 assert(not next(hooked))
 for _,lang in ipairs({'ru','en'}) do
     local dictionary=include('bizarre/locale/'..lang..'.lua')
     BZ.L=function(key,...) return string.format(assert(dictionary[key],key),...) end
     for _,res in ipairs({{800,600},{1024,768},{1280,720},{1920,1080},{3440,1440}}) do
         w,h=res[1],res[2]
-        local s={id=78,stage=1,wordwar=true,center=0,yaw=lang=='ru' and 180 or 0}
+        local s={id=78,stage=1,wordwar=true,center=0,other=19,yaw=lang=='ru' and 180 or 0}
         local first=s.yaw==0 and 1 or 2
         local seq=0
         local function event(kind,mine,ext,skip,prefix,seconds,word)
@@ -230,7 +232,7 @@ for _,lang in ipairs({'ru','en'}) do
         UI.Enter(s)
         recv('words',77,1)
         assert(not s.words)
-        event(K.start,true,2,true,'м',12)
+        event(K.start,true,2,true,'',12)
         local g=s.words
         local e=g.entry
         local function step(dt)
@@ -250,7 +252,7 @@ for _,lang in ipairs({'ru','en'}) do
             else step(.01) end
         end
         step(.1)
-        assert(e:HasFocus() and g.root.kb and g.root.mouse and g.mine and g.label=='М')
+        assert(e:HasFocus() and g.root.kb and g.root.mouse and g.mine and g.label=='' and g.gutter==0 and labels['Local name'] and labels['Other name'])
         assert(UI.Bind('+menu') and UI.Bind('+attack') and not UI.Bind('+voicerecord'))
         local start=#out
         inputText('ghbdtn');assert(e:GetText()=='привет')
@@ -276,12 +278,12 @@ for _,lang in ipairs({'ru','en'}) do
         end
         g.cards[1]:OnMousePressed(1)
         assert(last()[4]==K.extend)
-        event(K.extended,true,1,true,'м',15)
+        event(K.extended,true,1,true,'',15)
         step(.24)
         assert(e:GetText()=='мой' and e:HasFocus() and g.extensions==1)
         q(true,'й');step(.28);g.cards[1].hover=true;q(false);g.cards[1].hover=false
         assert(last()[4]==K.extend and #out==start+3)
-        event(K.extended,true,0,true,'м',27);step(.1)
+        event(K.extended,true,0,true,'',27);step(.1)
         assert(not g.cards[1]:IsVisible() and g.cards[2]:IsVisible())
         g.cards[2]:OnMousePressed(1)
         assert(last()[4]==K.skip)
@@ -289,11 +291,18 @@ for _,lang in ipairs({'ru','en'}) do
         assert(not e:HasFocus() and not g.root.kb and not g.cards[2]:IsVisible())
         event(K.accepted,true,0,false,'т',8,'мост');step(.12)
         assert(e:HasFocus() and g.opponent=='МОСТ')
+        assert(e:GetText()=='' and e:GetCaretPos()==0 and g.gutter>0 and g.fieldX>135*g.z)
+        inputText('ак');inputText('');inputText('frcb')
+        e:OnKeyCodeTyped(KEY_ENTER);assert(last()[5]=='такси')
+        recv('invalid',78,seq,4);step(.05);assert(e:GetText()=='акси')
+        inputText('');inputText('такси');assert(e:GetText()=='акси')
         event(K.accepted,false,0,false,'и',8,'такси')
         event(K.blackout,true,0,false,'ра',2.6,'игра');step(.53)
         assert(g.paused and not e:HasFocus() and g.history[3]=='ИГРА')
         event(K.resume,true,0,false,'ра',15);step(.35)
         assert(g.two and not g.paused and e:HasFocus() and g.label=='РА')
+        assert(e:GetText()=='' and e:GetCaretPos()==0)
+        inputText('бота');e:OnKeyCodeTyped(KEY_ENTER);assert(last()[5]=='работа')
         event(K.accepted,false,0,false,'та',15,'работа')
         event(K.accepted,true,0,false,'ка',15,'тарелка');step(.08)
         assert(#g.history==3 and g.history[1]=='ИГРА' and g.opponent=='ТАРЕЛКА')

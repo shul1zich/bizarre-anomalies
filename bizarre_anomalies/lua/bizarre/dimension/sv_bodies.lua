@@ -191,6 +191,8 @@ end
 local lostBody
 function D.Park(m)
     local p=m.p
+    -- Never save the victim's costume as the real body's return look.
+    if BZ.Hitman and BZ.Hitman.Reveal then BZ.Hitman.Reveal(BZ.Hitman.owners[p]) end
     D.Remember(m)
     p.BZPocketLink=true
     m.parking=true

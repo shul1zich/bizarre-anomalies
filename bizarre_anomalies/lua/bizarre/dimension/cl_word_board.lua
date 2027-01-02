@@ -124,7 +124,7 @@ function Board.Draw(s)
     end
     cam.Start3D2D(pos,a,.047)
         rect(face,-127,-83,254,166)
-        draw.SimpleText(old and (g.prev or '') or g.label,'BZ.PD.Flaps',0,-3,milk,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
+        draw.SimpleText(old and (g.prev or '') or g.label=='' and '?' or g.label,'BZ.PD.Flaps',0,-3,milk,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
         rect(rubber,-128,-2,256,4)
         rect(patina,-128,-7,7,14);rect(patina,121,-7,7,14)
     cam.End3D2D()

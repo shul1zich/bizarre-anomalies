@@ -57,7 +57,8 @@ return function(D,a,b,c,d,enter,recv,advance,clear,check,packets,patient,humans,
     check(h.owner==1 and h.bonus==0 and not h.skip and h.extensions==0)
     act(other,K.skip)
     check(h.owner==1)
-    g.prefix='а';h.prefix='а'
+    check(g.prefix=='' and h.prefix=='')
+    g.prefix='а'
     local wrong=g.deadline
     act(s,K.answer,'мяч')
     local message=packets[#packets]
@@ -114,11 +115,11 @@ return function(D,a,b,c,d,enter,recv,advance,clear,check,packets,patient,humans,
     s,g=play(a,b)
     local alpha=include('bizarre/locale/wordwar_letters.lua')
     for n=1,55 do
-        local start=alpha.Head(g.prefix)
+        local start=alpha.Head(g.prefix) or 'и'
         local candidate
         for word in pairs(g.lexicon.words[start]) do
             local _,prefix=alpha.Head(word)
-            if not g.used[word] and (start==g.prefix or prefix==g.prefix)
+            if not g.used[word] and (g.prefix=='' or start==g.prefix or prefix==g.prefix)
                 and (not candidate or word<candidate) then candidate=word end
         end
         check(candidate and g.deadline==CurTime()+W.Seconds(n-1))

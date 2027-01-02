@@ -1,5 +1,5 @@
 BZ = BZ or {}
-BZ.Version = '0.30.0'
+BZ.Version = '0.31.0'
 -- CHEAP TRICK wire operations. Only ON/OFF go to the whole server.
 BZ.Trick={ON=0,OFF=1,GAIN=2,CLEAR=3,RESUME=4,WATCH=5,TEAR=6,grace=10,hold=1.5}
 BZ.Config = {

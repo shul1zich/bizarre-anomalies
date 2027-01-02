@@ -23,6 +23,7 @@ local function change(g,text,caret)
     g.reset=true
     g.entry:SetText(text)
     g.entry:SetCaretPos(caret or A.Length(text))
+    g.blank=text==''
     g.reset=false
 end
 local function keyboard(g)
@@ -38,7 +39,9 @@ local function send(g,action)
     if not s or s.words~=g or not own(g) or CurTime()>=g.untilTime then return end
     if g.pending then return end
     if action==K.extend and g.extensions==0 or action==K.skip and not g.skip then return end
-    local raw=g.entry:GetText()
+    -- The golden initial is a read-only part of the field. Only its
+    -- continuation enters the native edit buffer (including select-all).
+    local raw=(g.prefix or '')..g.entry:GetText():match('^%s*(.-)%s*$')
     if action==K.answer and #raw>160 then
         g.error,g.errTime='ww.format',RealTime()
         return
@@ -108,6 +111,14 @@ local function layout(g)
         if raw=='' then g.qwerty=false end
         if raw:find('[A-Za-z]') then g.qwerty=true end
         local value=A.Layout(raw,g.qwerty)
+        -- A whole word pasted into a blank field may include its initial.
+        -- Never eat individual repeated keystrokes, e.g. the second V in VVOD.
+        local n=A.Length(g.label or '')
+        if n>0 and g.blank and A.Length(value)>n and A.Upper(value):find(g.label,1,true)==1 then
+            value=value:sub(#g.label+1)
+            caret=math.max(0,caret-n)
+        end
+        g.blank=value==''
         if value~=raw then change(g,value,caret) end
         if g.hold then
             -- A second edit while Q is still down means fast typing.
@@ -197,11 +208,11 @@ function UI.Tick()
     end
     if g.error then
         local age=t-g.errTime
-        local x=(135+math.sin(age*68)*4*math.max(0,1-age*4))*g.z
-        g.entry:SetPos(math.floor(x),math.floor(152*g.z))
-        if age>1.28 then g.error=nil end
+        g.shake=math.sin(age*48)*3*math.max(0,1-age*3.5)*g.z
+        g.entry:SetPos(math.floor(g.fieldX+g.shake),math.floor(152*g.z))
+        if age>1.65 then g.error=nil end
     elseif g.errTime then
-        g.errTime=nil
+        g.errTime,g.shake=nil,nil
         H.Layout(g)
     end
 end
@@ -214,6 +225,12 @@ net.Receive('bz_pd_invalid',function()
     click('buttons/button19.wav',.15,78)
     focus(g)
 end)
+local function seatName(p)
+    if not IsValid(p) then return end
+    local name=p.GetPlayerName and p:GetPlayerName() or ''
+    if name=='' and p.Nick then name=p:Nick() end
+    if name~='' then return (name:gsub('%c',' ')) end
+end
 net.Receive('bz_pd_words',function()
     local id,seq=net.ReadUInt(32),net.ReadUInt(32)
     if not s or s.id~=id or s.stage~=1 then return end
@@ -229,6 +246,8 @@ net.Receive('bz_pd_words',function()
         layout(g)
     end
     g.seq,g.mine=seq,seat==me
+    g.home=g.home or seatName(LocalPlayer())
+    g.away=g.away or seatName(Player and Player(s.other))
     g.bonus=net.ReadUInt(2)==me
     g.extensions,g.skip=net.ReadUInt(2),net.ReadBool()
     g.answers,g.untilTime=net.ReadUInt(16),net.ReadFloat()
@@ -241,7 +260,7 @@ net.Receive('bz_pd_words',function()
         g.qwerty=false
         change(g,'')
         g.changed,g.prev=t,g.label
-        g.label=A.Upper(prefix)
+        g.prefix,g.label=prefix,A.Upper(prefix)
         local _,two=A.Head(prefix)
         g.two=two~=nil
         g.tick=nil
@@ -249,6 +268,7 @@ net.Receive('bz_pd_words',function()
     end
     if event==K.accepted or event==K.blackout then
         local word=A.Upper(net.ReadString())
+        g.accepted=t
         if g.mine then g.opponent=word end
         table.insert(g.history,word)
         if #g.history>3 then table.remove(g.history,1) end

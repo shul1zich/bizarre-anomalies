@@ -49,12 +49,12 @@ local function event(k,...)
 end
 local function send() sent=sent+1 end
 local function write(v) packet[#packet+1]=v end
-net={Start=function(name) packet={name} end,Receive=function(k,f) rx[k]=f end,WriteBool=write,
+net={Start=function(name) packet={name} end,Receive=function(k,f) rx[k]=f end,WriteBool=write,WriteString=write,
     WriteUInt=write,WriteFloat=write,Send=send,Broadcast=send,ReadUInt=function() return table.remove(wire,1) end}
 timer={Create=function(k,dt,n,fn) timers[k]=fn end,Exists=function(k) return timers[k]~=nil end,Remove=function(k) timers[k]=nil end}
 concommand={Add=function(k,fn) cmds[k]=fn end}
 resource={AddFile=noop}
-weapons={GetStored=yes}
+weapons={GetStored=function(c) return {BZHitmanControl=c=='weapon_bz_hitman'} end}
 player={GetHumans=function() scans=scans+1;return humans end}
 function Entity(i) return ents[i] end
 function Player(i) return ents[i] end
@@ -112,7 +112,7 @@ local function loadWeapon()
     include=nativeInclude
 end
 loadWeapon()
-local obj={IsPlayer=yes,IsWeapon=no,IsRagdoll=no,IsBot=no,IsAdmin=no,IsListenServerHost=no,InVehicle=no,
+local obj={IsPlayer=yes,IsNPC=no,IsNextBot=no,IsWeapon=no,IsRagdoll=no,IsBot=no,IsAdmin=no,IsListenServerHost=no,InVehicle=no,
     GetNoDraw=no,GetMaterial=no,IsFrozen=no,OnGround=yes,GetMoveType=function() return 2 end,EmitSound=noop,ViewPunch=noop,HasGodMode=no}
 obj.__index=obj
 function obj:GetTable() return self end
@@ -162,7 +162,7 @@ function obj:DropWeapon(w)
     event('PlayerDroppedWeapon',self,w)
 end
 local function weapon(c)
-    local w={GetClass=function() return c end,IsPlayer=no,IsRagdoll=no,IsWeapon=yes,
+    local w={BZHitmanControl=c==H.class,GetClass=function() return c end,IsPlayer=no,IsRagdoll=no,IsWeapon=yes,
         GetOwner=function(self) return self.owner end,GetTable=obj.GetTable,count=1}
     if c=='weapon_hg_f1_tpik' then w.Base='weapon_hg_grenade_tpik' end
     function w:Remove()
@@ -301,13 +301,16 @@ o.needotrub=nil;o.needfake=nil;s.x=0
 q.yaw=0
 local function hit(v,w)
     local d={GetAttacker=function() return p end,GetInflictor=function() return w end,value=10,
-        IsDamageType=yes,GetDamage=function(d) return d.value end,ScaleDamage=function(d,n) d.value=d.value*n end}
+        IsDamageType=function(_,mask) return math.floor(mask/(w==p.ws.weapon_hands_sh and DMG_CLUB or DMG_SLASH))%2==1 end,
+        GetDamage=function(d) return d.value end,ScaleDamage=function(d,n) d.value=d.value*n end}
     event('EntityTakeDamage',v,d)
     return v.taken
 end
 q.pos=Vector(48,0,0)
 assert(hit(q,knife)==20)
-s.x=.01;assert(hit(q,knife)==10);s.x=0
+s.x=.01;assert(hit(q,knife)==20)
+s.x=10;assert(hit(q,knife)==20)
+s.x=10.01;assert(hit(q,knife)==10);s.x=0
 q.pos=Vector(-42,0,0);assert(hit(q,knife)==10)
 q.pos=Vector(0,42,0);assert(hit(q,knife)==10)
 q.pos=Vector(48,0,0)
@@ -560,4 +563,8 @@ assert(H.Apply(p));advance(8);s=H.owners[p];assert(s.x==100 and p.hp<100)
 p.FakeRagdoll={pos=p.pos,owner=p,WorldSpaceCenter=obj.WorldSpaceCenter}
 p.organism.otrub=true;advance(9)
 assert(not p:Alive());quiet()
+p,q=person(1,0,0),person(2,48,180)
+humans={p,q}
+blocked=false
+dofile('tests/fixtures/hitman_disguise.lua')(p,q,person(3,240,0),weapon,event,hit,rx,advance,mul,quiet)
 print('HITMAN: sight, physiology, gear, steps, melee, VANISH, disarm, blackout, suppression, lifecycle and 100 release cycles OK')

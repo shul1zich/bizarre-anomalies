@@ -138,6 +138,49 @@ local function audio(s,t)
         end
     elseif s.drone:IsPlaying() then s.drone:Stop(); s.mix=nil end
 end
+-- Mirrored facets leave genuine gaps for the eye slits. Reuse the
+-- watcher's quad and separate each facet briefly when the cover breaks.
+local facets={
+    {0,-23,18,-20,23,-9,1,-6,247},
+    {1,-6,23,-9,19,-3,6,0,208},
+    {0,-6,6,0,3,10,0,8,232},
+    {3,5,16,2,20,-1,15,12,215},
+    {3,5,15,12,8,21,0,17,192},
+    {0,17,8,21,4,24,0,24,228}
+}
+local function mask(s,x,y,t)
+    local f=s.broke and H.Smooth((t-s.broke)/.38) or 0
+    if f>=1 then s.broke=nil; return end
+    local alpha=s.broke and 1-f or H.Smooth((s.closed-.26)/.74)
+    if alpha<.01 then return end
+    draw.NoTexture()
+    for side=-1,1,2 do
+        for i,q in ipairs(facets) do
+            local dx=x+side*(.4+f*(7+4*(i%3)))*s.k
+            local dy=y+f*(i*6-18+f*10)*s.k
+            for j=1,4 do
+                local v=s.quad[side>0 and j or 5-j]
+                v.x=dx+side*q[j*2-1]*s.k
+                v.y=dy+q[j*2]*s.k
+            end
+            local c=q[9]-(side==1 and 28 or 0)
+            surface.SetDrawColor(c,c-7,c-14,alpha*246)
+            surface.DrawPoly(s.quad)
+        end
+    end
+end
+local function prompt(s,t,x,y)
+    local w=s.p:GetActiveWeapon()
+    if s.vanish or s.mask or not IsValid(w) or not w.BZHitmanControl then
+        s.copy,s.probeAt=nil,nil
+        return
+    end
+    if t>=(s.probeAt or 0) then
+        s.copy=H.Corpse(s.p)
+        s.probeAt=t+.12
+    end
+    if IsValid(s.copy) then label(s,BZ.L('hit.copy'),1,x,y+21*s.k,s.white) end
+end
 local function drawWatcher(s)
     local t,dt,k=CurTime(),math.min(.15,FrameTime()),s.k
     local top=ScrH()*.67
@@ -147,9 +190,10 @@ local function drawWatcher(s)
     end
     local x=151*k
     local y=math.max(117*k,top-(BZ.AnomalyActive(s.p,'off_axis') and 275 or 123)*k)
-    s.level=follow(s.level,s.x,13,dt)
+    s.closed=follow(s.closed or 0,s.mask and 1 or 0,11,dt)
+    s.level=follow(s.level,s.mask and 0 or s.x,13,dt)
     s.fold=follow(s.fold,s.vanish and 1 or 0,s.vanish and 17 or 7,dt)
-    s.alert=follow(s.alert,s.count>0 and 1 or 0,7,dt)
+    s.alert=follow(s.alert,not s.mask and s.count>0 and 1 or 0,7,dt)
     local danger=s.level/100
     local red=H.Smooth((danger-.72)/.18)
     local hot=H.Smooth((danger-.83)/.17)
@@ -160,12 +204,12 @@ local function drawWatcher(s)
     local f=s.fold
     local open=math.min(1,danger*1.19+.037*s.alert+.12*H.Smooth((danger-.4)/.24))*(1-H.Smooth(f*2))
     local width=(123+49*H.Smooth(danger*2)+hot*4*beat)*k
-    local alpha=(1-H.Smooth((f-.44)/.56))*(219+36*danger)
+    local alpha=(1-H.Smooth((s.closed-.32)/.68))*(1-H.Smooth((f-.44)/.56))*(219+36*danger)
     local text=s.white
     local tint=red*(.74+.26*beat)
     text.g,text.b=235-153*tint,235-143*tint
     for j=1,3 do
-        local weight=follow(s.others[j],s.count>j and 1 or 0,6,dt)
+        local weight=follow(s.others[j],not s.mask and s.count>j and 1 or 0,6,dt)
         s.others[j]=weight
         if weight>.015 then
             local off=j==1 and -72 or j==2 and 72 or 0
@@ -174,6 +218,12 @@ local function drawWatcher(s)
         end
     end
     eye(s,x,y,width,open,red,alpha,false)
+    if s.mask or s.broke then mask(s,x,y,t) end
+    if s.mask then
+        label(s,BZ.L('hit.disguised'),1,x,y+41*k,s.gray)
+        BZ.DrawLabel(252*k,s.mask,id..'3',x,y+64*k,text,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
+        return
+    end
     if s.alert>.03 and f<.5 then
         local dx,dy=-sin(angle),-cos(angle)
         local cx,cy=x+dx*width*.61,y+dy*width*(.23+.058*open)
@@ -199,6 +249,7 @@ local function drawWatcher(s)
     local stock=BZ.L('hit.flash',s.stock)
     if s.stock<2 then stock=stock..'  +'..BZ.L('hit.seconds',wait) end
     label(s,(s.vanish and '' or 'VANISH  '..ready..'     /     ')..stock,2,x,bottom,s.gray)
+    prompt(s,t,x,bottom)
     audio(s,t)
 end
 function H.OpenWatcher(s)
@@ -230,6 +281,11 @@ function H.OpenWatcher(s)
     end)
 end
 function H.Feedback(s)
+    if s.mask then
+        s.duck,s.mix,s.noticed=0,nil,false
+        s.pulse:Stop(); s.drone:Stop(); s.notice:Stop()
+        return
+    end
     if s.count>0 and not s.noticed and CurTime()>=(s.alertAt or 0) then
         s.notice:PlayEx(.52,100)
         s.alertAt=CurTime()+4

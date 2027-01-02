@@ -82,12 +82,13 @@ end
 local function soundFilter(data)
     local p=BZ.PlayerOfBody(data.Entity)
     local r=record(p)
-    if not r then return end
+    if not r or r.mode==5 then return end
     return H.MuteSound(data,r.mode==2,r.mode==3 or r.mode==2 and H.Slow(p),false)
 end
 H.MuteObserverSound=soundFilter
 local function crouch(p,vel)
-    if not record(p) or not p:Crouching() or not p:OnGround() or IsValid(p.FakeRagdoll) then return end
+    local r=record(p)
+    if not r or r.mode==5 or not p:Crouching() or not p:OnGround() or IsValid(p.FakeRagdoll) then return end
     if p:GetNWString('hg_CustomAnim','')~='' or p:InVehicle() then return end
     local speed=vel:Length2D()
     if speed>p:GetCrouchedWalkSpeed()+10 then return ACT_MP_CROUCHWALK,-1 end
@@ -157,11 +158,22 @@ local function track()
         end
     end
 end
+local function reveal()
+    if not me or not me.mask then return end
+    net.Start('bz_hitman_reveal')
+    net.SendToServer()
+end
+local function radial()
+    if not me or not me.mask or not hg then return end
+    hg.radialOptions=hg.radialOptions or {}
+    hg.radialOptions[#hg.radialOptions+1]={reveal,BZ.L('hit.unmask')}
+end
 local function stopOwner()
     if not me then return end
     H.Unwrap(me)
     H.Movement()
     hook.Remove('PlayerSwitchWeapon',id)
+    hook.Remove('radialOptions',id)
     H.CloseWatcher(me)
     me=nil
 end
@@ -206,6 +218,15 @@ net.Receive('bz_hitman_state',function()
     local vanish,ends=net.ReadBool(),net.ReadFloat()
     me.vanish=vanish and ends or nil
     me.ready=not vanish and ends or 0
+    local name=net.ReadBool() and net.ReadString() or nil
+    if name and not me.mask then
+        hook.Add('radialOptions',id,radial)
+        me.broke=nil
+    elseif me.mask and not name then
+        hook.Remove('radialOptions',id)
+        me.broke=CurTime()
+    end
+    me.mask=name
     if first then
         H.Movement(function(q) if me and q==me.p then return me end end)
         H.DrawWeapon(me,p:GetActiveWeapon())

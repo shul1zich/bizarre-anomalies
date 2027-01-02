@@ -94,7 +94,25 @@ local function ensure()
     end
     local function mirror(e,d)
         -- Check the original contact once, before reflection or deferral.
-        if handlers.hitman then handlers.hitman(e,d) end
+        local contact=handlers.hitman and handlers.hitman(e,d)
+        if contact then
+            -- Only a qualifying knife strike allocates this continuation.
+            -- MIRROR or DEBT may consume the hit without injuring this body.
+            local function delivered(body,info)
+                if contact and body==e and info==d and info:GetDamage()>0 then
+                    local apply=contact
+                    contact=nil
+                    apply()
+                end
+                return inverse(body,info)
+            end
+            local function pending(body,info)
+                if handlers.debt then return handlers.debt(delivered,body,info) end
+                return delivered(body,info)
+            end
+            if handlers.mirror then return handlers.mirror(pending,e,d) end
+            return pending(e,d)
+        end
         local fn=handlers.mirror
         if fn then return fn(debt,e,d) end
         return debt(e,d)

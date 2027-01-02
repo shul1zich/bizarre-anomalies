@@ -98,9 +98,10 @@ end
 function H.Field(g,entry,w,h)
     rect(black,0,0,w,h)
     local c=g.error and warning or brass
-    rect(c,0,h-2,w,2,g.error and 210 or 101)
+    if g.error then rect(warning,0,0,w,h,math.floor((g.errorGlow or 1)*24)) end
+    rect(c,0,h-2,w,2,g.error and 100+120*(g.errorGlow or 1) or 101)
     if entry:GetText()=='' then
-        text(BZ.L('ww.input'),body,w*.5,h*.5,quiet)
+        text(BZ.L(g.label=='' and 'ww.any' or 'ww.input'),body,w*.5,h*.5,quiet,w-10)
     end
     entry:DrawTextEntryText(paper,sel,c)
 end
@@ -117,7 +118,10 @@ function H.Layout(g)
     setFonts(z)
     position(g.root,(x-w)/2,y-h-math.max(14,y*.035),w,h)
     g.entry:SetFont(key)
-    position(g.entry,135*z,h-116*z,w-270*z,48*z)
+    surface.SetFont(key)
+    g.gutter=g.label~='' and math.ceil(surface.GetTextSize(g.label)+14*z) or 0
+    g.fieldX=135*z+g.gutter
+    position(g.entry,g.fieldX,h-116*z,w-270*z-g.gutter,48*z)
     local n=(g.extensions>0 and 1 or 0)+(g.skip and 1 or 0)
     local i=0
     local input=g.mine and not g.paused and not g.out and not g.voice
@@ -143,6 +147,14 @@ local function intermission(g,w,h,t)
     text(BZ.L('ww.round'),body,w/2,y+20*scale,brass,w*.62)
     surface.SetAlphaMultiplier(1)
 end
+local function seat(name,x,y,width,active,pulse,z)
+    local c=active and brass or quiet
+    text(name,tip,x,y,c,width-6*z)
+    if active then
+        local half=width*(.43-pulse*.24)
+        rect(c,x-half,y+11*z,half*2,2*z,180+pulse*75)
+    end
+end
 function H.Paint(g,w,h)
     local t,z=CurTime(),g.z
     if g.paused then intermission(g,w,h,t);return end
@@ -154,22 +166,51 @@ function H.Paint(g,w,h)
     plate(accent,0,y,w,110*z,13+pulse*28)
     rect(thin,118*z,y+14*z,1,80*z)
     rect(thin,w-119*z,y+14*z,1,80*z)
-    text(g.label,letter,59*z,y+(54+4*pulse)*z,brass,110*z)
+    text(g.label=='' and '?' or g.label,letter,59*z,y+(54+4*pulse)*z,brass,110*z)
     text(string.format('%.1f',math.ceil(left*10)*.1),number,w-59*z,y+52*z,c,110*z)
     local part=math.Clamp(left/g.maxTime,0,1)
     rect(c,0,y+108*z,w*part,2*z,200)
     local title=BZ.L(g.out and 'ww.out' or g.mine and 'pd.mine' or 'pd.theirs')
-    local last=g.opponent and ('   /   '..BZ.L('ww.opponent')..'  '..g.opponent) or ''
-    text(title..last,body,w*.5,y+20*z,g.out and warning or accent,w-262*z)
+    local mid=w/2
+    local room=w-268*z
+    local titleWidth=math.min(178*z,room*.42)
+    local seatWidth=(room-titleWidth)*.5
+    seat(g.home or BZ.L('ww.you'),mid-(seatWidth+titleWidth)*.5,y+19*z,seatWidth,g.mine and not g.out,pulse,z)
+    seat(g.away or BZ.L('ww.other'),mid+(seatWidth+titleWidth)*.5,y+19*z,seatWidth,not g.mine and not g.out,pulse,z)
+    text(title,body,mid,y+19*z,g.out and warning or paper,titleWidth-6*z)
     if g.voice or not g.mine or g.out then
-        text(BZ.L(g.voice and 'ww.voice' or g.out and 'ww.out' or 'ww.wait'),body,w*.5,y+60*z,paper,w-274*z)
+        local message=BZ.L(g.voice and 'ww.voice' or g.out and 'ww.out' or 'ww.wait')
+        if not g.voice and not g.out and g.opponent then
+            message=message..'   /   '..BZ.L('ww.opponent')..'  '..g.opponent
+        end
+        text(message,body,mid,y+60*z,paper,room-6*z)
+    elseif g.gutter>0 then
+        -- A single visual field. Its left portion is outside selection,
+        -- deletion and scroll bounds, even with a long pasted continuation.
+        local x=135*z+(g.shake or 0)
+        rect(black,x,y+38*z,g.gutter,48*z)
+        rect(brass,x,y+38*z,g.gutter,48*z,32+pulse*52)
+        rect(brass,x,y+84*z,g.gutter,2,215)
+        text(g.label,key,x+g.gutter*.5,y+62*z,brass)
     end
     if g.error then
-        text(BZ.L(g.error,g.label),tip,w*.5,y+96*z,warning,w-268*z)
+        local age=RealTime()-g.errTime
+        g.errorGlow=1-D.RR.Ease((age-1.15)*2)
+        surface.SetAlphaMultiplier(g.errorGlow)
+        text(BZ.L(g.error,g.label),tip,mid,y+(96+3*math.max(0,1-age*6))*z,warning,room-6*z)
+        surface.SetAlphaMultiplier(1)
     elseif #g.history>0 then
-        local step=(w-272*z)/3
+        local step=room/3
+        local fresh=1-D.RR.Ease((t-(g.accepted or 0))/.52)
         for i,str in ipairs(g.history) do
-            text(str,tip,w/2+step*(i-(#g.history+1)/2),y+96*z,i==#g.history and paper or quiet,step-8)
+            local latest=i==#g.history
+            local x=mid+step*(i-(#g.history+1)/2)+fresh*7*z
+            local base=y+96*z
+            if latest then
+                local half=step*.44*(1-fresh)
+                rect(ok,x-half,base+9*z,half*2,1,190*fresh)
+            end
+            text(str,tip,x,base+(latest and 4*fresh or 0)*z,latest and (fresh>.04 and ok or paper) or quiet,step-8)
         end
     end
     if g.mine and not g.voice and not g.out then

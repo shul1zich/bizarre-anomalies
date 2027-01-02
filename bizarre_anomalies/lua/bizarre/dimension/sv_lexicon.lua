@@ -83,9 +83,19 @@ function L.Accept(g,raw)
     if not w then return nil,1 end
     if g.used[w] then return nil,2 end
     local first,two=A.Head(w)
-    if first~=g.prefix and two~=g.prefix then return nil,3 end
+    if g.prefix~='' and first~=g.prefix and two~=g.prefix then return nil,3 end
     local bucket=g.lexicon.words[first]
-    if not bucket or not bucket[w] then return nil,4 end
+    if not bucket then return nil,4 end
+    -- A player may type the whole word again after the fixed initial.
+    -- Prefer the exact word (legitimate doubled initials). Only remove
+    -- one repeated, complete prompt when the combined form doesn't exist.
+    local pre=g.prefix
+    if not bucket[w] and pre~='' and w:find(pre..pre,1,true)==1 then
+        w=w:sub(#pre+1)
+        if g.used[w] then return nil,2 end
+        first,two=A.Head(w)
+    end
+    if not bucket[w] then return nil,4 end
     g.used[w]=true
     g.answers=g.answers+1
     g.spent[first]=(g.spent[first] or 0)+1

@@ -28,11 +28,11 @@ function H.Movement(state)
     if not state then return end
     hook.Add('StartCommand',H.id..'.Speed',function(p,cmd)
         local s=state(p)
-        if s and s.vanish and cmd:KeyDown(IN_WALK) then cmd:RemoveKey(IN_SPEED) end
+        if s and not s.mask and s.vanish and cmd:KeyDown(IN_WALK) then cmd:RemoveKey(IN_SPEED) end
     end)
     hook.Add('HG_MovementCalc_2',H.id..'.Speed',function(mul,p,cmd)
         local s=state(p)
-        if not s or not grounded(p) or mul[1]<=.01 then return end
+        if not s or s.mask or not grounded(p) or mul[1]<=.01 then return end
         local x=s.x
         if cmd:KeyDown(IN_WALK) then
             mul[1]=mul[1]*math.min(1,H.Speed(x,false))
@@ -52,7 +52,7 @@ function H.Movement(state)
     end)
     hook.Add('Move',H.id..'.Speed',function(p,mv)
         local s=state(p)
-        if not s or not s.vanish or not mv:KeyDown(IN_WALK) or not grounded(p) then return end
+        if not s or s.mask or not s.vanish or not mv:KeyDown(IN_WALK) or not grounded(p) then return end
         -- HG has already applied inertia, crouch, class and equipment modifiers.
         -- Never erase knockback. Remaining momentum is audible until it decays.
         local cap=p:GetSlowWalkSpeed()
@@ -61,26 +61,76 @@ function H.Movement(state)
     end)
 end
 
+-- weapon_melee itself is Z-City's Combat Knife. Its children include
+-- everything from a bat to a modified spear, so inheritance or a mesh
+-- path alone is never evidence that a swing was made with a knife.
+local blades={weapon_melee=true,weapon_sogknife=true,weapon_buck200knife=true,
+    weapon_pocketknife=true,weapon_ssdagger=true}
+function H.Knife(w)
+    return IsValid(w) and (blades[w:GetClass()] or w.IsKnife==true and H.Melee(w)) or false
+end
 function H.Melee(w)
-    return IsValid(w) and (w.ismelee2 or w.ismelee or w.IsMelee or w.Base=='weapon_melee'
-        or w:GetClass()=='weapon_melee' or BZ.Schultz.Kind(w)=='melee')
+    if not IsValid(w) then return false end
+    local c=w:GetClass()
+    if blades[c] or w.Base=='weapon_melee' or w.ismelee2==true or w.ismelee==true
+        or w.IsMelee==true or w.Base=='tfa_melee_base' then return true end
+    if w.ishgweapon or w.ishgwep or w.Base=='homigrad_base' or w.Base=='arc9_base'
+        or w.Base=='arccw_base' or w.Base=='tfa_gun_base' then return false end
+    return w.Category=='Weapons - Melee' or w.HoldType=='melee' or w.HoldType=='melee2' or w.HoldType=='knife'
+        or weapons and weapons.IsBasedOn and weapons.IsBasedOn(c,'weapon_melee')
+        or BZ.Schultz.Kind(w)=='melee'
+end
+function H.Corpse(p)
+    if not hg or not hg.eyeTrace or not IsValid(p) or not p:Alive() or BZ.Body(p)~=p then return end
+    local tr=hg.eyeTrace(p,96,p)
+    local r=tr and tr.Entity
+    if not tr or not tr.Hit or tr.StartSolid or tr.AllSolid or not IsValid(r)
+        or not r:IsRagdoll() or r:GetClass()~='prop_ragdoll' or r:GetNoDraw() or r.BZPocket then return end
+    local owner=r:GetNWEntity('ply')
+    if SERVER and not IsValid(owner) then owner=r.ply end
+    if not IsValid(owner) or owner==p or not owner:IsPlayer() or owner:GetNWEntity('FakeRagdoll')==r then return end
+    local dead=owner:GetNWEntity('RagdollDeath')==r
+    if SERVER then
+        local o=r.organism
+        if not o or o.owner~=r or o.alive~=false or owner.FakeRagdoll==r
+            or not dead and r.ply~=owner or owner.BZPocket or owner.BZPocketLink
+            or BZ.Dimension and BZ.Dimension.originals and BZ.Dimension.originals[r] then return end
+    elseif not dead and not (r.organism and r.organism.alive==false) then return end
+    if r:GetNWString('PlayerName','')=='' then return end
+    return r
 end
 -- Z-City melee sends PlayAnim("deploy", seconds) to the PVS. Scale the
 -- deploy argument only, including the owner's predicted animation.
 function H.Unwrap(s)
     local w=s.drawWeapon
     if IsValid(w) and w.PlayAnim==s.bridge then w.PlayAnim=s.rawAnim end
+    if IsValid(w) and s.attackBridge and w.SetInAttack==s.attackBridge then w.SetInAttack=s.rawAttack end
+    s.attackBridge,s.rawAttack,s.swing=nil,nil,nil
     s.drawWeapon,s.bridge,s.rawAnim=nil,nil,nil
 end
 function H.DrawWeapon(s,w)
     if w==s.drawWeapon then return end
     H.Unwrap(s)
-    if not H.Melee(w) or not w.PlayAnim then return end
+    if not H.Melee(w) then return end
+    s.drawWeapon=w
+    if SERVER and w.SetInAttack and w.GetInAttack and w.GetLastAttack and w.GetAttackLength then
+        local set=w.SetInAttack
+        s.rawAttack=rawget(w:GetTable(),'SetInAttack')
+        s.attackBridge=function(self,on,...)
+            local result=set(self,on,...)
+            if s.drawWeapon==self then
+                if on and self:GetOwner()==s.p and H.Active(s.p)==s then H.BeginSwing(s,self)
+                else s.swing=nil end
+            end
+            return result
+        end
+        w.SetInAttack=s.attackBridge
+    end
+    if not w.PlayAnim then return end
     local old=w.PlayAnim
     s.rawAnim=rawget(w:GetTable(),'PlayAnim')
-    s.drawWeapon=w
     s.bridge=function(self,anim,time,...)
-        if anim=='deploy' and type(time)=='number' and self:GetOwner()==s.p and not s.muted then
+        if anim=='deploy' and type(time)=='number' and self:GetOwner()==s.p and not s.muted and not s.mask then
             -- Z-City may retry exactly the same client deploy when its
             -- world model is still being built. Never shorten a retry twice.
             if not CLIENT or not self.GetWM or IsValid(self:GetWM()) and s.p:GetActiveWeapon()==self then

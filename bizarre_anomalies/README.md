@@ -1,4 +1,4 @@
-# Bizarre Anomalies v0.30.0 · CHEAP TRICK
+# Bizarre Anomalies v0.31.0 · WORD WAR & HITMAN
 
 **EN** · Type `!bzr` in chat. The yellow **?** next to the language flags opens all 21 guides for everyone. In the admin menu, right-click a card to read its guide. Left-click under **Anomalies** to give or remove a power. Blue means the selected player has the weapon. Green marks other active anomalies. **Events** has the server-wide settings.
 
@@ -29,19 +29,31 @@ Equip HITMAN and click once to vanish for 15 seconds. Clicking again does nothin
 
 Возьмите HITMAN и нажмите ЛКМ. Невидимость длится 15 секунд, повторный клик её не отменяет. Отсчёт 35 секунд до следующей активации начинается при выходе. Для бесшумного шага зажмите Alt. Начните пинок в невидимости и попадите со спины, чтобы выбить оружие.
 
-**v0.29.0** · Replace the whole addon, restart the server and reconnect both players. Both players need the new game selection protocol.
+**DISGUISE** · With HITMAN equipped, right-click another player’s corpse at close range. You take their appearance and Z-City name. Their gear and abilities stay behind. You move, spend stamina and make noise like an ordinary player. Exposure keeps building under the mask, but you feel no pressure until it comes off. Attack a player, kick, take a hostile hit or choose **Remove disguise** in the Z-City Q menu to break cover.
 
-Замените всю папку аддона, перезапустите сервер и переподключите обоих игроков. Для выбора игры нужны одинаковые версии на сервере и клиентах.
+**DISGUISE** · Возьмите HITMAN и вблизи нажмите ПКМ на теле погибшего игрока. Скопируются внешность и имя Z-City. Снаряжение и способности останутся у хозяина. Под маской походка, шум и выносливость обычные, VANISH недоступен. Чужие взгляды продолжают накапливать внимание. Последствия вернутся при разоблачении. Атака на игрока, пинок или вражеский урон снимут маску. Снять её самому можно через Q.
+
+| Rear melee hit / Удар в спину | Result / Результат |
+|---|---|
+| 0–10% EXPOSURE, including 10%, outside DISGUISE | Double damage / Двойной урон без маски |
+| Over 10% or in DISGUISE | Normal damage / Обычный урон при внимании выше 10% или под маской |
+| Knife swing started in VANISH or DISGUISE at exactly 0% | One native neck artery wound on a successful rear hit / Попадание ножом со спины повреждает шейную артерию. Важен момент замаха. |
+
+**v0.31.0** · Replace the entire addon, restart the server and reconnect clients. HITMAN sends new private HUD fields. Замените всю папку аддона, перезапустите сервер и переподключите игроков. Для HUD HITMAN нужны одинаковые версии на обеих сторонах.
 
 #### HITMAN · Admin test / Проверка администратором
 
 Use `status` to find the player's UserID. Замените `3` на UserID из `status`. Включите отладку перед пинком. После проверки отключите её командой `bz_hitman_debug 0`.
 
 ```text
-bz_hitman_give 3
 bz_hitman_debug 1
+bz_hitman_give 3
 bz_hitman_status 3
 ```
+
+Test with a corpse and a second client. Check the borrowed name, skin and clothes, then drop the disguise through Q, a kick, incoming damage and an attack in separate trials. Compare a knife, bat and axe at 0%, 10% and 11%. Use `bz_hitman_exposure 3 0` to set the starting value. Exposure continues to change. Server logs show the actual weapon class, source and switches.
+
+Попросите второго игрока проверить имя при наведении, одежду и возвращение внешности. Отдельно проверьте Q, пинок, получение удара, собственную атаку, смерть и `bz_hitman_remove 3`. Возьмите биту после ножа и снова подберите нож. Сравните попадания сзади при 0%, 10% и 11%. Команда `bz_hitman_exposure 3 0` задаёт начальное значение, затем внимание снова меняется. Если вернётся нож с надписью SE, в серверной консоли найдите строки `[HITMAN] equip`, `switch` и `knife grant`.
 
 Use the native Z-City kick (`hg_kick`) during VANISH. Compare a rear hit, a frontal hit and a miss. `bz_hitman_resetcd 3` clears the cooldown for another test. Disable logging with `bz_hitman_debug 0`.
 
@@ -54,14 +66,14 @@ Use the native Z-City kick (`hg_kick`) during VANISH. Compare a rear hit, a fron
 You have 10 seconds to choose what you’ll lose. The default is DISARM. The higher stake wins first turn and the game’s bonus cards. A tie gives the challenger first turn with no cards.
 
 - **Russian Roulette** · Left-click to shoot across the table. Hold Q to spin once per turn or shoot yourself. A dry click on yourself keeps the turn. A dry click on your opponent passes the gun. DOUBLE SHOT tries the next chamber if the first one clicks.
-- **WORD WAR · RUS** · Type a Russian word and press Enter. Start with the letters on the board. No repeats. After 20 accepted words the board switches to two letters whenever at least 15 answers remain. A higher stake gets two 12-second extensions and one skip. Tap Q to type, hold it for cards or click them directly.
+- **WORD WAR · RUS** · Open with any valid Russian word. The field fills in the required letters on later turns. Type the rest and press Enter. The 61,188 entries include names, adverbs, science terms and slang. No repeats. After 20 accepted words the board switches to two letters whenever at least 15 answers remain. A higher stake gets two 12-second extensions and one skip. Tap Q to type, hold it for cards or click them directly.
 
 **RU** · Выдайте аномалию через `!bzr`. В шестом слоте нажмите ПКМ для выбора игры, затем ЛКМ по подсвеченному игроку в пределах 400 юнитов. Найдите укрытие заранее, ваши тела останутся снаружи.
 
 За 10 секунд решите, чем рискуете сами. По умолчанию стоит DISARM. Кто поставил больше, ходит первым и получает карты выбранной игры. При равных ставках начинает инициатор без бонуса.
 
 - **Русская рулетка** · Выбрана по умолчанию. ЛКМ стреляет в соперника. Зажмите Q, чтобы выстрелить в себя или прокрутить барабан раз за ход. Щелчок в себя сохраняет ход, в соперника передаёт ему оружие. DOUBLE SHOT пробует следующую камору, если первая пуста.
-- **WORD WAR · RUS** · Введите русское слово на букву с табло и нажмите Enter. После 20 ответов играйте на две буквы, если осталось хотя бы 15 вариантов. Большая ставка даёт два продления по 12 секунд и один пропуск. Короткое Q печатает «Й», удержание открывает карты. На них можно нажимать мышью.
+- **WORD WAR · RUS** · Начните с любого допустимого слова. Дальше нужные буквы уже в поле. Допишите слово и нажмите Enter. В словаре 61 188 слов, включая имена, наречия, термины и сленг. После 20 ответов играйте на две буквы, если осталось хотя бы 15 вариантов. Большая ставка даёт два продления по 12 секунд и один пропуск. Короткое Q печатает «Й», удержание открывает карты. На них можно нажимать мышью.
 
 [WORD WAR · Правила, словарь и тестирование / Rules, data credits and tests](WORD_WAR.md)
 

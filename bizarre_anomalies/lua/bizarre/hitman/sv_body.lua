@@ -1,7 +1,7 @@
 local H,S=BZ.Hitman,BZ.Schultz
 local function stamina(native,p,o,dt)
     local s=H.Active(p)
-    if not s or o~=p.organism or s.x>=40 then return native(p,o,dt) end
+    if not s or s.mask or o~=p.organism or s.x>=40 then return native(p,o,dt) end
     local old=p.StaminaExhaustMul
     p.StaminaExhaustMul=(old or 1)*(1-.75*H.Bonus(s.x))
     local ok,err=pcall(native,p,o,dt)
@@ -13,7 +13,7 @@ end
 -- No fictitious wound, lasting shock, reset of analgesia or injury snapshot.
 local function pulse(native,p,o,dt)
     local s=H.Active(p)
-    if not s or o~=p.organism or s.x<=0 or s.inside then return native(p,o,dt) end
+    if not s or s.mask or o~=p.organism or s.x<=0 or s.inside then return native(p,o,dt) end
     local pain,shock=o.pain,o.shock
     local pressure=H.Smooth(s.x/100)
     local extra=pressure*96*math.max(0,1-(o.analgesia or 0))
@@ -105,12 +105,45 @@ local function disarm(v)
     if body==v and IsValid(hands) then v:SelectWeapon(hands:GetClass()) end
     return true
 end
+-- HG sets LastAttack and AttackTime just before SetInAttack(true).
+-- The same setter ends the trace window on a miss, block or holster.
+function H.BeginSwing(s,w)
+    s.swing={weapon=w,stamp=w:GetLastAttack(),masked=s.mask~=nil,
+        hidden=s.vanish~=nil,exposure=s.x}
+    if s.vanish then H.EndVanish(s) end
+    if s.mask then
+        local tr=hg.eyeTrace and hg.eyeTrace(s.p,w:GetAttackLength()+40,s.p)
+        local victim=tr and BZ.PlayerOfBody(tr.Entity)
+        if victim and victim~=s.p and victim:Alive() then H.Reveal(s) end
+    end
+end
+local function artery(v,d,p)
+    local o=v.organism
+    local injure=hg.organism.input_list and hg.organism.input_list.arteria
+    if not injure or not o or o.owner~=v or not o.alive or o.godmode or v:HasGodMode()
+        or o.arteria==1 or not v:LookupBone('ValveBiped.Bip01_Neck1') then return end
+    -- HG resolves true to the neck bone position on the actual character,
+    -- including a conscious fake. Its input owns wounds, replication and
+    -- subsequent blood loss. Never send another DamageInfo through HG.
+    injure(o,'ValveBiped.Bip01_Neck1',2,d,'ValveBiped.Bip01_Neck1',p:GetAimVector(),true)
+end
 function H.Impact(ent,d)
+    if d:GetDamage()<=0 then return end
     local p=d:GetAttacker()
-    local s=H.Active(p)
-    if not s or d:GetDamage()<=0 or not d:IsDamageType(DMG_SLASH+DMG_CLUB) then return end
     local v=BZ.PlayerOfBody(ent)
     if not v or p==v or not v:Alive() then return end
+    local victim=H.Active(v)
+    if victim and victim.mask and IsValid(p) then
+        local attacker=BZ.PlayerOfBody(p) or p:GetOwner()
+        if p:IsNPC() or p:IsNextBot() or IsValid(attacker) and attacker:IsPlayer() and attacker~=v then
+            H.Reveal(victim)
+        end
+    end
+    local s=H.Active(p)
+    if not s then return end
+    local masked=s.mask~=nil
+    if masked then H.Reveal(s) end
+    if not d:IsDamageType(DMG_SLASH+DMG_CLUB) then return end
     local w=d:GetInflictor()
     if s.kicking~=nil then
         if s.kicking==true and H.contact==s and d:IsDamageType(DMG_CLUB)
@@ -122,8 +155,19 @@ function H.Impact(ent,d)
         end
         return
     end
-    if BZ.Body(v)~=ent or s.x>0 or not IsValid(w) or w~=S.Held(p) or w:GetOwner()~=p or not H.Melee(w) then return end
-    if H.Behind(p,v) then d:ScaleDamage(2) end
+    if BZ.Body(v)~=ent or not IsValid(w) or w~=S.Held(p) or w:GetOwner()~=p or not H.Melee(w) then return end
+    local swing=s.swing
+    if swing and (w~=swing.weapon or not w:GetInAttack() or w:GetLastAttack()~=swing.stamp) then swing=nil end
+    local first=swing and not swing.spent
+    if swing then swing.spent=true end
+    if not H.Behind(p,v) then return end
+    if not masked and not (swing and swing.masked) and s.x<=10 then d:ScaleDamage(2) end
+    if first and (swing.hidden or swing.masked) and swing.exposure==0 and H.Knife(w)
+        and d:IsDamageType(DMG_SLASH) then
+        -- Confirm only an actual, unredirected contact. A cancelled
+        -- hit must not injure a protected body through the damage router.
+        return function() artery(v,d,p) end
+    end
 end
 
 function H.CancelKick(s)

@@ -14,12 +14,13 @@ function H.Active(p)
 end
 include('bizarre/hitman/sv_sight.lua')
 include('bizarre/hitman/sv_body.lua')
+include('bizarre/hitman/sv_disguise.lua')
 include('bizarre/hitman/sv_inventory.lua')
 
 -- Public packets contain only the flags needed for third-person rendering,
 -- movement sounds and animation. Inventory, bearings and meters are private.
 local function presence(s,recipient,off)
-    local mode=off and 0 or s.muted and 1 or s.vanish and 2 or s.x==0 and 3 or 4
+    local mode=off and 0 or s.muted and 1 or s.vanish and 2 or s.mask and 5 or s.x==0 and 3 or 4
     if not recipient and mode==s.mode then return end
     net.Start('bz_hitman_presence')
     net.WriteUInt(s.index,13)
@@ -30,6 +31,8 @@ end
 local function sync(s,force)
     presence(s)
     if s.p:IsBot() then return end
+    -- The closed eye never needs a stream of hidden exposure samples.
+    if s.mask and not force then return end
     local x=math.floor(s.x*2+.5)
     local ends=s.vanish or s.ready
     if not force and s.lastX==x and s.lastCount==s.count and s.lastDir==s.dir and s.lastStock==s.stock
@@ -45,6 +48,8 @@ local function sync(s,force)
     net.WriteFloat(s.due)
     net.WriteBool(s.vanish~=nil)
     net.WriteFloat(ends)
+    net.WriteBool(s.mask~=nil)
+    if s.mask then net.WriteString(s.mask.look.name) end
     net.Send(s.p)
 end
 H.Sync=sync
@@ -86,7 +91,7 @@ function H.Toggle(p,w)
     local s=H.Active(p)
     if not s or w and (s.w~=w or p:GetActiveWeapon()~=w) then return false end
     local t=CurTime()
-    if s.vanish then return false end
+    if s.vanish or s.mask then return false end
     if t<s.ready or not S.Free(p,t) or p:IsFrozen() or p:GetNWBool('BZ.Puppet.Busy') or
         p.organism.otrub or p.organism.needotrub or p.organism.canmove==false
         or p:GetNetVar('handcuffed',false) or BZ.Erasure.IsActive(p) then return false end
@@ -105,15 +110,15 @@ hooks.PlayerSwitchFlashlight=function(p)
 end
 hooks.PlayerCanLegAttack=function(p)
     local s=H.Active(p)
-    if s then H.BeginKick(s) end
+    if s then H.Reveal(s); H.BeginKick(s) end
 end
 hooks.Fake=function(p)
     local s=owners[p]
-    if s then H.CancelKick(s) end
+    if s then H.CancelKick(s); s.swing=nil end
 end
 hooks.HG_PlayerFootstep=function(p,pos,_,snd,volume)
     local s=H.Active(p)
-    if not s then return end
+    if not s or s.mask then return end
     if not s.vanish then if s.x==0 then return true end; return end
     if H.Slow(p) then return true end
     -- HG skips crouches and +walk entirely. Restore a real material step
@@ -127,7 +132,7 @@ hooks.HG_PlayerFootstep=function(p,pos,_,snd,volume)
 end
 hooks.OnPlayerHitGround=function(p,water,_,speed)
     local s=H.Active(p)
-    if s and not water and s.x==0 and speed<340 then s.landed=CurTime()+.14 end
+    if s and not s.mask and not water and s.x==0 and speed<340 then s.landed=CurTime()+.14 end
 end
 hooks.EntityEmitSound=function(data)
     local p=BZ.PlayerOfBody(data.Entity)
@@ -145,7 +150,7 @@ hooks.EntityEmitSound=function(data)
         end
         if p==kick.kicking and name:find('physics/body/body_medium_impact',1,true) then return false end
     end
-    if not s then return end
+    if not s or s.mask then return end
     if s.kickBind and name:find('player/clothes_generic',1,true) then return false end
     local quiet=s.vanish and H.Slow(p) or not s.vanish and s.x==0
     return H.MuteSound(data,s.vanish,quiet,(s.landed or 0)>CurTime())
@@ -158,6 +163,7 @@ local function suspended(s,on)
     s.last,s.next=CurTime(),CurTime()
     forget(s)
     if on then
+        H.Reveal(s,true)
         H.Unwrap(s)
         H.EndVanish(s,true)
     else
@@ -184,9 +190,9 @@ local function step(s,t)
         rate,pending=H.Scan(s,t,H.list)
     elseif next(s.contacts) then forget(s) end
     local dt=H.Advance(s,t,rate)
-    H.Stress(s,t,dt)
+    if not s.mask then H.Stress(s,t,dt) end
     if owners[p]~=s then return end
-    if s.x>=60 and not s.vanish and not p.organism.otrub and (s.breathAt or 0)<=t then
+    if not s.mask and s.x>=60 and not s.vanish and not p.organism.otrub and (s.breathAt or 0)<=t then
         p:EmitSound('snds_jack_hmcd_breathing/'..(ThatPlyIsFemale and ThatPlyIsFemale(p) and 'f' or 'm')..math.random(4)..'.wav',55,98,.45)
         s.breathAt=t+1.8
     end
@@ -228,7 +234,10 @@ hooks.PlayerSpawn=function(p)
 end
 hooks['Player Getup']=function(p)
     local s=owners[p]
-    if s then s.checkGun,s.stockDirty,s.held=true,true,nil end
+    if s then
+        s.checkGun,s.stockDirty,s.held=true,true,nil
+        H.RefreshMask(s)
+    end
 end
 hooks.PlayerDeath=function(p) H.Remove(p) end
 hooks.PlayerSilentDeath=hooks.PlayerDeath
@@ -256,7 +265,7 @@ local function start()
     if not BZ.Damage.Acquire('hitman',H.Impact) then H.Physiology(false); return false end
     H.views,H.sensors,H.join={},{},{}
     for name,fn in pairs(hooks) do
-        if name=='PlayerCanPickupWeapon' or name=='PlayerSwitchFlashlight' or name=='PlayerSwitchWeapon' then
+        if name=='DoPlayerDeath' or name=='PlayerCanPickupWeapon' or name=='PlayerSwitchFlashlight' or name=='PlayerSwitchWeapon' then
             hook.Add(name,H.id,fn,HOOK_HIGH or -1)
         else hook.Add(name,H.id,fn) end
     end
@@ -274,7 +283,9 @@ local function setup(s)
 end
 function H.Apply(p)
     if owners[p] then return true end
-    if not S.Live(p) or BZ.Suppressed(p) or not weapons.GetStored(H.class) or not weapons.GetStored(H.flash) then return false end
+    if not S.Live(p) or BZ.Suppressed(p) then return false end
+    local control=weapons.GetStored(H.class)
+    if not control or not control.BZHitmanControl or not weapons.GetStored(H.flash) then return false end
     if not next(owners) and not start() then return false end
     serial=serial+1
     local t=CurTime()
@@ -292,6 +303,7 @@ function H.Remove(p)
     local s=owners[p]
     if not s then return false end
     owners[p]=nil
+    H.Reveal(s,true)
     H.EndVanish(s,true)
     presence(s,nil,true)
     H.CancelKick(s)
