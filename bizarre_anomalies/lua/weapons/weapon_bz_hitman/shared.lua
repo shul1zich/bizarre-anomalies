@@ -23,8 +23,8 @@ SWEP.BZInstructions='weapon.hitman'
 if CLIENT and BZ and BZ.L then SWEP.Instructions=BZ.L(SWEP.BZInstructions) end
 function SWEP:Initialize() self:SetHoldType('normal') end
 function SWEP:PrimaryAttack()
+    if SERVER and not BZ.Hitman.Toggle(self:GetOwner(),self) then return end
     self:SetNextPrimaryFire(CurTime()+.25)
-    if SERVER then BZ.Hitman.Toggle(self:GetOwner(),self) end
 end
 function SWEP:SecondaryAttack() end
 function SWEP:Reload() end

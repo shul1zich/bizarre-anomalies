@@ -180,7 +180,7 @@ net.Receive('bz_axis_effect',function()
     hook.Add('Think',id,update)
     if not shift then A.Sound('land',pt,gain) end
 end)
-hook.Add('PostDrawTranslucentRenderables',id,function(depth,sky,sky3d)
+A.OnWalker('PostDrawTranslucentRenderables',id,function(depth,sky,sky3d)
     if depth or sky or sky3d then return end
     for p,a in pairs(fx) do
         if IsValid(p) and EyePos():DistToSqr(a.x)<1800^2 then

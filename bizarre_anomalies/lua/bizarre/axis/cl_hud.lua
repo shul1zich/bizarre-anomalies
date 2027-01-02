@@ -127,7 +127,7 @@ local function state(s,n,t)
     if math.abs(n.z)<.02 then return 'axis.wall',lavender end
     return 'axis.slope',lavender
 end
-hook.Add('HUDPaint','BZ.Axis',function()
+A.OnWalker('HUDPaint','BZ.Axis',function()
     local p=LocalPlayer()
     local s=A.owners[p]
     if not s or not p:Alive() or GetViewEntity()~=p or p.organism and p.organism.otrub then return end

@@ -37,7 +37,8 @@ local function dress(p,x)
 end
 function D.Remember(m)
     local p=m.p
-    m.original=p:EyeAngles()
+    local view=p:EyeAngles()
+    m.original=Angle(math.Clamp(math.NormalizeAngle(view.p),-89,89),math.NormalizeAngle(view.y),0)
     m.weapon=p:GetActiveWeapon()
     m.pos=p:GetPos()
     m.wasDown=IsValid(p.FakeRagdoll)

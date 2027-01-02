@@ -46,7 +46,7 @@ end
 -- Keep Z-City's own 10 Hz driver. A non-player without fakePlayer is
 -- declared dead by Org Think/Main. Its supported NPC branch processes
 -- lungs, blood, pain and pulse for a living owner independent of Player.
-local pulseSlot,previous,step
+local unbindPulse
 local function pulse(native,owner,o,dt)
     local result=native(owner,o,dt)
     local m=D.originals[owner]
@@ -59,6 +59,13 @@ local function pulse(native,owner,o,dt)
         m=D.actors[owner]
         if m and m.temporary==o then
             m.lastTemp=CurTime()
+            if D.debug then
+                local closed=o.otrub or o.needotrub or false
+                if closed~=m.eyeState then
+                    m.eyeState=closed
+                    D.Diagnose(m.session,'temp eyes uid='..m.uid..' closed='..tostring(closed))
+                end
+            end
             -- Main calls Player:Kill() after this module. End the duel
             -- before the real Player reaches the engine's death pipeline.
             if not o.alive then
@@ -103,16 +110,7 @@ local function releaseRag(m)
     if r.Notify==noRecipient then r.Notify=nil end
 end
 function D.AttachPhysiology()
-    pulseSlot=hg.organism.module.pulse
-    previous=pulseSlot[2]
-    local base=previous
-    local current
-    current=function(owner,o,dt)
-        if step~=current then return base(owner,o,dt) end
-        return pulse(base,owner,o,dt)
-    end
-    step=current
-    pulseSlot[2]=step
+    unbindPulse=BZ.Damage.Layer(hg.organism.module.pulse,pulse)
     neck=hg.BreakNeck
     if neck then
         local native=neck
@@ -148,8 +146,7 @@ function D.AttachPhysiology()
     end
 end
 function D.DetachPhysiology()
-    if pulseSlot and pulseSlot[2]==step then pulseSlot[2]=previous end
-    step=nil
+    if unbindPulse then unbindPulse();unbindPulse=nil end
     for key,v in pairs(kills) do
         if meta[key]==v.guard then meta[key]=v.native end
         kills[key]=nil
@@ -447,7 +444,7 @@ function D.QueueWake(m,cleanup)
     if cleanup and valid(p.FakeRagdoll) then
         D.BeforeCleanup(p)
     elseif not m.wasDown and not m.wasOut and valid(p.FakeRagdoll) then
-        D.waking[p]={rag=p.FakeRagdoll,org=m.real,after=CurTime()+.18,untilTime=CurTime()+2.5}
+        D.waking[p]={id=m.session.id,uid=m.uid,rag=p.FakeRagdoll,org=m.real,after=CurTime()+.18,untilTime=CurTime()+2.5}
     end
 end
 function D.BeforeCleanup(p)
@@ -471,9 +468,11 @@ end
 function D.CheckWake(p,w,t)
     if not valid(p) or not p:Alive() or p.organism~=w.org or not w.org.alive
         or D.members[p] or not valid(w.rag) or p.FakeRagdoll~=w.rag or t>w.untilTime then
+        if D.debug then D.Log(w,'camera uid='..w.uid..' release native, timeout='..tostring(t>w.untilTime)) end
         D.waking[p]=nil
     elseif t>=w.after and not w.org.otrub and not w.org.needotrub and w.org.canmove and t>=(p.fakecd or 0) then
         D.waking[p]=nil
         hg.FakeUp(p) -- all native medical, speed and clearance vetoes apply
+        if D.debug then D.Log(w,'camera uid='..w.uid..' getup, rag='..tostring(valid(p.FakeRagdoll))) end
     end
 end

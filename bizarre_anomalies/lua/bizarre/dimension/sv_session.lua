@@ -25,6 +25,23 @@ function D.Guard(s,fn,...)
     if not ok then D.Log(s,'exception in '..s.phase..' '..tostring(a),true);D.End(s,'error'); return false,'pd.error' end
     return a,b
 end
+local function vitals(o)
+    if not o then return '-' end
+    return ('alive=%s out=%s need=%s move=%s blood=%s brain=%s o2=%s'):format(
+        tostring(o.alive),tostring(o.otrub),tostring(o.needotrub),tostring(o.canmove),
+        tostring(o.blood),tostring(o.brain),tostring(type(o.o2)=='table' and o.o2[1] or o.o2))
+end
+function D.Diagnose(s,event)
+    if not D.debug then return end
+    D.Log(s,('phase=%s stage=%s %s %s'):format(s.phase,s.stage,event,
+        D.Trial.Status and D.Trial.Status(s) or ''))
+    for i,m in ipairs(s.pair) do
+        D.Log(s,('%s uid=%s player=%s ack=%s real[%s rag=%s] temp[%s lost=%s]'):format(
+            i==1 and 'initiator' or 'target',m.uid,tostring(m.p),tostring(m.ack),
+            vitals(m.real),tostring(m.rag),vitals(m.temporary),tostring(m.lost)))
+    end
+end
+local camera={[0]='build',[4]='close before transfer',[1]='wake',[2]='close on return',[3]='release to HG'}
 local function send(m,stage)
     if not valid(m.p) then return end
     local s=m.session
@@ -36,8 +53,15 @@ local function send(m,stage)
         net.WriteUInt(s.size,12)
         net.WriteUInt((s.pair[1]==m and s.pair[2] or s.pair[1]).uid,32)
         net.WriteBool(m==s.pair[2])
+    elseif stage==1 then
+        for _,actor in ipairs(s.pair) do net.WriteUInt(actor.rag:EntIndex(),16) end
+    elseif stage==3 then
+        local restore=m.parking and m.original and m.p:Alive() and not m.wasDown and not m.wasOut
+        net.WriteBool(restore==true)
+        if restore then net.WriteAngle(m.original) end
     end
     net.Send(m.p)
+    if D.debug then D.Log(s,('camera uid=%s %s phase=%s'):format(m.uid,camera[stage],s.phase)) end
 end
 net.Receive('bz_pd_ack',function(_,p)
     local m=D.members[p]
@@ -46,6 +70,7 @@ net.Receive('bz_pd_ack',function(_,p)
     local phase=m.session.phase
     if stage==0 and phase=='waiting' or stage==4 and (phase=='closing' or phase=='parking')
         or stage==1 and (phase=='entering' or phase=='fight') or stage==2 and phase=='returning' then
+        if D.debug and m.ack~=stage then D.Log(m.session,'camera ACK uid='..m.uid..' '..camera[stage]) end
         m.ready=CurTime()
         m.ack=stage
     end
@@ -66,6 +91,7 @@ end
 local function dispose(s,cleanup)
     if s.disposing then return end
     s.disposing=true
+    if s.phase~='returning' then D.Diagnose(s,'cleanup reason='..tostring(s.reason)) end
     s.phase='closed'
     if D.Trial.Finish then D.Protect(D.Trial.Finish,s) end
     -- Decide both outcomes before returning either player. Native death
@@ -93,6 +119,7 @@ end
 function D.End(s,why)
     if s.disposing or s.phase=='returning' then return end
     s.reason=why
+    if D.debug then D.Diagnose(s,'end reason='..why) end
     if s.phase=='fight' and (why=='temporary_death' or why=='real_death' or why=='admin') then
         s.leaveAt=CurTime()+D.closeTime
     end
@@ -214,7 +241,11 @@ local function check(s,t)
         return
     end
     for _,m in ipairs(s.pair) do
-        if t-m.ready>(s.phase=='entering' and 5+(D.Trial.opening or 0) or 5) then return D.End(s,'camera') end
+        -- Reliable admission ACKs, not an FPS/PVS lease on a living player.
+        -- A missing first frame still rolls both transfers back safely.
+        if s.phase=='entering' and m.ack~=1 and t-m.ready>5+(D.Trial.opening or 0) then
+            return D.End(s,'camera')
+        end
         local why=D.CheckBody(m,t)
         if why then return D.End(s,why) end
     end
@@ -223,7 +254,7 @@ local function check(s,t)
             if m.ack~=1 then return end
             if not D.Trial.Equipped(m) then return failure(s,'pd.actor') end
         end
-        s.phase='fight';s.stage=s.phase;D.Log(s,'fight')
+        s.phase='fight';s.stage=s.phase;D.Log(s,'fight');D.Diagnose(s,'both awake')
         if D.Trial.Begin then D.Trial.Begin(s) end
     end
 end

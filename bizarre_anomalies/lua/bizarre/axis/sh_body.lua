@@ -34,6 +34,7 @@ if CLIENT then
         return A.TurnUp(r,at),at
     end
 end
+A.WeaponUp=bodyUp
 local function pressed(p,key)
     if CLIENT and p~=LocalPlayer() then return hg.KeyDown(p,key) end
     return p:KeyDown(key)
@@ -118,7 +119,7 @@ local function activity(s,p,on)
     if not s.moving then return ACT_MP_STAND_IDLE end
     return s.gait=='run' and ACT_MP_RUN or ACT_MP_WALK
 end
-hook.Add('CalcMainActivity',id,function(p,vel)
+A.OnWalker('CalcMainActivity',id,function(p,vel)
     local s=A.Oriented(p)
     if not s or forced(p) then return end
     pose(s,vel)
@@ -131,7 +132,7 @@ hook.Add('CalcMainActivity',id,function(p,vel)
 end)
 -- HG may select RUN from world speed alone, or IDLE from zero XY on
 -- a wall. Translate a corrected base activity through the weapon once.
-hook.Add('TranslateActivity',id,function(p,act)
+A.OnWalker('TranslateActivity',id,function(p,act)
     local s=A.Oriented(p)
     if not s or (act~=ACT_MP_RUN and act~=ACT_HL2MP_RUN_FAST and act~=ACT_MP_WALK
         and act~=ACT_MP_STAND_IDLE and act~=ACT_MP_CROUCH_IDLE and act~=ACT_MP_CROUCHWALK) then return end
@@ -141,7 +142,7 @@ hook.Add('TranslateActivity',id,function(p,act)
     if act==wanted or (act==ACT_HL2MP_RUN_FAST and wanted==ACT_MP_RUN) then return end
     return hook.Run('TranslateActivity',p,wanted) or wanted
 end)
-hook.Add('UpdateAnimation',id,function(p,vel,seqSpeed)
+A.OnWalker('UpdateAnimation',id,function(p,vel,seqSpeed)
     local s=A.Oriented(p)
     if not s or forced(p) then return end
     local speed=pose(s,vel)
@@ -156,7 +157,7 @@ hook.Add('UpdateAnimation',id,function(p,vel,seqSpeed)
 end)
 -- Source resets render angles after animation. Reassert orientation only,
 -- leaving HG's TPIK and native weapon layers intact.
-hook.Add('PlayerPostThink',id,function(p)
+A.OnWalker('PlayerPostThink',id,function(p)
     local s=A.Oriented(p)
     if not s then return end
     orient(p,s,bodyUp(s,CurTime()))
@@ -169,9 +170,10 @@ hook.Add('PlayerPostThink',id,function(p)
         end
     end
 end)
-hook.Add('StartCommand',id,function(p,cmd)
+A.OnWalker('StartCommand',id,function(p,cmd)
     local s=A.Active(p)
     if not s then return end
+    A.BindGun(s)
     local view=cmd:GetViewAngles()
     local aligned=A.Look(view:Forward(),A.Up(s,CurTime()))
     view.r=aligned.r
@@ -193,6 +195,7 @@ if CLIENT then
         s.override=nil; s.priorAngle=nil
     end
     local function present(p,s)
+        A.BindGun(s)
         local n,at=bodyUp(s,CurTime())
         if p~=LocalPlayer() then
             if s.turn and not s.turn.hold and not s.paused and at>=s.turn.start+s.turn.duration then
@@ -219,21 +222,24 @@ if CLIENT then
         end
         s.drawFrame=FrameNumber and FrameNumber()
     end
-    hook.Add('PreRender',id,function()
+    A.OnWalker('PreRender',id,function()
         for p,s in pairs(A.owners) do
             if s.active and IsValid(p) then
                 if A.Oriented(p) and not (p.IsDormant and p:IsDormant()) then
                     present(p,s)
-                elseif s.drawMin then A.ReleaseBounds(s) end
+                else
+                    A.ReleaseGun(s)
+                    if s.drawMin then A.ReleaseBounds(s) end
+                end
             end
         end
     end)
     -- Fallback for non-HG draws / a client starting transmission mid-frame.
-    hook.Add('PrePlayerDraw',id,function(p)
+    A.OnWalker('PrePlayerDraw',id,function(p)
         local s=A.Oriented(p)
         if s and (not s.drawFrame or s.drawFrame~=FrameNumber()) then present(p,s) end
     end)
-    hook.Add('PostRender',id,function()
+    A.OnWalker('PostRender',id,function()
         for p,s in pairs(A.owners) do if s.override then restore(p,s) end end
     end)
     function A.ReleaseBounds(s)

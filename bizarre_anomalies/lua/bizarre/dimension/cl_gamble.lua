@@ -89,6 +89,7 @@ local function move(cmd)
     cmd:ClearButtons()
     cmd:ClearMovement()
     cmd:SetImpulse(0)
+    if s.stage~=1 then return end
     local opening=s.stage==1 and not s.visible and (s.open and (RealTime()-s.open)/R.wake or 0) or nil
     cmd:SetViewAngles(R.ClampView(cmd:GetViewAngles(),s.yaw,opening))
 end

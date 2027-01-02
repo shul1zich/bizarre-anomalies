@@ -26,6 +26,16 @@ local function skeleton(p,n)
     if not h or not b then return 'no model data' end
     return string.format('head=%s pelvis=%s spine/up=%.1f deg',tostring(h),tostring(b),A.Angle((h-b):GetNormalized(),n))
 end
+-- Read only HG's last cached muzzle, without forcing a trace or updating IK.
+local function barrel(p,s)
+    local w=s.gunLink and s.gunLink.weapon
+    if not IsValid(w) then return '' end
+    local tr=w.cache_trace
+    if not tr or not tr[2] or not tr[3] then return ' muzzle=pending' end
+    local dir=tr[3]:Forward()
+    return (' gun=%s cached_muzzle=%s forward=%s eye_delta=%.2fdeg'):format(
+        w:GetClass(),tostring(tr[2]),tostring(dir),A.Angle(p:EyeAngles():Forward(),dir))
+end
 bind('status',function(p,s)
     if not s then return 'inactive' end
     local n=A.Up(s,CurTime())
@@ -36,7 +46,7 @@ bind('status',function(p,s)
         tostring(n),tostring(-n*A.Gravity(p)),A.Angle(n,vector_up),mode,p:GetVelocity():Length(),
         tostring(IsValid(p.FakeRagdoll)),tostring(s.paused~=nil),tostring(s.duck==true),
         A.Fits(s,p:GetPos(),n,s.duck) and 'clear' or 'blocked',tostring(r and r.to),
-        s.reason or 'ok',s.transitions or 0,s.steps or 0,tostring(s.surface),s.event or '-',s.lastStop or '-',tostring(s.debug==true),skeleton(p,n))
+        s.reason or 'ok',s.transitions or 0,s.steps or 0,tostring(s.surface),s.event or '-',s.lastStop or '-',tostring(s.debug==true),skeleton(p,n))..barrel(p,s)
 end)
 concommand.Add('bz_axis_debug',function(p,_,args)
     if IsValid(p) and not p:IsAdmin() then return end

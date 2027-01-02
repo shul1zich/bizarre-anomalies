@@ -2,7 +2,7 @@
 -- on demand. No key binding, velocity impulse or change to jump power.
 BZ.Hitman={id='BZ.Hitman',class='weapon_bz_hitman',duration=15,cooldown=35,
     supply=60,recognition=.25,range=4200,flash='weapon_hg_flashbang_tpik',
-    sounds={enter='bizarre_anomalies/hitman/fold.wav',leave='bizarre_anomalies/hitman/unfold.wav',
+    sounds={enter='bizarre_anomalies/hitman/vanish_in.wav',leave='bizarre_anomalies/hitman/vanish_out.wav',
         notice='bizarre_anomalies/hitman/notice.wav',pulse='bizarre_anomalies/hitman/pulse.wav',
         pressure='bizarre_anomalies/hitman/pressure.wav'}}
 local H=BZ.Hitman

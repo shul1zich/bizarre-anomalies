@@ -66,7 +66,8 @@ local function ack()
     net.WriteUInt(s.id,32)
     net.WriteUInt(s.stage,3)
     net.SendToServer()
-    s.nextAck=RealTime()+1
+    -- Reliable net message. Stage 1 is final, even if rendering is paused.
+    if s.stage~=1 then s.nextAck=RealTime()+1 end
 end
 local function drawRoom(depth,sky)
     if depth or sky or not D.view then return end
@@ -84,7 +85,9 @@ local function smooth(v)
 end
 local function closing() return s.stage==4 or s.stage==2 end
 local function roomReady(t)
-    return s.drawn and t-s.drawn<.35 and D.Inside(s,EyePos(),12)
+    -- DrawRoom validates EyePos in the actual opaque pass. Outside a
+    -- render hook it can still describe a weapon preview or a shadow view.
+    return s.visible or s.drawn and t-s.drawn<.35
 end
 local function opacity(t)
     if s.stage==0 then return 0 end
@@ -163,7 +166,7 @@ local function think()
     end
     if s.stage==0 and t-s.start>9 or closing() and t-s.start>6 then reset();return end
     if D.view then D.LightRoom(s) end
-    if s.nextAck and t>=s.nextAck and (s.stage~=1 or roomReady(t)) then ack() end
+    if s.nextAck and t>=s.nextAck then ack() end
 end
 local function close(stage)
     local t=RealTime()
@@ -175,6 +178,23 @@ local function close(stage)
     if s.from<.95 and LocalPlayer():Alive() then
         RunConsoleCommand('soundfade','82','0.40','0.60','0.68')
     end
+end
+-- Detaching a live original isn't an HG get-up. Don't interpolate
+-- the temporary skeleton from a still valid rag across the map.
+local function detach(p,index)
+    if not index or not IsValid(p) then return end
+    local function original(r) return IsValid(r) and r:EntIndex()==index end
+    if p.prevragdoll_index==index then p.prevragdoll_index=nil end
+    if original(p.OldRagdoll) then p.OldRagdoll,p.gettingup=nil,nil end
+    if original(p.FakeRagdollOld) then p.FakeRagdollOld=nil end
+    if p==LocalPlayer() and original(follow) then follow=nil end
+end
+local function orient(p,a)
+    -- Clear only HG's view interpolation at a handoff, never in CalcView.
+    local function copy() return Angle(a.p,a.y,0) end
+    if realangle then realangle=copy() end
+    if realanglelerp then realanglelerp=copy() end
+    if p.fakeangles then p.fakeangles=copy() end
 end
 net.Receive('bz_pd_live',function()
     local n,stage=net.ReadUInt(32),net.ReadUInt(3)
@@ -194,6 +214,11 @@ net.Receive('bz_pd_live',function()
         if stage==4 and s.stage==0 then close(4)
         elseif stage==1 and s.stage==4 then
             s.stage,s.dark,s.start,s.nextAck=1,nil,RealTime(),nil
+            local a,b=net.ReadUInt(16),net.ReadUInt(16)
+            local p=LocalPlayer()
+            detach(p,s.yaw==0 and a or b)
+            if Player then detach(Player(s.other),s.yaw==0 and b or a) end
+            if D.RR then orient(p,Angle(D.RR.pitch,s.yaw,0)) end
             D.view=true
             if D.Trial then D.Trial.Enter(s) end
             filters()
@@ -202,6 +227,15 @@ net.Receive('bz_pd_live',function()
         elseif stage==3 then
             if s.stage==0 then reset();return end
             if D.Trial then D.Trial.Exit() end
+            local p=LocalPlayer()
+            if net.ReadBool() and p:Alive() then
+                local a=net.ReadAngle()
+                a.p=math.Clamp(math.NormalizeAngle(a.p),-89,89)
+                a.y=math.NormalizeAngle(a.y)
+                a.r=0
+                orient(p,a)
+                p:SetEyeAngles(a)
+            end
             D.view=nil
             filters()
             s.stage,s.start,s.open,s.dark,s.nextAck=3,RealTime(),nil,nil,nil

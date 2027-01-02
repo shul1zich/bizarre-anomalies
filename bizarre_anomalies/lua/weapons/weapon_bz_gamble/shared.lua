@@ -15,7 +15,9 @@ SWEP.DrawCrosshair=false
 SWEP.CanSuicide=false
 SWEP.AllowedInspect=false
 SWEP.shouldntDrawHolstered=true
-SWEP.weight=0
+-- Native MR-96 inertia. Both HG CoreStep and Camera multiply the idle
+-- recoil (zero) by 1/weight. A weightless prop poisons the IK AND the view.
+SWEP.weight=1.5
 SWEP.CooldownDeploy=.08
 SWEP.CooldownHolster=.05
 SWEP.BZInstructions='weapon.gamble'
@@ -65,10 +67,10 @@ function SWEP:Holster() return true end
 
 -- Offline and held poses share HG's MR-96 model offsets. The rest
 -- frame used to finish a pass is the same one used to begin the pickup.
-local function onWood(w,center,side,x,y,turn)
+local function tableFrame(center,side,x,y,turn)
     local p=center+Vector(side*x,side*y,BZ.Dimension.RR.tableZ+1.25)
     local a=Angle(0,side*90+turn,90)
-    return LocalToWorld(w.FakePos,w.FakeAng,p,a)
+    return p,a
 end
 
 -- Feed the normal HG hand IK instead of replacing its bone callbacks.
@@ -88,9 +90,11 @@ function SWEP:PosAngChanges(p,pos,ang,...)
     if state==R.live and self:GetNWBool('pdSelf') then selfAim=1 end
     local eyes=p:EyeAngles()
     if pose>0 then
-        local side=math.cos(math.rad(eyes.y))>0 and -1 or 1
+        local side=self:GetNWInt('pdSide',math.cos(math.rad(eyes.y))>0 and -1 or 1)
         local center=self:GetNWVector('pdCenter',p:GetPos()+Vector(-side*R.distance,0,0))
-        local reach,grip=onWood(self,center,side,27,3,38)
+        -- HG adds FakePos/FakeAng *after* the hand transform. Solve
+        -- for the MR-96 frame before that offset, not the mesh pivot.
+        local reach,grip=tableFrame(center,side,27,3,38)
         grip:RotateAroundAxis(grip:Forward(),180)
         local offset=LocalToWorld(self.WorldPos,angle_zero,vector_origin,grip)
         at=LerpVector(pose,at,reach-offset)
@@ -168,7 +172,8 @@ function SWEP:DrawWorldModel()
     local model=self.worldModel
     if not IsValid(model) then model=self:CreateWorldModel() end
     if not IsValid(model) then return end
-    local pos,ang=onWood(self,center,sign,x,y,turn)
+    local rest,rotation=tableFrame(center,sign,x,y,turn)
+    local pos,ang=LocalToWorld(self.FakePos,self.FakeAng,rest,rotation)
     model:SetRenderOrigin(pos)
     model:SetRenderAngles(ang)
     model:SetPos(pos)

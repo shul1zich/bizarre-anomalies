@@ -63,7 +63,8 @@ end
 local function soundAt(s,cue)
     if IsValid(s.p) then
         local body=BZ.Body(s.p)
-        sound.Play(H.sounds[cue],body:WorldSpaceCenter(),77,100,.88)
+        -- Single spatial emitter on the server. No predicted owner copy.
+        if IsValid(body) then sound.Play(H.sounds[cue],body:WorldSpaceCenter(),82,100,1) end
     end
 end
 function H.EndVanish(s,finishing)
@@ -85,7 +86,7 @@ function H.Toggle(p,w)
     local s=H.Active(p)
     if not s or w and (s.w~=w or p:GetActiveWeapon()~=w) then return false end
     local t=CurTime()
-    if s.vanish then H.EndVanish(s); return true end
+    if s.vanish then return false end
     if t<s.ready or not S.Free(p,t) or p:IsFrozen() or p:GetNWBool('BZ.Puppet.Busy') or
         p.organism.otrub or p.organism.needotrub or p.organism.canmove==false
         or p:GetNetVar('handcuffed',false) or BZ.Erasure.IsActive(p) then return false end
@@ -104,10 +105,11 @@ hooks.PlayerSwitchFlashlight=function(p)
 end
 hooks.PlayerCanLegAttack=function(p)
     local s=H.Active(p)
-    if s and s.vanish then
-        s.kickUntil=CurTime()+.1
-        H.EndVanish(s)
-    end
+    if s then H.BeginKick(s) end
+end
+hooks.Fake=function(p)
+    local s=owners[p]
+    if s then H.CancelKick(s) end
 end
 hooks.HG_PlayerFootstep=function(p,pos,_,snd,volume)
     local s=H.Active(p)
@@ -144,14 +146,15 @@ hooks.EntityEmitSound=function(data)
         if p==kick.kicking and name:find('physics/body/body_medium_impact',1,true) then return false end
     end
     if not s then return end
-    if (s.kickUntil or 0)>CurTime() and name:find('player/clothes_generic',1,true) then return false end
+    if s.kickBind and name:find('player/clothes_generic',1,true) then return false end
     local quiet=s.vanish and H.Slow(p) or not s.vanish and s.x==0
     return H.MuteSound(data,s.vanish,quiet,(s.landed or 0)>CurTime())
 end
 local function suspended(s,on)
     if s.muted==on then return end
     s.muted=on
-    s.held,s.kickUntil,s.reject=nil,nil,nil
+    s.held,s.reject=nil,nil
+    H.CancelKick(s)
     s.last,s.next=CurTime(),CurTime()
     forget(s)
     if on then
@@ -264,7 +267,6 @@ end
 local function setup(s)
     if IsValid(s.p.FakeRagdoll) then s.checkGun=true
     elseif not H.Issue(s) then return false end
-    H.BindKick(s)
     H.Loadout(s,s.last)
     BZ.SetAnomalyActive(s.p,'hitman',true)
     sync(s,true)
@@ -292,7 +294,7 @@ function H.Remove(p)
     owners[p]=nil
     H.EndVanish(s,true)
     presence(s,nil,true)
-    H.UnbindKick(s)
+    H.CancelKick(s)
     if IsValid(p) then BZ.SetAnomalyActive(p,'hitman',false) end
     if not next(owners) then stop() end
     H.TakeBack(s)

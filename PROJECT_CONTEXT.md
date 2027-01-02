@@ -1,6 +1,12 @@
-# Bizarre Anomalies v0.26.0 · UI REFINEMENT & WELCOME SCREEN
+# Bizarre Anomalies v0.27.1 · MULTIPLAYER HOTFIX
 
 ## Текущая разработка
+
+### v0.27.1 · MULTIPLAYER HOTFIX
+
+- `dimension/sv_session.lua` и `dimension/cl_view.lua` согласуют две стороны `bz_pd_live`. При входе передаются индексы обоих оригинальных рэгдоллов, при выходе возвращается исходный взгляд. Подтверждения нужны на границах фаз. Таймаут первого кадра сохранён.
+- `axis/sh_weapon.lua` меняет базис позы HG только у текущего экземпляра оружия активного владельца. Нативные расчёты столкновений и разброса сохраняются. `axis/sv_ragdoll.lua` отделяет ползание от других трат стамины.
+- `hitman/sv_body.lua` привязывает одноразовую попытку SILENT DISARM к отложенному контакту удара Z-City. При изменении версии HG сверяйте `CustomAnimCallbacks` и прогоняйте `tests/hitman.lua` с исходниками Z-City.
 
 ### v0.26.0 · UI REFINEMENT & WELCOME SCREEN
 

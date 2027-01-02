@@ -460,4 +460,76 @@ end
 s.active=false;H.Track(s)
 check(not H.live and not next(H.targets) and class.Think==originalThink)
 check(util.TraceLine==source and util.TraceHull==source)
+-- Simulate the HG hand transform, then compose the model and local
+-- barrel. A remote eye has no replicated roll. Don't inject shot data.
+do
+    function math.AngleDifference(a,b) return (a-b+180)%360-180 end
+    local function orientation(f,up,r)
+        local m=axes(f,up)
+        m.r,m.p,m.Normalize=r or 0,0,noop
+        return m
+    end
+    function V:Angle() return orientation(self,Z) end
+    function V:AngleEx(u) return orientation(self,u) end
+    function Angle(pitch,yaw,roll)
+        local f=A.Rotate(X,Z,math.rad(yaw or 0))
+        f=A.Rotate(f,f:Cross(Z),-math.rad(pitch or 0))
+        local up=A.Rotate(f:Cross(Z):Cross(f):GetNormalized(),f,math.rad(roll or 0))
+        return orientation(f,up,roll)
+    end
+    dofile('lua/bizarre/axis/sh_body.lua')
+    dofile('lua/bizarre/axis/sh_weapon.lua')
+    local shooter={valid=true,InVehicle=no,GetPos=function() return Vector(9,8,7) end}
+    local state={p=shooter,active=true,eye=Z*64,lowEye=Z*28}
+    A.owners[shooter]=state
+    local weapon={valid=true,ishgweapon=true,GetOwner=function() return shooter end}
+    function weapon:GetTable() return self end
+    function shooter:GetActiveWeapon() return self.gun end
+    function shooter:EyeAngles() return self.eyes end
+    function shooter:GetAimVector() return self.eyes:Forward() end
+    shooter.gun=weapon
+    local calls=0
+    local function original(w,who)
+        calls=calls+1
+        local f=who:GetAimVector()
+        local roll=90+who.eyes.r
+        w.fuckingfuckpos=who:GetPos()+state.up*64-f:Angle():Up()
+        w.fuckingfuckangle=orientation(f,A.Rotate(f:Angle():Up(),f,math.rad(roll)),roll)
+        return LocalToWorld(w.hand,w.kick,w.fuckingfuckpos,w.fuckingfuckangle)
+    end
+    weapon.PosAngChanges=original
+    local total=0
+    for _,tilt in ipairs({0,22.5,45,68,90,120,135,174,180}) do
+        local rad=math.rad(tilt)
+        state.up=A.Rotate(Z,X,rad)
+        for _,ads in ipairs({true,false}) do
+            for _,remote in ipairs({true,false}) do
+                local pitch=math.rad(ads and 12 or -20)
+                local dir=X*math.cos(pitch)+state.up*math.sin(pitch)
+                shooter.eyes=orientation(dir,state.up,remote and 0 or tilt)
+                weapon.hand=ads and Vector(10,-1,0) or Vector(9,-6,4)
+                weapon.kick=Angle(-3,2,1)
+                A.BindGun(state);A.BindGun(state)
+                local point,angles=weapon:PosAngChanges(shooter)
+                local muzzle=Vector(24,0,0)
+                local actual,shot=LocalToWorld(muzzle,angle_zero,point,angles)
+                local camera=orientation(dir,state.up)
+                local ref=orientation(dir,A.Rotate(camera:Up(),dir,math.pi/2))
+                local hand,aim=LocalToWorld(weapon.hand,weapon.kick,
+                    shooter:GetPos()+state.up*64-camera:Up(),ref)
+                local expected,ray=LocalToWorld(muzzle,angle_zero,hand,aim)
+                check(actual:Distance(expected)<.00001,'barrel displacement '..tilt)
+                check(shot:Forward():Dot(ray:Forward())>.999999,'rotated barrel '..tilt)
+                check(shot:Forward():Dot(dir)<.9999,'keep off-axis recoil')
+                total=total+1
+            end
+        end
+    end
+    check(total==calls,'exactly one native transform per pose')
+    shooter.gun=nil;A.BindGun(state)
+    check(weapon.PosAngChanges==original and not state.gunLink,'weapon switch')
+    shooter.gun=weapon;A.BindGun(state);A.ReleaseGun(state)
+    check(weapon.PosAngChanges==original and not state.gunLink,'ability removal')
+    A.owners[shooter]=nil
+end
 print('OFF AXIS combat',n,'checks with synthetic player models, world and trace transport')

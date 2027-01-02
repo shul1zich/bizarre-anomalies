@@ -108,6 +108,7 @@ function B.Command(m,cmd)
     cmd:ClearButtons()
     cmd:ClearMovement()
     cmd:SetImpulse(0)
+    if s.phase=='returning' then return end
     local opening=s.phase=='entering' and m.ack~=1 and 1-(s.enterAt-CurTime())/R.wake or nil
     cmd:SetViewAngles(R.ClampView(cmd:GetViewAngles(),m.angle.y,opening))
 end
@@ -122,6 +123,7 @@ local function cue(s,state)
         g.gun:SetNWFloat('pdTime',t)
         g.gun:SetNWBool('pdSelf',g.inward==true)
     end
+    if D.debug then D.Log(s,B.Status(s)) end
     net.Start('bz_pd_turn')
     net.WriteUInt(s.id,32)
     net.WriteUInt(g.seq,32)
@@ -154,6 +156,8 @@ local function take(s)
     if not IsValid(w) or IsValid(w:GetOwner()) or m.p:HasWeapon(R.weapon) then return D.End(s,'revolver_ownership') end
     if not receiveGun(m,w) then return D.End(s,'revolver_pickup') end
     g.holder=m
+    -- rest() used the sender's side during the slide.
+    w:SetNWInt('pdSide',g.owner==1 and -1 or 1)
     D.RefreshPrivacy(s,w)
     m.p:SelectWeapon(R.weapon)
     cue(s,R.take)

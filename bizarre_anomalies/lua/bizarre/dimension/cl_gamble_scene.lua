@@ -13,9 +13,7 @@ local function palette(mat)
         mat('aggregate',{'concrete/concretewall002a','concrete/concretewall001a','models/props_wasteland/concretewall064b'}),
         mat('planks',{'wood/woodfloor001a','wood/woodwall001a','models/props_c17/furniturewood001a','metal/metalwall001a'}),
         mat('iron',{'metal/metalwall001a','models/props_c17/metalladder001','metal/metalwall003a'}),
-        mat('pendant',{}),
-        CreateMaterial('bz_pd_shaft','UnlitGeneric',{['$basetexture']='vgui/white',['$vertexcolor']='1',
-            ['$vertexalpha']='1',['$translucent']='1',['$nocull']='1'})
+        mat('pendant',{})
     }
     dust=Material('sprites/light_glow02_add')
 end
@@ -23,24 +21,24 @@ local function warmth(n)
     return Color(n,n*.77,n*.51)
 end
 local function concrete(n)
-    return Color(n,n*.94,n*.89)
+    return Color(n,n,n+1)
 end
 -- The diffuse of the panels and planks is baked at the vertices so a
 -- shadow-depth cap, absent map lightmaps or a flashlight cannot bleach it.
 local function shell(s,q,t)
     local r,h=s.size/2,D.heights[s.size]
     local o=s.center
-    local depth=Color(4,4,5)
+    local depth=Color(3,3,4)
     for _,axis in ipairs({X,Y,X*-1,Y*-1}) do
         local n=Vector(axis.y,-axis.x,0)
         local p=o-(axis+n)*r
         q(t[1],p-(axis+n+Z)*2,axis,Z,n,2*r+4,h+4,depth)
         for i=0,5 do
             local u=i*r/3
-            local a=concrete(32-2*(i-3)^2)
-            local b=concrete(32-2*(i-2)^2)
-            q(t[2],p+axis*u,axis,Z,n,r/3-.33,74,depth,depth,b,a,u,0)
-            q(t[2],p+axis*u+Z*74,axis,Z,n,r/3-.33,h-74,a,b,depth,depth,u,74)
+            local a=concrete(12-(i-3)^2)
+            local b=concrete(12-(i-2)^2)
+            q(t[2],p+axis*u,axis,Z,n,r/3,74,depth,depth,b,a,u,0)
+            q(t[2],p+axis*u+Z*74,axis,Z,n,r/3,h-74,a,b,depth,depth,u,74)
         end
     end
     local corner=o-(X+Y)*r
@@ -49,7 +47,8 @@ local function shell(s,q,t)
     local function floor(x,y)
         local v=math.exp(-(x*x+y*y)/7900)
         local shade=math.min(1,math.max(math.abs(x),math.abs(y))/37)^3
-        return warmth(9+52*v*shade)
+        local bounce=52*v*shade
+        return Color(4+bounce,4+.77*bounce,5+.51*bounce)
     end
     local edges={-r,-125,-84,-50,-32,0,32,50,84,125,r}
     for i=1,#edges-1 do
@@ -97,8 +96,7 @@ local function furniture(s,q,t)
         end
     end
 end
--- Revolve a continuous profile about the cord. Shade, reflector, bulb and
--- scattering volume share a local origin at the ceiling suspension point.
+-- Revolve a continuous profile about the cord. Shade, reflector and bulb share a local origin at the ceiling suspension point.
 local function pendant(s,t)
     local height=D.heights[s.size]
     local function ring(mesh,r1,z1,r2,z2,c1,c2)
@@ -125,15 +123,13 @@ local function pendant(s,t)
     ring(t[5],2,127,3,121,warmth(239),white)
     ring(t[5],3,121,1,118,white,white)
     ring(t[5],1,118,.01,117.9,white,white)
-    ring(t[6],12,119,74,36,Color(255,205,136,6),Color(255,189,121,0))
+    -- No translucent cone in front of the camera. Its six discrete
+    -- alpha steps covered the far wall, especially with HDR enabled.
+    -- The projected spot and falloff still light the table and players.
 end
 local function haze(s,depth,sky)
     if depth or sky or not D.view or not s.scene or not D.Inside(s,EyePos(),12) then return end
     local a=s.scene
-    render.SetMaterial(materials[6])
-    cam.PushModelMatrix(a.matrix)
-    s.meshes[6]:Draw()
-    cam.PopModelMatrix()
     render.SetMaterial(dust)
     local t=CurTime()
     for i,p in ipairs(a.dust) do
@@ -143,7 +139,7 @@ local function haze(s,depth,sky)
 end
 function C.Build(s,q,mat)
     palette(mat)
-    local t={{},{},{},{},{},{}}
+    local t={{},{},{},{},{}}
     shell(s,q,t)
     furniture(s,q,t)
     pendant(s,t)

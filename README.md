@@ -1,12 +1,36 @@
-# Bizarre Anomalies v0.26.0 · UI REFINEMENT & WELCOME SCREEN
+# Bizarre Anomalies v0.27.1 · MULTIPLAYER HOTFIX
 
-**EN** · Type `!bzr` in chat. The yellow **?** next to the language flags opens all 19 guides for everyone. In the admin menu, right-click a card to read its guide. Left-click under **Anomalies** to give or remove a power. Blue means the selected player has the weapon. Green marks other active anomalies. **Events** has the server-wide settings.
+**EN** · Type `!bzr` in chat. The yellow **?** next to the language flags opens all 20 guides for everyone. In the admin menu, right-click a card to read its guide. Left-click under **Anomalies** to give or remove a power. Blue means the selected player has the weapon. Green marks other active anomalies. **Events** has the server-wide settings.
 
 New players get a welcome screen after they can control their character. Click `!bzr` to copy it. Use **Got it** or Escape to dismiss the screen on this device. Enter `bz_help` in the client console to reopen it anytime.
 
-**RU** · Напишите `!bzr` в чат. Жёлтый **?** справа от флагов открывает все 19 описаний для любого игрока. В меню администратора ПКМ по карточке открывает справку. Во вкладке **Аномалии** ЛКМ выдаёт или снимает способность. Синий цвет означает, что у выбранного игрока есть оружие, зелёный отмечает остальные активные аномалии. Настройки для всего сервера остались во вкладке **Ивенты**.
+**RU** · Напишите `!bzr` в чат. Жёлтый **?** справа от флагов открывает все 20 описаний для любого игрока. В меню администратора ПКМ по карточке открывает справку. Во вкладке **Аномалии** ЛКМ выдаёт или снимает способность. Синий цвет означает, что у выбранного игрока есть оружие, зелёный отмечает остальные активные аномалии. Настройки для всего сервера остались во вкладке **Ивенты**.
 
 При первом знакомстве приветствие появится, когда вы уже управляете персонажем. Нажмите на `!bzr`, чтобы скопировать команду. Кнопка **Понятно** или Escape закроет окно и сохранит выбор на этом компьютере. Чтобы открыть окно снова, введите `bz_help` в клиентской консоли.
+
+**20 · HITMAN**
+
+Equip HITMAN and click once to vanish for 15 seconds. Clicking again does nothing. The 35-second cooldown starts when you reappear. Slow walk to stay quiet. A kick started while invisible can knock a weapon out of someone's hands if you actually hit them from behind.
+
+Возьмите HITMAN и нажмите ЛКМ. Невидимость длится 15 секунд, повторный клик её не отменяет. Отсчёт 35 секунд до следующей активации начинается при выходе. Для бесшумного шага зажмите Alt. Начните пинок в невидимости и попадите со спины, чтобы выбить оружие.
+
+**v0.27.1** · Replace the entire addon and restart the server. Both clients must reconnect with matching files. The roulette camera now acknowledges the first fully visible frame once. OFF AXIS adjusts the native weapon pose on walls and ceilings. VANISH uses two new positional sounds.
+
+Замените всю папку аддона, перезапустите сервер и переподключите обоих игроков с обновлёнными файлами. Изменился протокол камеры рулетки. В OFF AXIS исправлено направление оружия на стенах и потолке. Для VANISH добавлены два пространственных звука.
+
+#### HITMAN · Admin test / Проверка администратором
+
+Use `status` to find the player's UserID. Замените `3` на UserID из `status`. Включите отладку перед пинком. После проверки отключите её командой `bz_hitman_debug 0`.
+
+```text
+bz_hitman_give 3
+bz_hitman_debug 1
+bz_hitman_status 3
+```
+
+Use the native Z-City kick (`hg_kick`) during VANISH. Compare a rear hit, a frontal hit and a miss. `bz_hitman_resetcd 3` clears the cooldown for another test. Disable logging with `bz_hitman_debug 0`.
+
+Во время VANISH выполните штатный пинок Z-City (`hg_kick`). Сравните попадание сзади, спереди и промах. Для повтора после выхода из невидимости используйте `bz_hitman_resetcd 3`. Звуки входа и выхода находятся в `sound/bizarre_anomalies/hitman/vanish_in.wav` и `vanish_out.wav`.
 
 **19 · DEADLY GAMBLE · BETA**
 

@@ -39,6 +39,7 @@ function A.Hull(s,n,duck)
     p:SetCurrentViewOffset(n*(duck and s.lowEye.z or s.eye.z))
 end
 function A.Restore(s,duck)
+    A.ReleaseGun(s)
     if CLIENT then A.ReleaseBounds(s) end
     local p=s.p
     if s.hull and IsValid(p) and IsValid(p.FakeRagdoll) then
@@ -406,4 +407,4 @@ function A.Move(p,mv)
     if SERVER and s.active then A.Step(s,mv,dt) end
     return true
 end
-hook.Add('Move','BZ.Axis',A.Move)
+A.OnWalker('Move','BZ.Axis',A.Move)

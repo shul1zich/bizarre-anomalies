@@ -16,6 +16,7 @@ function Vector(x,y,z) return setmetatable({x=x or 0,y=y or 0,z=z or 0},V) end
 function isvector(v) return getmetatable(v)==V end
 function V:__add(b) return Vector(self.x+b.x,self.y+b.y,self.z+b.z) end
 function V:__sub(b) return Vector(self.x-b.x,self.y-b.y,self.z-b.z) end
+function V:__unm() return Vector(-self.x,-self.y,-self.z) end
 function V:__mul(k) return Vector(self.x*k,self.y*k,self.z*k) end
 function V:Dot(b) return self.x*b.x+self.y*b.y+self.z*b.z end
 function V:LengthSqr() return self:Dot(self) end
@@ -58,7 +59,11 @@ player={GetHumans=function() scans=scans+1;return humans end}
 function Entity(i) return ents[i] end
 function Player(i) return ents[i] end
 function EmitSound() steps=steps+1 end
-sound={Play=function() plays=plays+1 end}
+local played={}
+sound={Play=function(path,point,level,pitch,volume)
+    plays=plays+1
+    played[plays]={path,point,level,pitch,volume}
+end}
 ErrorNoHalt=error
 MASK_VISIBLE,MASK_SHOT=10,20
 MOVETYPE_WALK,OBS_MODE_NONE=2,0
@@ -138,7 +143,11 @@ function obj:EyePos() return self.pos+Vector(0,0,62) end
 function obj:WorldSpaceCenter() return self.pos+Vector(0,0,40) end
 function obj:SetNetVar(k,v) self.vars[k]=v end
 function obj:GetNetVar(k,d) return self.vars[k] or d end
-function obj:PlayCustomAnims(_,_,_,_,_,cb) self.hit=cb[.33] end
+function obj:PlayCustomAnims(anim,_,_,_,_,cb)
+    self.anim=anim
+    self.CustomAnimCallbacks=cb
+end
+function obj:GetNWString(k,d) if k=='hg_CustomAnim' then return self.anim end;return d end
 function obj:GetWeapon(c) return self.ws[c] end
 function obj:GetActiveWeapon() return self.wep end
 function obj:HasWeapon(c) return IsValid(self.ws[c]) end
@@ -312,6 +321,14 @@ assert(not s.vanish)
 p.wep=s.w
 SWEP.PrimaryAttack(s.w)
 assert(p.vars.disappearance and s.vanish)
+local finish=s.vanish
+p.keys={[IN_ATTACK]=true}
+for i=1,20 do
+    event('StartCommand',p,p)
+    SWEP.PrimaryAttack(s.w)
+    assert(not H.Toggle(p,s.w) and s.vanish==finish and plays==1)
+end
+assert(played[1][1]==H.sounds.enter and played[1][3]==82 and played[1][5]==1)
 local incoming={GetAttacker=function() return q end,GetDamage=function() return 23 end}
 event('EntityTakeDamage',p,incoming)
 assert(p.taken==23 and s.vanish)
@@ -337,9 +354,9 @@ advance(.2);assert(not s.vanish and not p.vars.disappearance)
 approx(s.ready-now,34.9,.05)
 assert(not H.Toggle(p))
 advance(35);assert(H.Toggle(p))
-assert(plays==3)
+assert(plays==3 and played[2][1]==H.sounds.leave and played[3][1]==H.sounds.enter)
 assert(p.ws[H.flash].count==2 and not H.Refill(s,now,true))
-event('PlayerSwitchFlashlight',p,true);assert(not s.vanish)
+event('PlayerSwitchFlashlight',p,true);assert(not s.vanish and plays==4 and played[4][1]==H.sounds.leave)
 start()
 p:SetNetVar('flashlight',true)
 assert(not s.vanish and p.vars.flashlight and s.ready==now+35)
@@ -353,10 +370,21 @@ local med=p:Give('weapon_bandage_sh');med.ScrappersSlot='Medicine';p.wep=med
 p.keys={[IN_ATTACK2]=true};event('StartCommand',p,p);assert(s.vanish)
 p.keys={[IN_ATTACK]=true};event('StartCommand',p,p);assert(not s.vanish and p.wep==med)
 p.keys={}
-local function kick(contact)
+local function prepare(contact)
     event('PlayerCanLegAttack',p)
-    p:PlayCustomAnims('kick_pistol_base',true,1,true,1,{[.33]=contact})
-    now=now+.33;p.hit(p)
+    obj.PlayCustomAnims(p,'kick_pistol_base',true,1,true,1,{[.33]=contact})
+    local name=s.kickBind
+    if name then
+        local fn=assert(timers[name])
+        timers[name]=nil
+        fn()
+    end
+    return p.CustomAnimCallbacks[.33]
+end
+local function kick(contact)
+    local f=prepare(contact)
+    now=now+.66
+    f(p)
 end
 q.wep=q:Give('weapon_ar2')
 start();kick(noop);assert(not s.vanish and q.drops==0)
@@ -370,8 +398,91 @@ end
 q.pos=Vector(-40,0,0)
 start();kick(strike);assert(q.drops==0 and swing==1)
 q.pos=Vector(40,0,0)
+local function leg() hit(q,p.ws.weapon_hands_sh) end
+start()
+local stopped=prepare(leg)
+p:PlayCustomAnims('')
+stopped(p)
+assert(q.drops==0,'interrupted animation')
+start()
+stopped=prepare(leg)
+event('Fake',p)
+stopped(p)
+assert(q.drops==0 and not s.kickToken,'ragdoll cleared delayed bonus')
+start()
+event('PlayerCanLegAttack',p)
+local pending=s.kickBind
+event('Fake',p)
+assert(pending and not timers[pending])
+local originalGun=q.wep
+originalGun.bigNoDrop=true
+originalGun.clip=22
+originalGun.mag={rounds=22}
+local mag=originalGun.mag
 start();kick(function() strike();hit(q,p.ws.weapon_hands_sh) end)
-assert(q.drops==1 and not q.wep.owner and not H.contact and swing==1 and not s.kickSounds)
+assert(q.drops==1 and not originalGun.owner and not H.contact and swing==1 and not s.kickSounds)
+assert(originalGun.IsSpawned and originalGun.clip==22 and originalGun.mag==mag and not originalGun.removed)
+q.wep=q:Give('weapon_pistol')
+local duplicate=prepare(leg)
+duplicate(p)
+assert(q.drops==1 and not s.kickToken)
+start()
+stopped=prepare(leg)
+H.Remove(p)
+stopped(p)
+assert(q.drops==1 and not H.contact)
+assert(H.Apply(p));s=H.owners[p]
+-- Run the supplied HG attack (including its delayed .33 contact) when
+-- available. Only the single hit player is in the native target list.
+do
+    local z=os.getenv('BZ_ZCITY_FULL_ROOT')
+    if z then
+        local f=assert(io.open(z..'/lua/homigrad/dynamic_anims_util/animations/legkick/sv_legkick.lua'))
+        local src=assert(f:read('*a'):match('(function PLAYER:LegAttack%(%).-\nend)') or nil)
+        f:close()
+        local target=person(307,55,0)
+        local gun=target:Give('weapon_adar215')
+        target.wep,gun.bigNoDrop=gun,true
+        local delivered,rays=0,0
+        local function dmg()
+            return {SetAttacker=function(d,a) d.a=a end,SetInflictor=function(d,w) d.w=w end,
+                SetDamage=function(d,num) d.amount=num end,SetDamageType=function(d,k) d.k=k end,
+                SetDamageForce=noop,SetDamagePosition=noop,GetAttacker=function(d) return d.a end,
+                GetInflictor=function(d) return d.w end,GetDamage=function(d) return d.amount end,
+                IsDamageType=function(d,k) return d.k==DMG_CLUB and (k==DMG_CLUB or k==DMG_CLUB+DMG_SLASH) end}
+        end
+        local env=setmetatable({PLAYER={},DamageInfo=dmg,hgIsDoor=no,hook={Run=event},
+            table={HasValue=no},timer={Simple=noop},hg={GetCurrentCharacter=function(x) return x end,AddForceRag=noop},
+            util={TraceHull=function() rays=rays+1;return {Hit=true,HitPos=target.pos,Entity=target} end}
+        },{__index=_G})
+        src=src:gsub('!', 'not '):gsub('then continue end','then return end')
+        assert(load(src,'HG LegAttack','t',env))()
+        target.GetPhysicsObjectNum,target.SetVelocity=noop,noop
+        target.GetClass=function() return 'player' end
+        target.TakeDamageInfo=function(self,d)
+            delivered=delivered+1
+            event('EntityTakeDamage',self,d)
+        end
+        p.GetNWFloat=function(_,k,d) return d end
+        p.SetNWFloat,p.IsOnGround,p.IsSprinting,p.IsBerserk=noop,yes,no,no
+        p.GetPos,p.OBBCenter,p.GetUp=function() return p.pos end,function() return Vector(0,0,36) end,function() return Vector(0,0,1) end
+        p.EyeAngles=function() local a=Angle(0,0);a[1]=0;return a end
+        p.organism.stamina={75,max=100,subadd=0}
+        p.EmitSound=function(self,name) event('EntityEmitSound',{Entity=self,SoundName=name}) end
+        start()
+        env.PLAYER.LegAttack(p)
+        assert(not s.vanish and s.kickBind and p.CustomAnimCallbacks[.33])
+        local key=s.kickBind
+        local install=assert(timers[key]);timers[key]=nil
+        install()
+        now=now+.62
+        p.CustomAnimCallbacks[.33](p)
+        assert(delivered==1 and rays==1 and target.drops==1 and not gun.owner and gun.IsSpawned)
+        assert(not H.contact and not s.kickToken)
+        p.EyeAngles,p.EmitSound,p.InLegKick=nil,nil,nil
+        print('HITMAN Z-City LegAttack + delayed native contact OK')
+    end
+end
 start()
 p.muted=true;H.Suppress(p)
 assert(not s.vanish and s.muted and not H.Active(p) and not event('CanEquipArmor',p))

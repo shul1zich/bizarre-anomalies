@@ -158,6 +158,13 @@ BZ.Schultz={Live=yes,Control=yes};BZ.SetAnomalyActive=noop; BZ.Suppressed=no
 BZ.Mandom={IsProtected=no};BZ.TimeStop={Frozen=function() return frozen end};BZ.Erasure={IsActive=no,IsAffected=no}
 BZ.Puppet={IsBusy=no};BZ.Evade={IsCaptured=no,IsLocked=no};BZ.HipBusy=no;BZ.Doors={Controls=no}
 include('bizarre/sh_axis.lua');include('bizarre/sv_axis.lua')
+local function dormant()
+    for _,event in ipairs({'StartCommand','Move','PlayerPostThink','CalcMainActivity','UpdateAnimation','Ragdoll_Create',
+        'PreRender','PostRender','PrePlayerDraw','HUDPaint','CreateMove','PostHGCalcView','PostPostHGCalcView'}) do
+        check(not (hooks[event] or {})['BZ.Axis'],'idle '..event)
+    end
+end
+dormant()
 local A=BZ.Axis
 local function intent(p)
     start('bz_axis_intent')
@@ -546,11 +553,34 @@ for i=0,2 do
     check(dv:Distance(X*600)<.01,'wrong centre impulse')
 end
 check(hg.GetUpPos(other,zero)==123)
+do
+    p.organism={stamina={subadd=3},canmove=true}
+    p.keys={[IN_FORWARD]=true}
+    rag.ConsLH={valid=true,Ent2=world}
+    rag.ConsRH={valid=true,Ent2=world}
+    rag.staminaRightModifyer=1.5
+    A.RagTick(s)
+    check(rag.staminaRightModifyer==0 and rag.staminaLeftModifyer==0 and p.organism.stamina.subadd==3)
+    rag.ConsLH={valid=true,Ent2=other,choking=other}
+    rag.staminaLeftModifyer=1.7
+    A.RagTick(s)
+    check(rag.staminaLeftModifyer==1.7 and rag.staminaRightModifyer==0,'other physical effort preserved')
+    rag.ConsLH={valid=true,Ent2=world}
+    rag.staminaLeftModifyer=2.5
+    A.RagTick(s)
+    p.organism.otrub=true
+    A.RagTick(s)
+    check(rag.staminaRightModifyer==1.5 and rag.staminaLeftModifyer==2.5,'grip replaced while crawling')
+    p.organism.otrub=false
+    A.RagTick(s)
+    p.keys=nil
+end
 local get=hg.GetUpPos(p,parts[0].pos)
 check(get and close(get.x,139.75),'local getup')
 run('Fake Up',p);p.FakeRagdoll=nil
 OverrideSpawn=true;run('PlayerSpawn',p);OverrideSpawn=nil
 check(hg.GetUpPos==getUp and A.owners[p]==s)
+check(not s.staminaLeftModifyer and not s.staminaRightModifyer and rag.staminaLeftModifyer==2.5,'wall crawl cost restored')
 p.GetMoveType=function() return MOVETYPE_NOCLIP end
 p.FakeRagdollOld=rag
 tick(p)
@@ -1171,6 +1201,7 @@ check(not next(A.owners))
 A.owners=server;SERVER=true;CLIENT=false
 run('ZB_EndRound')
 check(not next(A.owners) and not next(hooks.Tick))
+dormant()
 local function contract(env,path,anchors)
     local root=os.getenv(env)
     if not root then return end

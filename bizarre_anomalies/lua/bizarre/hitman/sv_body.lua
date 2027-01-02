@@ -78,72 +78,115 @@ function H.Behind(p,v)
     if body~=v then return false end
     return delta:GetNormalized():Dot(v:GetAngles():Forward())<-.5
 end
-local function disarm(s,v)
+local function disarm(v)
+    local body=BZ.Body(v)
     local w=S.Held(v)
-    if not IsValid(w) or w:GetOwner()~=v or w.NoDrop or w.bigNoDrop then return end
+    if body~=v and IsValid(v.ActiveWeapon) and v.ActiveWeapon:GetOwner()==v then w=v.ActiveWeapon end
+    -- hg.drop respects NoDrop. bigNoDrop only governs automatic
+    -- holstering of large guns, including several otherwise droppable WFAs.
+    if not IsValid(w) or w:GetOwner()~=v or w.NoDrop then return false end
     local c=w:GetClass()
     if c=='weapon_hands_sh' or c=='weapon_hg_coolhands' or c=='weapon_fists' or H.Medical(w)
-        or w.ScrappersSlot=='Food' or w.Food or w.Eat then return end
-    if v.ActiveWeapon==w then v.ActiveWeapon=v:GetWeapon('weapon_hands_sh') end
-    if IsValid(w.fakeGun) and w.RemoveFake then w:RemoveFake() end
-    -- One physical release before HG schedules the knockdown. Leave all
-    -- later impacts, fuse behaviour and pickup decisions to the engine.
+        or w.ScrappersSlot=='Food' or w.Food or w.Eat then return false end
+    local hands=v:GetWeapon('weapon_hands_sh')
+    if not IsValid(hands) then hands=v:GetWeapon('weapon_hg_coolhands') end
+    if v.ActiveWeapon==w then v.ActiveWeapon=hands end
+    local fake=w.fakeGun
+    if IsValid(fake) and w.RemoveFake then w:RemoveFake() end
+    if body~=v and fake and body.fakeGun==fake then
+        body.fakeGun=nil
+        if IsValid(body.weldHuy) then body.weldHuy:Remove();body.weldHuy=nil end
+    end
+    -- Use the same physical release as hg.drop, synchronously. Its deferred
+    -- timer races the kick's own Fake timer and can restore the old gun.
     v:DropWeapon(w,nil,v:GetVelocity()+v:GetForward()*36)
+    if not IsValid(w) or IsValid(w:GetOwner()) then return false end
+    w.init,w.IsSpawned=true,true
+    if body==v and IsValid(hands) then v:SelectWeapon(hands:GetClass()) end
+    return true
 end
 function H.Impact(ent,d)
     local p=d:GetAttacker()
     local s=H.Active(p)
     if not s or d:GetDamage()<=0 or not d:IsDamageType(DMG_SLASH+DMG_CLUB) then return end
     local v=BZ.PlayerOfBody(ent)
-    if not v or p==v or not v:Alive() or BZ.Body(v)~=ent then return end
-    if s.kicking then
-        if s.kicking==true and H.Behind(p,v) then
+    if not v or p==v or not v:Alive() then return end
+    local w=d:GetInflictor()
+    if s.kicking~=nil then
+        if s.kicking==true and H.contact==s and d:IsDamageType(DMG_CLUB)
+            and IsValid(w) and (w==p:GetWeapon('weapon_hands_sh') or w==p:GetWeapon('weapon_hg_coolhands'))
+            and H.Behind(p,v) then
+            -- Consume before DropWeapon can re-enter another damage handler.
             s.kicking=v
-            disarm(s,v)
+            if not disarm(v) then s.kicking=false end
         end
         return
     end
-    local w=d:GetInflictor()
-    if s.x>0 or not IsValid(w) or w~=S.Held(p) or w:GetOwner()~=p or not H.Melee(w) then return end
+    if BZ.Body(v)~=ent or s.x>0 or not IsValid(w) or w~=S.Held(p) or w:GetOwner()~=p or not H.Melee(w) then return end
     if H.Behind(p,v) then d:ScaleDamage(2) end
 end
--- Scope the proof of contact to the real Z-City 0.33 animation event. No
--- second trace, proximity guess or timer that could mistake a later punch.
-function H.BindKick(s)
-    local p=s.p
-    local play=p.PlayCustomAnims
-    if not play then return end
-    s.rawKick=rawget(p:GetTable(),'PlayCustomAnims')
-    s.kickBridge=function(self,anim,auto,speed,look,adjust,callbacks,...)
-        local kick=type(anim)=='string' and (anim:find('^kick_pistol') or anim=='curbstomp_base')
-        local hit=kick and type(callbacks)=='table' and callbacks[.33]
-        if hit and H.Active(self)==s and (s.vanish or (s.kickUntil or 0)>CurTime()) then
-            s.kickUntil=nil
-            H.EndVanish(s)
-            local token=s.serial
-            callbacks[.33]=function(q,...)
-                local current=H.Active(q)
-                if not current or current.serial~=token then return hit(q,...) end
-                current.kicking=true
-                H.contact=current
-                local ok,out=pcall(hit,q,...)
-                local regular,sounds=current.kicking==true,current.kickSounds
-                H.contact=nil
-                current.kicking,current.kickSounds=nil,nil
-                if not ok then error(out,0) end
-                -- HG emits the swing and impact before delivering damage.
-                -- Replay them this same frame for front hits, props and misses.
-                if regular and sounds and IsValid(q) then
-                    for _,a in ipairs(sounds) do q:EmitSound(a.name,a.level,a.pitch,a.volume,a.channel) end
-                end
-                return out
-            end
-        end
-        return play(self,anim,auto,speed,look,adjust,callbacks,...)
-    end
-    p.PlayCustomAnims=s.kickBridge
+
+function H.CancelKick(s)
+    if s.kickBind then timer.Remove(s.kickBind);s.kickBind=nil end
+    local token=s.kickToken
+    local cb=IsValid(s.p) and s.p.CustomAnimCallbacks
+    if cb and token and token.wrapper and cb[.33]==token.wrapper then cb[.33]=token.native end
+    s.kickToken=nil
 end
-function H.UnbindKick(s)
-    if s.kickBridge and IsValid(s.p) and s.p.PlayCustomAnims==s.kickBridge then s.p.PlayCustomAnims=s.rawKick end
-    s.kickBridge,s.rawKick=nil,nil
+
+-- PlayerCanLegAttack runs before HG installs the exact animation table.
+-- Inspect that registration once, on the next server frame. No metatable
+-- override and no guess about when a stamina-scaled kick lands.
+function H.BeginKick(s)
+    H.CancelKick(s)
+    if not s.vanish then return end
+    local p=s.p
+    local previous=p.CustomAnimCallbacks
+    if H.debug then print('[HITMAN] kick armed',s.uid) end
+    local token=setmetatable({},{__mode='v'})
+    s.kickToken=token
+    s.kickBind=H.id..'.Kick.'..s.serial
+    H.EndVanish(s)
+    timer.Create(s.kickBind,0,1,function()
+        if s.kickToken~=token then return end
+        s.kickBind=nil
+        if not IsValid(p) or H.Active(p)~=s or not p:Alive() or IsValid(p.FakeRagdoll) then
+            s.kickToken=nil
+            return
+        end
+        local cb=p.CustomAnimCallbacks
+        local anim=p:GetNWString('hg_CustomAnim','')
+        local hit=cb and cb~=previous and cb[.33]
+        if not hit or not (anim:find('^kick_pistol') or anim=='curbstomp_base') then
+            if H.debug then print('[HITMAN] kick rejected, no new HG contact callback',s.uid,anim) end
+            s.kickToken=nil
+            return
+        end
+        local function contact(q,...)
+            local s=H.Active(q)
+            if not s or s.kickToken~=token or q.CustomAnimCallbacks~=cb
+                or q:GetNWString('hg_CustomAnim','')~=anim or IsValid(q.FakeRagdoll) or not q:Alive() then
+                return hit(q,...)
+            end
+            cb[.33]=hit
+            s.kickToken=nil
+            s.kicking=true
+            local parent=H.contact
+            H.contact=s
+            local ok,out=pcall(hit,q,...)
+            local regular,sounds=s.kicking==true or s.kicking==false,s.kickSounds
+            if H.debug then print('[HITMAN] kick',s.uid,anim,regular and 'ordinary' or 'disarmed',s.kicking) end
+            H.contact=parent
+            s.kicking,s.kickSounds=nil,nil
+            if not ok then error(out,0) end
+            -- HG plays the swing before damage. Return it this same frame
+            -- for props, misses and front hits. VANISH's exit is independent.
+            if regular and sounds and IsValid(q) then
+                for _,a in ipairs(sounds) do q:EmitSound(a.name,a.level,a.pitch,a.volume,a.channel) end
+            end
+            return out
+        end
+        token.wrapper,token.native=contact,hit
+        cb[.33]=contact
+    end)
 end

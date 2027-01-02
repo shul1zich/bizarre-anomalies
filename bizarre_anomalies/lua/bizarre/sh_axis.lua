@@ -2,6 +2,21 @@
 if BZ.Axis and BZ.Axis.Reset then BZ.Axis.Reset() end
 BZ.Axis={owners={},debounce=.12,jumpLock=.18,skin=.25}
 local A=BZ.Axis
+-- Registration and discovery stay available. Movement, animation, view
+-- and weapon work exists only while this realm knows at least one owner.
+local callbacks,attached={},false
+function A.OnWalker(event,key,fn)
+    callbacks[event]={key,fn}
+    if attached then hook.Add(event,key,fn) end
+end
+function A.WalkersChanged()
+    local needed=next(A.owners)~=nil
+    if needed==attached then return end
+    attached=needed
+    for event,item in pairs(callbacks) do
+        if needed then hook.Add(event,item[1],item[2]) else hook.Remove(event,item[1]) end
+    end
+end
 local gravity=GetConVar('sv_gravity')
 function A.Gravity(p)
     local scale=p:GetGravity()
@@ -74,3 +89,4 @@ end
 include('bizarre/axis/sh_geometry.lua')
 include('bizarre/axis/sh_motion.lua')
 include('bizarre/axis/sh_body.lua')
+include('bizarre/axis/sh_weapon.lua')

@@ -49,7 +49,7 @@ local function read() return table.remove(inbox,1) end
 local function write(x) packet[#packet+1]=x end
 net={Receive=function(k,f) readers[k]=f end,Start=function(k,lossy) packet={k,lossy=lossy} end,
     SendToServer=function() sent[#sent+1]=packet end,WriteUInt=write,WriteInt=write,WriteBool=write,WriteVector=write,
-    ReadUInt=read,ReadVector=read,ReadBool=read,ReadString=read}
+    ReadUInt=read,ReadAngle=read,ReadVector=read,ReadBool=read,ReadString=read}
 local function recv(k,...) inbox={...};readers['bz_pd_'..k]() end
 local lp={Alive=yes,IsTyping=no,SetDSP=noop,ConCommand=noop}
 function LocalPlayer() return lp end
@@ -305,9 +305,14 @@ do
     local function start()
         where=Vector(-500,0,42)
         recv('live',200,0,Vector(),384,8,true)
-        check(allocated==6)
+        check(allocated==5)
         recv('live',200,4);animate(.89);ack(200,4)
-        recv('live',200,1);animate(.1)
+        local parked={EntIndex=function() return 72 end}
+        lp.gettingup,lp.prevragdoll_index,lp.OldRagdoll,follow=clock,72,parked,parked
+        lp.fakeangles,realangle,realanglelerp=Angle(88,30,172),Angle(88,30,172),Angle(88,30,172)
+        recv('live',200,1,71,72);animate(.1)
+        check(not follow and not lp.gettingup and not lp.OldRagdoll and not lp.prevragdoll_index)
+        check(realangle.r==0 and realanglelerp.y==180 and lp.fakeangles.p==R.pitch)
         check(alpha==255 and spots==0 and move(false).y==180)
         where=Vector(55,0,64)
         animate(.01);animate(.13)
@@ -317,6 +322,10 @@ do
         check(alpha>15 and alpha<40 and pitch>1 and pitch<16)
         animate(1.9);check(alpha==0 and move(false).p==0 and motes>0)
         ack(200,1)
+        local before=#sent
+        step(6)
+        run('PostRenderVGUI')
+        check(alpha==0 and #sent==before,'a skipped opaque pass cannot close awake eyes')
         check(not D.Trial.locked or hooks.PlayerBindPress[bound](lp,'fake',true)==true)
         check(hooks.PlayerBindPress[bound](lp,'+voicerecord',true)=='world')
     end
@@ -332,6 +341,43 @@ do
     local right,otherGrip=slide(R.pass,-1,1.25)
     local pickup,otherContact=slide(R.pass,1,R.setDown)
     check(pickup:DistToSqr(right)<.00001 and math.abs(otherGrip.y-otherContact.y)<.00001 and right.x==-left.x)
+    -- MR-96 hand frame versus the offset mesh pivot on the wood.
+    do
+        local native=LocalToWorld
+        local function transform(v,a,o,b)
+            local yaw,roll=math.rad(b.y),math.rad(b.r)
+            local y,z=v.y*math.cos(roll)-v.z*math.sin(roll),v.z*math.cos(roll)+v.y*math.sin(roll)
+            local h=Angle(0,b.y+a.y,b.r+a.r)
+            function h:RotateAroundAxis(_,r) self.r=self.r+r end
+            return o+Vector(v.x*math.cos(yaw)-y*math.sin(yaw),v.x*math.sin(yaw)+y*math.cos(yaw),z),h
+        end
+        LocalToWorld=transform
+        gun.WorldPos,gun.FakePos=Vector(-1,-.6,0),Vector(-8,2.82,5.4)
+        weapons={GetStored=function() return {PosAngChanges=function(_,_,at,facing) return at,facing end} end}
+        LerpVector=function(k,v,w) return v+(w-v)*k end
+        LerpAngle=function(k,v,w) return Angle(0,v.y+(w.y-v.y)*k,v.r+(w.r-v.r)*k) end
+        local angle=Angle
+        function Angle(...)
+            local a=angle(...)
+            function a:RotateAroundAxis(_,r) self.r=self.r+r end
+            return a
+        end
+        for sign=-1,1,2 do
+            local wood=slide(R.table,sign,R.duration[R.table])
+            local actor={EyeAngles=function() return Angle(0,sign==-1 and 0 or 180,0) end,
+                GetPos=function() return Vector(sign*R.distance,0,0) end}
+            for _,which in ipairs({R.take,R.pass}) do
+                state=which;t0=CurTime()-(which==R.take and 0 or R.setDown)
+                local hand,grip=gun:PosAngChanges(actor,Vector(),angle_zero)
+                local pivot,rot=transform(gun.WorldPos,angle_zero,hand,grip)
+                rot.r=rot.r+180
+                local at=transform(gun.FakePos,gun.FakeAng,pivot,rot)
+                check(at:DistToSqr(wood)<.00001,'MR-96 mesh jumped at handoff')
+            end
+        end
+        LocalToWorld,Angle=native,angle
+        gun.FakePos=Vector()
+    end
     local spinning=slide(R.spin,1,.5)
     check(bone[94].p<0 and spinning.x==0)
     turn(1,R.table,8);turn(2,R.take,8);turn(3,R.ready,8)
@@ -371,9 +417,14 @@ do
     turn(13,R.live,8);turn(3,R.ready,7)
     check(played==plays and patches==3)
     recv('live',200,2);animate(.87);ack(200,2)
-    recv('live',200,3)
+    local resets=0
+    function lp:SetEyeAngles(v) resets=resets+1;self.eye=v end
+    check(move(false)==nil,'input released before returning')
+    recv('live',200,3,true,Angle(-22,91,170))
+    check(resets==1 and lp.eye.r==0 and lp.eye.y==91 and realangle.p==-22 and realanglelerp.y==91)
+    check(lp.fakeangles.r==0)
     where=Vector(1000,0,0)
-    animate(.3);step(1.1);clean()
+    animate(.3);step(1.1);clean();check(resets==1)
     start()
     turn(1,R.ready,7);open()
     run('ShutDown')

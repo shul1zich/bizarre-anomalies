@@ -223,7 +223,7 @@ local function tick()
             if reason then
                 A.Suppress(p,reason)
             elseif frozen then
-                if not s.paused then s.paused=CurTime(); A.Record(s,'paused'); A.Sync(s) end
+                if not s.paused then A.RestoreGrip(s);s.paused=CurTime(); A.Record(s,'paused'); A.Sync(s) end
             else
                 if s.paused then
                     if s.turn then
@@ -245,6 +245,7 @@ function A.Apply(p)
     local s=A.New(p)
     serial=serial+1; s.grant=serial
     A.owners[p]=s
+    A.WalkersChanged()
     A.Record(s,'granted')
     BZ.SetAnomalyActive(p,'off_axis',true)
     s.birth=true; A.Sync(s); s.birth=nil
@@ -262,6 +263,7 @@ function A.Remove(p,reason)
     if not s then return false end
     A.Record(s,type(reason)=='string' and reason or 'removed',true)
     clear(s); s.removed=true; A.owners[p]=nil
+    A.WalkersChanged()
     BZ.SetAnomalyActive(p,'off_axis',false)
     A.Sync(s)
     if not next(A.owners) then hook.Remove('Tick',id) end

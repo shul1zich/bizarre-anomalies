@@ -23,7 +23,46 @@ local function stand(s,center)
         end
     end
 end
+-- sv_control uses just these two factors for the costs of gripping
+-- and pulling with a ragdoll hand. Zero is truthy in GLua. Never refund
+-- or reset the shared stamina accumulator (pain, attacks, etc.).
+local function releaseHand(r,s,key)
+    local hold=s[key]
+    if not hold then return end
+    if hold.free and IsValid(r) and r[key]==0 then r[key]=hold.cost end
+    s[key]=nil
+end
+local left,right='staminaLeftModifyer','staminaRightModifyer'
+local function restoreGrip(s)
+    releaseHand(s.rag,s,left)
+    releaseHand(s.rag,s,right)
+end
+A.RestoreGrip=restoreGrip
+local function hand(s,r,key,weld)
+    local old=s[key]
+    if not IsValid(weld) then releaseHand(r,s,key);return end
+    if old and old.weld==weld then return end
+    releaseHand(r,s,key)
+    -- Classify only on a fresh grip. Carrying a prop, holding someone
+    -- or choking them must still cost stamina, even on a ceiling.
+    local e=weld.Ent2
+    local free=not IsValid(weld.choking) and (e==game.GetWorld() or A.Stable({Hit=true,Entity=e}))
+    s[key]={weld=weld,cost=r[key],free=free}
+    if free then r[key]=0 end
+end
+local function crawl(s,p,r)
+    local o=p.organism
+    if s.up.z>.5 or s.paused or not o or o.otrub or o.needotrub or o.canmove==false
+        or not (p:KeyDown(IN_FORWARD) or p:KeyDown(IN_BACK) or p:KeyDown(IN_SPEED) or p:KeyDown(IN_WALK)) then
+        restoreGrip(s)
+        return
+    end
+    hand(s,r,left,r.ConsLH)
+    hand(s,r,right,r.ConsRH)
+end
 local function track(s,rag)
+    restoreGrip(s)
+    A.ReleaseGun(s)
     s.rag=rag; tracked[s.p]=s
     if not bridge and hg and hg.GetUpPos then
         original=hg.GetUpPos
@@ -39,13 +78,14 @@ local function track(s,rag)
     end
 end
 function A.Untrack(s)
+    restoreGrip(s)
     tracked[s.p]=nil; s.rag=nil
     if not next(tracked) and bridge then
         if hg and hg.GetUpPos==bridge then hg.GetUpPos=original end
         bridge=nil; original=nil
     end
 end
-hook.Add('Ragdoll_Create',id,function(p,rag)
+A.OnWalker('Ragdoll_Create',id,function(p,rag)
     local s=A.owners[p]
     if not s or not s.active or not IsValid(rag) or p:InVehicle() then return end
     -- hg.Ragdoll_Create translated every part by world up * 36 relative
@@ -83,7 +123,7 @@ hook.Add('Ragdoll_Create',id,function(p,rag)
         end
     end
 end)
-hook.Add('Fake',id,function(p,rag)
+A.OnWalker('Fake',id,function(p,rag)
     local s=A.owners[p]
     if not s or s.exiting or not s.active or not IsValid(rag) then return end
     if s.turn and s.turn.free then A.Suppress(p,'ragdoll during release'); return end
@@ -92,7 +132,7 @@ hook.Add('Fake',id,function(p,rag)
     A.Record(s,'Fake')
     A.Sync(s)
 end)
-hook.Add('Fake Up',id,function(p)
+A.OnWalker('Fake Up',id,function(p)
     local s=tracked[p]
     if not s then return end
     A.Untrack(s)
@@ -113,7 +153,8 @@ function A.RagTick(s)
         A.Record(s,'ragdoll recovered')
         A.Sync(s)
     end
-    if not p:Alive() or BZ.Mandom.IsProtected(rag) then return end
+    if not p:Alive() or BZ.Mandom.IsProtected(rag) then restoreGrip(s);return end
+    crawl(s,p,rag)
     -- ApplyForceCenter is an impulse. Cancel only this skeleton's gravity,
     -- not constraints, grab forces, bleeding, or gravity on dropped objects.
     local dv=(-s.up*A.Gravity(p)-physenv.GetGravity())*engine.TickInterval()

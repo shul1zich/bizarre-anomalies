@@ -55,7 +55,7 @@ local function read() return table.remove(inbox,1) end
 local packet
 local function write(v) packet[#packet+1]=v end
 net={Receive=function(k,f) readers[k]=f end,Start=function(k) packet={k} end,Send=function(p) packet.to=p;packets[#packets+1]=packet end,
-    WriteEntity=write,WriteTable=write,SendPVS=noop,Broadcast=noop,WriteUInt=write,WriteBool=write,WriteVector=write,WriteString=write,ReadUInt=read,ReadInt=read,ReadBool=read,ReadVector=read}
+    WriteEntity=write,WriteAngle=write,WriteTable=write,SendPVS=noop,Broadcast=noop,WriteUInt=write,WriteBool=write,WriteVector=write,WriteString=write,ReadUInt=read,ReadInt=read,ReadBool=read,ReadVector=read}
 local function recv(k,p,...) inbox={...};readers['bz_pd_'..k](0,p) end
 local function voice() return false,true end
 hook.Add('PlayerCanHearPlayersVoice','RealisticVoice',voice)
@@ -693,6 +693,9 @@ do
     SWEP={Primary={}}
     dofile('lua/weapons/weapon_bz_gamble/shared.lua')
     local model=SWEP
+    -- Native HG Camera + CoreStep multiply idle displacement by inverse mass.
+    local inertia=(1/model.weight)*(model.NumBullet or 3)/3
+    check(inertia>0 and math.sin(0)*inertia==0 and 0*inertia==0,'non-finite MR-96 pose')
     function ents.Create(k)
         if k~=R.weapon then return create(k) end
         instances=instances+1
@@ -706,7 +709,9 @@ do
     local unload
     if z then
         local f=assert(io.open(z..'/lua/weapons/weapon_revolver2.lua'))
-        local body=assert(f:read('*a'):match('(function SWEP:ShiftDrum.-)\nfunction SWEP:Step'))
+        local mr=f:read('*a')
+        check(tonumber(mr:match('SWEP%.weight%s*=%s*([%d%.]+)'))==model.weight,'use native MR-96 inertia')
+        local body=assert(mr:match('(function SWEP:ShiftDrum.-)\nfunction SWEP:Step'))
         f:close()
         assert(load(body,'MR96','t',setmetatable({SWEP=native},{__index=_G})))()
         f=assert(io.open(z..'/lua/weapons/homigrad_base/sh_options.lua'))
@@ -794,6 +799,10 @@ do
         check(D.Apply(a) and D.Owns(a,grant) and a:GetWeapon(D.class)==grant)
         OverrideSpawn=true;hook.Run('PlayerSpawn',a);OverrideSpawn=nil
         check(D.Owns(a,grant))
+        local log,history=D.Log,{}
+        D.debug=true
+        D.Log=function(session,line) history[#history+1]=session.id..' '..line end
+        a:SetEyeAngles(Angle(-21,121,147))
         local room,game,gun=ready()
         check(not D.Apply(a) and not D.Apply(b))
         check(D.Remove(b) and not b:GetNWBool(flag) and room.phase=='fight')
@@ -801,6 +810,13 @@ do
         check(D.Remove(a) and not IsValid(grant) and not a:GetNWBool(flag))
         check(room.phase=='returning' and room.reason=='admin')
         clear()
+        D.Log=log;D.debug=false
+        local report=table.concat(history,'\n')
+        for _,marker in ipairs({'initiator uid=','target uid=','real[','temp[','temp eyes uid=',
+            'camera ACK','both awake','roulette=take','end reason=admin','release to HG'}) do
+            check(report:find(marker,1,true),'missing diagnostic '..marker)
+        end
+        check(a.aim.r==0 and a.aim.y==121 and a.aim.p==-21,'saved view restored without rag roll')
         check(not IsValid(gun) and a.weapon==old and old:Clip1()==3 and not a:HasWeapon(D.class))
         check(D.Apply(a))
         a:GetWeapon(D.class):Remove()
@@ -862,6 +878,8 @@ do
     check(g.state==R.pass and w:Clip1()==1)
     confirm(s,17)
     check(g.state==R.ready and g.owner==2 and not g.used and g.holder.p==b and b.weapon==w)
+    advance(80)
+    check(s.phase=='fight' and g.state==R.ready and w.nwpdSide==1,'receiver pose, no camera lease')
     check(w.owner==b and not a:HasWeapon(R.weapon) and g.cylinder.Drum[1]==1 and not w.nwdrum)
     recv('play',a,s.id,seq,R.shot)
     victim=a
@@ -1383,7 +1401,9 @@ do
     collectgarbage('collect');collectgarbage('collect')
     check(next(dropped)==nil,'a closed duel retained its member or session')
 end
-x,y,s=enter(a,b);advance(52);clear();check(D.last:find('camera',1,true),'heartbeat timeout')
+x,y,s=enter(a,b);advance(125)
+check(s.phase=='fight' and x.real.otrub and y.real.otrub and not a.organism.otrub,'parked bodies, no render heartbeat')
+D.End(s,'admin');clear()
 x,y,s=enter(a,b);s.panels[1]:SetPos(vector_origin);clear();check(D.last:find('panel_',1,true))
 x,y,s=enter(a,b);hg.organism.list[a]=nil;clear();check(D.last:find('organism_changed',1,true))
 x,y,s=enter(a,b);s.panels[2]:Remove();clear();check(D.last:find('panel_',1,true))

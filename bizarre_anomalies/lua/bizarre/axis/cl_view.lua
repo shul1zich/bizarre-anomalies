@@ -31,7 +31,7 @@ local function localState()
     if s and p:Alive() and not IsValid(p.FakeRagdollOld) and not IsValid(p.OldRagdoll)
         and GetViewEntity()==p then return s end
 end
-hook.Add('HG.InputMouseApply',id,function(input)
+A.OnWalker('HG.InputMouseApply',id,function(input)
     local s=localState()
     if not s or input.override_angle then return end
     input.angle=aim(s,input.angle,input.x,input.y)
@@ -39,7 +39,7 @@ hook.Add('HG.InputMouseApply',id,function(input)
 end)
 -- Z-City writes roll for leaning after some input hooks. Also follow the
 -- turn during commands with no mouse movement.
-hook.Add('CreateMove',id,function(cmd)
+A.OnWalker('CreateMove',id,function(cmd)
     local s=localState()
     if s then cmd:SetViewAngles(aim(s,cmd:GetViewAngles(),0,0)) end
 end)
@@ -77,5 +77,5 @@ local function camera(p,view)
     local residual=math.AngleDifference(a.r,roll)
     a.r=roll+residual*(1-A.Smooth((math.abs(residual)-12)/16))
 end
-hook.Add('PostHGCalcView',id,camera)
-hook.Add('PostPostHGCalcView',id,camera)
+A.OnWalker('PostHGCalcView',id,camera)
+A.OnWalker('PostPostHGCalcView',id,camera)

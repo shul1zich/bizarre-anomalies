@@ -30,6 +30,7 @@ local function drop(p)
     if not s then return end
     A.Restore(s)
     A.owners[p]=nil
+    A.WalkersChanged()
     A.ClearFX(p)
     if p==LocalPlayer() then
         hook.Remove('Think',id)
@@ -119,8 +120,8 @@ net.Receive('bz_axis_state',function()
     local p=net.ReadEntity()
     if not IsValid(p) or not p:IsPlayer() then return end
     if not net.ReadBool() then drop(p); return end
-    local s=A.owners[p] or A.New(p)
-    A.owners[p]=s
+    local s=A.owners[p]
+    if not s then s=A.New(p); A.owners[p]=s; A.WalkersChanged() end
     local previous=s.turn
     local active,paused,duck=net.ReadBool(),net.ReadBool(),net.ReadBool()
     local up=vec()

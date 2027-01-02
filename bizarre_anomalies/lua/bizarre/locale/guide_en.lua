@@ -2,7 +2,7 @@
 return {
     ['guide.hitman']="You move fast and make no noise until somebody spots you. Being watched hurts. Get around a corner before a staring contest gets you killed.",
     ['guide.hitmanTip']="No guns, explosives or armor. Bring a knife. Failing that, you’ve still got your fists.",
-    ['guide.hitmanKey1']="Equip VANISH and disappear for 15s. Click again to come back early. The 35s cooldown starts when you reappear.",
+    ['guide.hitmanKey1']="Equip VANISH to disappear for 15s. Clicking again won’t cancel it. The 35s cooldown starts when you reappear.",
     ['guide.hitmanKey2']="Walk slowly. While invisible, every other pace makes noise, even a crouch sprint.",
     ['guide.hitmanNote1']="At zero exposure, walk 35% faster, sprint 65% faster and spend a quarter of the stamina. You can sprint while crouched. Melee weapons deal double damage from behind.",
     ['guide.hitmanNote2']="The eye opens when people watch you. A gun trained on you makes it worse. Break sight for half a second to start recovering. Passing out won’t make them look away.",

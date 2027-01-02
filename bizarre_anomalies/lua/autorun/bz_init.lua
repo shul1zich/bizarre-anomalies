@@ -33,6 +33,7 @@ if SERVER then
     AddCSLuaFile('bizarre/axis/sh_geometry.lua')
     AddCSLuaFile('bizarre/axis/sh_motion.lua')
     AddCSLuaFile('bizarre/axis/sh_body.lua')
+    AddCSLuaFile('bizarre/axis/sh_weapon.lua')
     AddCSLuaFile('bizarre/cl_axis.lua')
     AddCSLuaFile('bizarre/axis/cl_view.lua')
     AddCSLuaFile('bizarre/axis/cl_effects.lua')
