@@ -270,7 +270,7 @@ local function worker(s,job)
 end
 
 function D.BeginSearch(s,anchor,size)
-    if not s.test then anchor,size=D.anchor,D.anchorSize or D.Trial and D.Trial.size end
+    if not s.test then anchor,size=D.anchor,D.anchorSize or s.trial and s.trial.size end
     s.stage='search'
     D.Log(s,'search anchor='..tostring(anchor or 'auto')..' size='..tostring(size or 'adaptive'))
     local job={total=0,stats={},anchor=anchor,fixed=size,here=s.here,skies=ents.FindByClass('sky_camera'),landmarks={}}
@@ -389,7 +389,7 @@ function D.VerifyRoom(s)
         D.Log(s,names[i]..' expected='..e:EntIndex()..' '..traceText(tr),bad)
         if bad then return false,'pd.panel' end
     end
-    local spacing=not s.test and D.Trial and D.Trial.spacing or D.spacing
+    local spacing=not s.test and s.trial and s.trial.spacing or D.spacing
     local offset=math.min(spacing/2,size/2-64)
     for i,m in ipairs(s.pair) do
         m.spawn=center+Vector(i==1 and -offset or offset,0,4)

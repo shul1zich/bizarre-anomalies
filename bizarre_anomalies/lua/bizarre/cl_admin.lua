@@ -24,6 +24,7 @@ local function flag(us,x,y,s)
         surface.SetDrawColor(202,48,54); rect(0,8,18,4)
     end
 end
+BZ.DrawLanguageFlag=flag
 function BZ.LanguagePicker(parent,x,y,scale,font)
     local s=scale or 1
     font=font or 'DermaDefaultBold'

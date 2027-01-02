@@ -93,14 +93,18 @@ function B.Check(m)
     if not g or not IsValid(m.hands) or IsValid(p.FakeRagdoll) then return 'actor_lost' end
     if not IsValid(g.gun) or g.holder and g.gun:GetOwner()~=g.holder.p
         or not g.holder and IsValid(g.gun:GetOwner()) then return 'revolver_lost' end
+    return B.CheckSeat(m,g.gun,g.holder==m)
+end
+function B.CheckSeat(m,gun,armed)
+    local p=m.p
     if m.extra then
         for w in pairs(m.extra) do
-            if IsValid(w) and w:GetOwner()==p and w~=g.gun and w~=m.hands then w:Remove() end
+            if IsValid(w) and w:GetOwner()==p and w~=gun and w~=m.hands then w:Remove() end
         end
         m.extra=nil
     end
     if p:GetMoveType()~=MOVETYPE_NONE then p:SetMoveType(MOVETYPE_NONE) end
-    local wanted=g.holder==m and g.gun or m.hands
+    local wanted=armed and gun or m.hands
     if p:GetActiveWeapon()~=wanted then p:SelectWeapon(wanted:GetClass()) end
 end
 function B.Command(m,cmd)

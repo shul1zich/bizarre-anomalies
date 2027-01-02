@@ -131,6 +131,7 @@ function C.Challenge(w)
     -- the selected player, equipped weapon, occlusion and distance.
     net.Start('bz_pd_challenge')
     net.WriteUInt(IsValid(q) and q:UserID() or 0,32)
+    net.WriteBool(cookie.GetString('bz_dimension_game','roulette')=='wordwar')
     net.SendToServer()
 end
 
@@ -164,28 +165,34 @@ function C.Choose(w)
     p.owner=w
     p:MakePopup()
     local started=RealTime()
-    -- Store a stable key, never a translated label or a disabled index.
+    -- The client preference selects only the next request. Both seats receive the authoritative mode.
     local selected=cookie.GetString('bz_dimension_game','roulette')
-    if selected~='roulette' then selected='roulette' end
-    local function choose()
-        cookie.Set('bz_dimension_game','roulette')
-        p.leaving=RealTime()
-    end
+    if selected~='wordwar' then selected='roulette' end
     local games={}
     for i=1,2 do
+        local roulette=i==1
+        local mode=roulette and 'roulette' or 'wordwar'
         games[i]=button(p,function(self,width,h)
-            local roulette=i==1
-            local c=roulette and brass or ash
+            local current=selected==mode
+            local c=(current or self.hot>.18) and brass or ash
             local z=scale
             local hot=ease(self.hot)
             local top=(5-hot*5)*z
-            local current=roulette and selected=='roulette'
-            felt(0,top,width,h-top,c,current and .62+.38*hot or 0)
-            shade(2,top+2,width-4,h-top-4,Color(109,28,40),roulette and 85+80*hot or 8)
+            felt(0,top,width,h-top,c,current and .62+.38*hot or hot*.57)
+            shade(2,top+2,width-4,h-top-4,Color(109,28,40),(current and 85 or 35)+80*hot)
+            if not roulette then
+                BZ.DrawLanguageFlag(false,width-72*z,top+12*z,z)
+                text('RUS',small,width-28*z,top+18*z,paper)
+            end
             C.Icon(i+5,width/2,top+h*.31,z*(70+5*hot),c)
-            text(roulette and 'RUSSIAN ROULETTE' or 'WORD WAR',title,width/2,h*.64,roulette and paper or ash,width-12)
-            text(BZ.L(roulette and 'pd.selected' or 'pd.soon'),small,width/2,h*.83,c,width-12)
-        end,i==1 and choose or nil)
+            text(roulette and 'RUSSIAN ROULETTE' or 'WORD WAR',title,width/2,h*.64,paper,width-12)
+            if current then text(BZ.L('pd.selected'),small,width/2,h*.83,c,width-12) end
+        end,function()
+            if p.leaving then return end
+            selected=mode
+            cookie.Set('bz_dimension_game',mode)
+            p.leaving=RealTime()
+        end)
     end
     p.Paint=function(_,width,h)
         box(0,0,width,h,Color(6,5,7,93))
@@ -197,7 +204,8 @@ function C.Choose(w)
         for _,sign in ipairs({-1,1}) do
             rhombus(cx+sign*z*113,cy-112*z,5*z,brass)
         end
-        text(BZ.L('pd.choose'),small,cx,cy+117*z,ash)
+        local warn=games[2]:IsHovered()
+        text(BZ.L(warn and 'ww.language' or 'pd.choose'),small,cx,cy+117*z,warn and brass or ash,514*z)
     end
     p.Think=function(self)
         local lp=LocalPlayer()
@@ -261,7 +269,7 @@ local function chooser(s)
         local c=suit[s.choice]
         box(0,0,w,37*z,Color(16,12,14,227))
         box(0,35*z,w*math.Clamp(remain/D.bidSeconds,0,1),2*z,c)
-        text(BZ.L('pd.risk'),label,w*.48,17*z,paper,w-96*z)
+        text(BZ.L(s.wordwar and 'ww.risk' or 'pd.risk'),label,w*.48,17*z,paper,w-96*z)
         text(string.format('%02d',math.ceil(remain)),title,w-28*z,17*z,c)
     end
     p.Think=function(self)
@@ -301,7 +309,7 @@ local function reveal(s)
         C.Icon(k,x+44*z,y+h*.5,48*z,c)
         local center=x+w*.58
         local info=BZ.L(mine and 'pd.you' or 'pd.other')
-        if s.first==i then info=info..'   /   '..BZ.L(s.tie and 'pd.first' or 'pd.edge') end
+        if s.first==i then info=info..'   /   '..BZ.L(s.tie and 'pd.first' or s.wordwar and 'ww.edge' or 'pd.edge') end
         text(info,small,center,y+h*.30,c,w-94*z)
         text(names[k],title,center,y+h*.67,paper)
     end

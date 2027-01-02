@@ -10,8 +10,8 @@ function D.Barrier(e,d)
     local a=d:GetAttacker()
     local source=room(a) or room(d:GetInflictor())
     if not source and not target then return end
-    if target and D.Trial.AllowDamage then
-        if target==source and target.phase=='fight' and D.Trial.AllowDamage(target,e,d) then return nil,true end
+    if target and target.trial and target.trial.AllowDamage then
+        if target==source and target.phase=='fight' and target.trial.AllowDamage(target,e,d) then return nil,true end
         d:SetDamage(0);d:SetDamageForce(vector_origin)
         return true
     end
@@ -86,7 +86,7 @@ local function equip(w,p)
 end
 local function switch(p,_,w)
     local m=D.actors[p]
-    if m and valid(w) and not D.Trial.CanSelect(m,w) then return true end
+    if m and valid(w) and not m.session.trial.CanSelect(m,w) then return true end
 end
 local function rag(p,r)
     local m=D.actors[p]
@@ -150,7 +150,7 @@ function D.BindBoundary(add)
     add('CanPlayerSuicide',function(p) if D.actors[p] then return false end end)
     add('PlayerCanLegAttack',function(p)
         local m=D.actors[p]
-        if m and (D.Trial.locked or m.session.phase~='fight') then return false end
+        if m and (m.session.trial.locked or m.session.phase~='fight') then return false end
     end)
 end
 function D.FreeBoundary()

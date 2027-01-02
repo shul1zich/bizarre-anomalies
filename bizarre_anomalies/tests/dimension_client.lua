@@ -303,19 +303,20 @@ do
         p:PaintOver(ScrW(),ScrH())
         return hg.radialOptions
     end
-    local function start()
+    local function start(wordwar,first)
         where=Vector(-500,0,42)
-        recv('live',200,0,Vector(),384,8,true)
+        recv('live',200,0,Vector(),384,8,not first,wordwar)
         check(allocated==5)
         recv('live',200,4);animate(.89);ack(200,4)
         local parked={EntIndex=function() return 72 end}
         lp.gettingup,lp.prevragdoll_index,lp.OldRagdoll,follow=clock,72,parked,parked
         lp.fakeangles,realangle,realanglelerp=Angle(88,30,172),Angle(88,30,172),Angle(88,30,172)
-        recv('live',200,1,71,72);animate(.1)
+        local yaw=first and 0 or 180
+        recv('live',200,1,first and 72 or 71,first and 71 or 72);animate(.1)
         check(not follow and not lp.gettingup and not lp.OldRagdoll and not lp.prevragdoll_index)
-        check(realangle.r==0 and realanglelerp.y==180 and lp.fakeangles.p==R.pitch)
-        check(alpha==255 and spots==0 and move(false).y==180)
-        where=Vector(55,0,64)
+        check(realangle.r==0 and realanglelerp.y==yaw and lp.fakeangles.p==R.pitch)
+        check(alpha==255 and spots==0 and move(false).y==yaw)
+        where=Vector(first and -55 or 55,0,64)
         animate(.01);animate(.13)
         check(spots==1 and patches==2 and move(false).p==R.pitch)
         animate(1.7)
@@ -333,7 +334,7 @@ do
     local function clean()
         check(allocated==0 and patches==0 and spots==0 and not D.view and not IsValid(MENUPANELHUYHUY))
         check(hooks.PlayerBindPress[bound]==oldScene and not hooks.Think[id] and not hooks.CreateMove[id])
-        check(not hooks.HUDPaint[id] and not hooks.PostDrawTranslucentRenderables[inside])
+        check(not (hooks.HUDPaint or {})[id] and not hooks.PostDrawTranslucentRenderables[inside])
     end
     start()
     local left,grip=slide(R.table,-1,.56)
@@ -442,6 +443,31 @@ do
     check(#open()==2)
     run('ShutDown')
     clean()
+    dofile('lua/bizarre/dimension/cl_word_board.lua')
+    local seat
+    D.WordUI={Enter=function(s) seat=s end,Close=function() seat.words=nil end,Exit=function() seat=nil end,Bind=no,Tick=noop}
+    local slabs=0
+    cam.Start3D2D=function(o,a,z) check(z>0 and o.z>37 and o.z<51);stack=stack+1;slabs=slabs+1 end
+    cam.End3D2D=function() stack=stack-1 end
+    surface.CreateFont=noop
+    for _,yaw in ipairs({0,180}) do
+        start(true,yaw==0)
+        check(seat and seat.wordwar and seat.board and slabs>0 and not hooks.HUDPaint[id])
+        check(seat.board.angle.y==yaw-90)
+        seat.words={label='РА',mine=yaw==0,untilTime=clock+15,changed=clock}
+        local at=slabs
+        animate(.1);animate(.1);animate(.3)
+        check(slabs==at+6)
+        seat.words.paused=true;seat.words.changed=clock
+        animate(.25)
+        check(slabs==at+7 and D.WordBoard.Light(seat,clock)<.7)
+        animate(.5);check(D.WordBoard.Light(seat,clock)==1)
+        recv('live',200,2);animate(.87);ack(200,2)
+        recv('live',200,3,true,Angle(5,12,0))
+        where=Vector(1000,0,0)
+        animate(.3);step(1.1);clean()
+        check(not seat and lp.eye.y==12 and not D.view)
+    end
 end
 local built=0
 ENT={DrawShadow=noop,NetworkVar=noop,NetworkVarNotify=function(e,k,f) e.changed=f end,GetPanelHalf=function() return Vector() end}

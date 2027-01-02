@@ -18,7 +18,9 @@ end)
 command('force',function(admin,args)
     local a,b=user(args[1]),user(args[2])
     if not IsValid(a) or not IsValid(b) then BZ.Console(admin,'pd.user');return end
-    local ok,reason=D.Start(a,b,true,admin)
+    local mode=string.lower(args[3] or 'roulette')
+    if mode~='roulette' and mode~='wordwar' then BZ.Console(admin,'ww.usage');return end
+    local ok,reason=D.Start(a,b,true,admin,mode=='wordwar')
     BZ.Console(admin,ok and 'pd.prepare' or reason)
 end)
 command('end',function(admin,args)
@@ -75,7 +77,7 @@ command('status',function(admin)
         report(admin,(' players before=%d during=%s now=%d temporary=%d created=%d'):format(
             s.before,tostring(s.during or '-'),player.GetCount(),n,s.created))
         if s.search then report(admin,' '..D.SearchReport(s.search)) end
-        local state=D.Trial.Status and D.Trial.Status(s)
+        local state=s.trial.Status and s.trial.Status(s)
         if state then report(admin,' '..state) end
         for _,m in ipairs(s.pair) do
             local p,r=m.p,m.rag

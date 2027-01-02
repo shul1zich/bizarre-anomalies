@@ -24,3 +24,7 @@ function R.ClampView(angle,yaw,opening)
     angle.r=0
     return angle
 end
+
+-- One ordered pair of endpoints for WORD WAR. Only accepted words are public.
+D.WW={start=0,accepted=1,extended=2,skipped=3,blackout=4,resume=5,timeout=6,
+    answer=0,extend=1,skip=2,intermission=2.6,extra=12}

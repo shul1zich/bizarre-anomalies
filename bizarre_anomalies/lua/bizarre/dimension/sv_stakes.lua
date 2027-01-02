@@ -47,7 +47,7 @@ function W.Advance(s,t)
     elseif s.phase=='reveal' then
         w.untilTime=nil
         s.phase,s.stage='fight','fight'
-        D.Trial.Begin(s,w.first,w.advantage)
+        s.trial.Begin(s,w.first,w.advantage)
     end
 end
 
@@ -61,7 +61,7 @@ end
 function W.Settle(s)
     local w=s.stakes
     s.stakes=nil
-    if not w or not w.loser or s.reason~='temporary_death' or s.failedReturn then return end
+    if not w or not w.loser or (s.reason~='temporary_death' and s.reason~='word_timeout') or s.failedReturn then return end
     local m=w.loser
     local p=m.p
     if not IsValid(p) or not p:Alive() or p.organism~=m.real or not m.real.alive or p.BZPocketLink then return end

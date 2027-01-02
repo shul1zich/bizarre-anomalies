@@ -79,6 +79,7 @@ local function openWheel()
 end
 local function controls(p,key,pressed)
     if not s or not D.view then return end
+    if s.wordwar and D.WordUI.Bind(key) then return true end
     if key=='+menu' then
         if pressed then openWheel()
         elseif IsValid(s.wheel) and s.wheel==MENUPANELHUYHUY and hg.PressRadialMenu then
@@ -155,6 +156,7 @@ local function sounds(cue)
 end
 local function tick()
     if not s or s.stage~=1 then return end
+    if s.wordwar then D.WordUI.Tick() end
     if s.open and not s.soundOn then
         s.soundOn=true
         local hum=patch('hum',stock('ambient/machines/fluorescent_hum_1.wav','ambient/machines/transformer_loop.wav'),0,88)
@@ -194,7 +196,7 @@ local function hud()
 end
 net.Receive('bz_pd_turn',function()
     local id,seq=net.ReadUInt(32),net.ReadUInt(32)
-    if not s or s.id~=id or s.stage~=1 or seq<=(s.seq or 0) then return end
+    if not s or s.wordwar or s.id~=id or s.stage~=1 or seq<=(s.seq or 0) then return end
     closeWheel()
     s.seq,s.cue,s.owner=seq,net.ReadUInt(4),net.ReadUInt(32)
     s.used,s.inward,s.cueTime=net.ReadBool(),net.ReadBool(),net.ReadFloat()
@@ -206,6 +208,7 @@ end)
 function G.Enter(room)
     s=room
     s.held=true
+    if s.wordwar then D.WordUI.Enter(s) end
     if IsValid(MENUPANELHUYHUY) then MENUPANELHUYHUY:Remove() end
     -- Use HG's real radial wheel. Its default builder repopulates
     -- inventory and unload actions every 250ms unless given explicit options.
@@ -218,11 +221,12 @@ function G.Enter(room)
     end
     hook.Add('PlayerBindPress',native,bind)
     hook.Add('CreateMove',ID,move)
-    hook.Add('HUDPaint',ID,hud)
+    if not s.wordwar then hook.Add('HUDPaint',ID,hud) end
     hook.Add('Think',ID,tick)
 end
 function G.Close()
     if not s then return end
+    if s.wordwar then D.WordUI.Close() end
     stopScrape()
     closeWheel()
     for _,field in ipairs({'hum','breath'}) do
@@ -231,6 +235,7 @@ function G.Close()
 end
 function G.Exit()
     if not s then return end
+    if s.wordwar then D.WordUI.Exit() end
     closeWheel()
     for _,field in ipairs({'hum','breath','ring','scrape'}) do if s[field] then s[field]:Stop() end end
     if s.flash then

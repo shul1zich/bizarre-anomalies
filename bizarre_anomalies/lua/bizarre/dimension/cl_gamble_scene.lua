@@ -142,6 +142,7 @@ function C.Build(s,q,mat)
     local t={{},{},{},{},{}}
     shell(s,q,t)
     furniture(s,q,t)
+    if s.wordwar then D.WordBoard.Build(s,q,t) end
     pendant(s,t)
     for i,list in ipairs(t) do
         local m=Mesh()
@@ -166,6 +167,7 @@ function C.Draw(s)
     cam.PushModelMatrix(s.scene.matrix)
     s.meshes[5]:Draw()
     cam.PopModelMatrix()
+    if s.wordwar then D.WordBoard.Draw(s) end
 end
 function C.Light(s)
     local a,t=s.scene,CurTime()
@@ -189,7 +191,9 @@ function C.Light(s)
             a.spot:SetEnableShadows(true)
         end
     end
+    local dim=s.wordwar and D.WordBoard.Light(s,t) or 1
     if IsValid(a.spot) then
+        if s.wordwar and a.dim~=dim then a.spot:SetBrightness(1.8*dim);a.dim=dim end
         a.spot:SetPos(bulb)
         a.spot:SetAngles(down:Angle())
         a.spot:Update()
@@ -198,7 +202,7 @@ function C.Light(s)
     if l then
         l.pos=bulb+down*36
         l.r,l.g,l.b=255,202,155
-        l.size=125;l.decay=0;l.brightness=1.38;l.dietime=t+.14
+        l.size=125;l.decay=0;l.brightness=1.38*dim;l.dietime=t+.14
     end
 end
 function C.Free(s)
@@ -206,5 +210,5 @@ function C.Free(s)
     if IsValid(s.scene.spot) then s.scene.spot:Remove() end
     local l=DynamicLight(32590)
     if l then l.dietime=CurTime() end
-    s.scene=nil
+    s.scene,s.board=nil,nil
 end

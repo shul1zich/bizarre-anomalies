@@ -176,6 +176,8 @@ local G={cards={
         },
         more={
             {'guide.odds','guide.deadly_gambleNote1'},
+            {'guide.wordwar','guide.deadly_gambleWords'},
+            {'guide.wordcards','guide.deadly_gambleCards'},
             {'guide.stakes','guide.deadly_gambleStakes'},
         },
     },

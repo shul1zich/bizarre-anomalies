@@ -9,6 +9,7 @@ include('bizarre/dimension/sv_gear.lua')
 include('bizarre/dimension/sv_penalties.lua')
 include('bizarre/dimension/sv_stakes.lua')
 include('bizarre/dimension/sv_roulette.lua')
+include('bizarre/dimension/sv_words.lua')
 include('bizarre/dimension/sv_powers.lua')
 include('bizarre/dimension/sv_boundary.lua')
 local valid=IsValid
@@ -36,7 +37,7 @@ end
 function D.Diagnose(s,event)
     if not D.debug then return end
     D.Log(s,('phase=%s stage=%s %s %s'):format(s.phase,s.stage,event,
-        D.Trial.Status and D.Trial.Status(s) or ''))
+        s.trial.Status and s.trial.Status(s) or ''))
     for i,m in ipairs(s.pair) do
         D.Log(s,('%s uid=%s player=%s ack=%s real[%s rag=%s] temp[%s lost=%s]'):format(
             i==1 and 'initiator' or 'target',m.uid,tostring(m.p),tostring(m.ack),
@@ -55,6 +56,7 @@ local function send(m,stage)
         net.WriteUInt(s.size,12)
         net.WriteUInt((s.pair[1]==m and s.pair[2] or s.pair[1]).uid,32)
         net.WriteBool(m==s.pair[2])
+        net.WriteBool(s.wordwar)
     elseif stage==1 then
         for _,actor in ipairs(s.pair) do net.WriteUInt(actor.rag:EntIndex(),16) end
     elseif stage==3 then
@@ -95,7 +97,7 @@ local function dispose(s,cleanup)
     s.disposing=true
     if s.phase~='returning' then D.Diagnose(s,'cleanup reason='..tostring(s.reason)) end
     s.phase='closed'
-    if D.Trial.Finish then D.Protect(D.Trial.Finish,s) end
+    if s.trial.Finish then D.Protect(s.trial.Finish,s) end
     -- Decide both outcomes before returning either player. Native death
     -- hooks can run synchronously inside Return.
     for _,m in ipairs(s.pair) do
@@ -130,7 +132,7 @@ function D.End(s,why)
     if s.disposing or s.phase=='returning' then return end
     s.reason=why
     if D.debug then D.Diagnose(s,'end reason='..why) end
-    if s.phase=='fight' and (why=='temporary_death' or why=='real_death' or why=='admin') then
+    if s.phase=='fight' and (why=='temporary_death' or why=='word_timeout' or why=='real_death' or why=='admin') then
         s.leaveAt=CurTime()+D.closeTime
     end
     s.phase='returning'
@@ -208,8 +210,9 @@ local function check(s,t)
         for _,m in ipairs(s.pair) do send(m,0) end
         return
     end
-    if s.phase=='fight' and D.Trial.Tick then
-        D.Trial.Tick(s,t)
+    if s.warm then s.warm(s,t) end
+    if s.phase=='fight' and s.trial.Tick then
+        s.trial.Tick(s,t)
         if s.phase~='fight' then return end
     end
     if t<(s.nextCheck or 0) then return end
@@ -244,20 +247,20 @@ local function check(s,t)
         if not D.Separate(a,b) or a.blood~=b.blood or a.stamina[1]~=b.stamina[1] then
             error('unequal or shared duel physiology')
         end
-        if D.Trial.Prepare then D.Trial.Prepare(s) end
+        if s.trial.Prepare then s.trial.Prepare(s) end
         s.during=player.GetCount()
-        s.phase='entering';s.stage=s.phase;s.enterAt=t+D.holdTime+(D.Trial.opening or D.openTime)
+        s.phase='entering';s.stage=s.phase;s.enterAt=t+D.holdTime+(s.trial.opening or D.openTime)
         for _,m in ipairs(s.pair) do send(m,1) end
         -- Let the existing black frame lift first. The ten-second choice
         -- begins as the table comes into focus, while the eyes are opening.
-        if D.Trial.stakes then s.offerAt=s.enterAt-D.Trial.opening*.48 end
+        if s.trial.stakes then s.offerAt=s.enterAt-s.trial.opening*.48 end
         D.Log(s,'native bodies linked, players '..s.before..' -> '..s.during)
         return
     end
     for _,m in ipairs(s.pair) do
         -- Reliable admission ACKs, not an FPS/PVS lease on a living player.
         -- A missing first frame still rolls both transfers back safely.
-        if s.phase=='entering' and m.ack~=1 and t-m.ready>5+(D.Trial.opening or 0) then
+        if s.phase=='entering' and m.ack~=1 and t-m.ready>5+(s.trial.opening or 0) then
             return D.End(s,'camera')
         end
         local why=D.CheckBody(m,t)
@@ -270,12 +273,12 @@ local function check(s,t)
     if s.phase=='entering' and t>=s.enterAt then
         for _,m in ipairs(s.pair) do
             if m.ack~=1 then return end
-            if not D.Trial.Equipped(m) then return failure(s,'pd.actor') end
+            if not s.trial.Equipped(m) then return failure(s,'pd.actor') end
         end
         s.phase=s.stakes and 'betting' or 'fight'
         s.stage=s.phase
         D.Diagnose(s,'both awake')
-        if not s.stakes and D.Trial.Begin then D.Trial.Begin(s) end
+        if not s.stakes and s.trial.Begin then s.trial.Begin(s) end
     end
     if s.phase=='betting' or s.phase=='reveal' then
         D.Stakes.Advance(s,t)
@@ -303,7 +306,7 @@ local function attach()
     -- carrier's movement policy and never proxies input to another client.
     add('StartCommand',function(p,cmd)
         local m=D.members[p]
-        if m and m.link and D.Trial.Command then return D.Trial.Command(m,cmd) end
+        if m and m.link and m.session.trial.Command then return m.session.trial.Command(m,cmd) end
         if m and (m.parking or m.session.phase=='closing') and m.session.phase~='fight' then
             cmd:ClearButtons();cmd:ClearMovement();cmd:SetImpulse(0)
         end
@@ -334,7 +337,8 @@ local function build(s)
     D.BeginSearch(s)
     return true
 end
-function D.Start(a,b,force,admin)
+function D.Start(a,b,force,admin,wordwar)
+    local trial=wordwar and D.WordTrial or D.Trial
     local function reject(key,why)
         D.Log({id='start',admin=admin or a},'rejected '..key..' '..why)
         return false,key
@@ -346,7 +350,7 @@ function D.Start(a,b,force,admin)
     end
     if not h.list or not h.Add or not h.Clear or not h.Remove then return reject('pd.native','missing organism API') end
     if not hg.RenewInv or not hg.ragdollFake or not hg.Fake or not hg.FakeUp then return reject('pd.native','missing inventory/fake API') end
-    if not D.Trial.Ready() then return reject('pd.native','missing trial weapon, revolver base or hands') end
+    if not trial.Ready() then return reject(wordwar and 'ww.native' or 'pd.native','missing trial weapon or hands') end
     if D.testRoom then return reject('pd.busy','run bz_dimension_room_remove first') end
     if a==b or OverrideSpawn then return reject('pd.busy','same player or technical spawn') end
     if BZ.Suppressed(a) then return reject('pd.busy','owner suppressed') end
@@ -356,7 +360,7 @@ function D.Start(a,b,force,admin)
     if not okTarget then return reject('pd.busy','target '..targetWhy) end
     if not force and a:GetPos():DistToSqr(b:GetPos())>D.range^2 then return reject('pd.range','target too far') end
     serial=(serial+1)%4294967296
-    local s={id=serial,phase='search',stage='preflight',objects={},private={},pair={},before=player.GetCount(),created=0,force=force,admin=admin or a}
+    local s={id=serial,trial=trial,wordwar=wordwar==true,phase='search',stage='preflight',objects={},private={},pair={},before=player.GetCount(),created=0,force=force,admin=admin or a}
     D.sessions[s.id]=s
     for i,p in ipairs({a,b}) do
         local m={session=s,p=p,uid=p:UserID(),real=p.organism}
@@ -371,18 +375,19 @@ function D.Start(a,b,force,admin)
     end
     return true
 end
-function D.Activate(p,expected)
+function D.Activate(p,expected,wordwar)
     if not D.Owns(p,p:GetActiveWeapon()) or D.members[p] then return end
     local q=D.Target(p)
     -- Never silently challenge a different person if two silhouettes cross
     -- between the highlighted frame and receipt of the single click.
     if not q or expected and q:UserID()~=expected then BZ.Notify(p,'pd.target');return end
-    local ok,why=D.Start(p,q)
+    local ok,why=D.Start(p,q,false,nil,wordwar)
     if not ok then BZ.Notify(p,why) end
 end
 
 net.Receive('bz_pd_challenge',function(_,p)
-    D.Activate(p,net.ReadUInt(32))
+    local uid=net.ReadUInt(32)
+    D.Activate(p,uid,net.ReadBool())
 end)
 
 -- Permanent lifecycle hooks carry no polling cost.

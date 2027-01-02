@@ -55,7 +55,7 @@ local function read() return table.remove(inbox,1) end
 local packet
 local function write(v) packet[#packet+1]=v end
 net={Receive=function(k,f) readers[k]=f end,Start=function(k) packet={k} end,Send=function(p) packet.to=p;packets[#packets+1]=packet end,
-    WriteEntity=write,WriteAngle=write,WriteTable=write,SendPVS=noop,Broadcast=noop,WriteUInt=write,WriteBool=write,WriteVector=write,WriteString=write,ReadUInt=read,ReadInt=read,ReadBool=read,ReadVector=read}
+    WriteEntity=write,WriteAngle=write,WriteTable=write,SendPVS=noop,Broadcast=noop,WriteUInt=write,WriteBool=write,WriteVector=write,WriteString=write,ReadUInt=read,ReadInt=read,ReadBool=read,ReadVector=read,ReadString=read}
 local function recv(k,p,...) inbox={...};readers['bz_pd_'..k](0,p) end
 local function voice() return false,true end
 hook.Add('PlayerCanHearPlayersVoice','RealisticVoice',voice)
@@ -642,8 +642,8 @@ local function clear()
     check(hooks.EntityTakeDamage['homigrad-damage']==nativeDamage and zb.CheckAlive==checkAlive)
     for _,e in ipairs(objects) do assert(not e.valid or not e.BZPocket,'leaked '..e.class) end
 end
-local function enter(p,q,bids)
-    local ok,reason=D.Start(p,q,true)
+local function enter(p,q,bids,wordwar)
+    local ok,reason=D.Start(p,q,true,nil,wordwar)
     check(ok,reason)
     local x,y=D.members[p],D.members[q];local s=x.session
     scan(p)
@@ -658,18 +658,18 @@ local function enter(p,q,bids)
     check(s.phase=='entering' and x.link,'exchange after both blackouts')
     if D.Trial==roulette then
         advance(18)
-        check(s.stakes and s.stakes.untilTime==now+10 and s.game.state==D.RR.table)
+        check(s.stakes and s.stakes.untilTime==now+10 and (wordwar and not s.game or s.game.state==D.RR.table))
         if bids then bids(s,'opening') end
         advance(15)
     end
     recv('ack',p,s.id,1);advance(9);check(s.phase=='entering','both must see room')
     recv('ack',q,s.id,1);advance(1)
     if D.Trial==roulette then
-        check(s.phase=='betting' and not s.game.due and x.link and y.link)
+        check(s.phase=='betting' and (wordwar or not s.game.due) and x.link and y.link)
         if bids then bids(s,'betting') end
         if s.phase~='betting' then return x,y,s end
         advance(math.ceil((s.stakes.untilTime-now)/.11))
-        check(s.phase=='reveal' and s.game.state==D.RR.table,'no early turn')
+        check(s.phase=='reveal' and (wordwar or s.game.state==D.RR.table),'no early turn')
         advance(24)
         check(s.phase=='fight' and not s.stakes.untilTime)
         return x,y,s
@@ -1225,6 +1225,7 @@ do
             check(#packet==9 and type(packet[9])=='boolean' and #packet.to==2 and type(packet[6])=='boolean' and type(packet[7])=='boolean')
         end
     end
+    dofile('tests/fixtures/wordwar_session.lua')(D,a,b,c,d,enter,recv,advance,clear,check,packets,patient,humans,timers)
     old:Remove()
     D.Trial=bat;ents.Create=create;weapons.GetStored=stored
     D.ResetCache()
@@ -1246,6 +1247,11 @@ admin('anchor',c,'here','900');check(D.anchorSize==384,'invalid dimension ignore
 admin('anchor',c,'auto');check(not D.anchor)
 admin('debug',c,'1');check(D.debug)
 admin('debug',c,'0');check(not D.debug)
+admin('force',c,a:UserID(),d:UserID(),'bad')
+check(not D.members[a])
+admin('force',c,a:UserID(),d:UserID(),'wordwar');scan(a)
+check(D.members[a].session.trial==D.WordTrial and not D.members[a].session.words)
+admin('status',c);admin('end',c,d:UserID());clear()
 admin('force',c,a:UserID(),d:UserID());scan(a)
 check(D.members[d] and D.members[d].session==D.members[a].session)
 admin('status',c)
@@ -1256,7 +1262,11 @@ a:SelectWeapon(D.class);traceTarget=b
 SWEP.PrimaryAttack(a.weapon)
 recv('challenge',a,c:UserID())
 check(not D.members[a] and not D.members[b],'mismatched click must not retarget')
-recv('challenge',a,b:UserID())
+recv('challenge',a,b:UserID(),true)
+check(D.members[a].session.trial==D.WordTrial and D.members[b].session.wordwar)
+admin('end',c,b:UserID());clear()
+recv('challenge',a,b:UserID(),false)
+check(not D.members[a].session.wordwar)
 check(D.members[a] and D.members[b] and not D.members[d])
 admin('cleanup',c);clear()
 traceTarget=c;check(D.Target(a)==c)

@@ -206,7 +206,7 @@ net.Receive('bz_pd_live',function()
         if D.Cards then D.Cards.Untrack() end
         local center,size,other=net.ReadVector(),net.ReadUInt(12),net.ReadUInt(32)
         if not D.heights[size] then return end
-        s={id=n,stage=0,center=center,size=size,other=other,yaw=net.ReadBool() and 180 or 0,start=RealTime()}
+        s={id=n,stage=0,center=center,size=size,other=other,yaw=net.ReadBool() and 180 or 0,wordwar=net.ReadBool(),start=RealTime()}
         if not D.BuildRoom(s) then reset();return end
         hook.Add('Think',id,think)
         hook.Add('PostDrawOpaqueRenderables',id,drawRoom)

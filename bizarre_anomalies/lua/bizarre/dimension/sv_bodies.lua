@@ -274,7 +274,7 @@ function D.Exchange(m)
     walk(p)
     p:SetPos(m.spawn)
     p:SetEyeAngles(m.angle)
-    D.Trial.Arm(m)
+    m.session.trial.Arm(m)
     D.InspectChildren(m)
     publish(p,t)
     m.link=true
@@ -294,7 +294,7 @@ function D.CheckBody(m,t)
     if not D.Inside(m.session,BZ.Body(p):WorldSpaceCenter(),2) then return 'escaped' end
     m.where=r:GetPos()
     D.CheckPowers(m)
-    return D.Trial.Check(m)
+    return m.session.trial.Check(m)
 end
 
 local function detachTemporary(m)

@@ -20,7 +20,7 @@ hook={Add=function(key,id,f) hooked[key]=f end,Remove=function(key) hooked[key]=
 local inbox,msg
 local function pop() return table.remove(inbox,1) end
 net={Receive=function(key,f) rx[key]=f end,ReadBool=pop,ReadUInt=pop,ReadFloat=pop,
-    Start=function(key) msg={key} end,WriteUInt=function(n) msg[#msg+1]=n end,
+    Start=function(key) msg={key} end,WriteUInt=function(n) msg[#msg+1]=n end,WriteBool=function(n) msg[#msg+1]=n end,
     SendToServer=function() out[#out+1]=msg end}
 local function recv(k,...) inbox={...};rx['bz_pd_'..k]() end
 local panels,fonts,sprites={}, {},0
@@ -57,9 +57,9 @@ draw={NoTexture=noop,SimpleText=function(s,f,x,y)
     labels[s]=true
 end}
 local function frame(p,X,Y)
-    if not IsValid(p) then return end
+    if not IsValid(p) or p.visible==false then return end
     if p.Think then p:Think() end
-    if not IsValid(p) then return end
+    if not IsValid(p) or p.visible==false then return end
     local x,y=(X or 0)+p.x,(Y or 0)+p.y
     assert(x>=0 and x+p.w<=w+1 and y>=0 and y+p.h<=h+1)
     if p.Paint then p:Paint(p.w,p.h) end
@@ -68,7 +68,8 @@ end
 local weapon={}
 local lp={Alive=function() return true end,GetActiveWeapon=function() return weapon end,InVehicle=no}
 function LocalPlayer() return lp end
-local saved
+local saved,flags
+function BZ.DrawLanguageFlag(us) assert(not us);flags=(flags or 0)+1 end
 cookie={Set=function(k,v) saved=v end,GetString=function(k,v) return saved or v end}
 local mats=0
 function Material(k) mats=mats+1;return k end
@@ -124,10 +125,17 @@ for _,lang in ipairs({'en','ru'}) do
         predicted=true
         local g=panels[#panels]
         now=now+.23;frame(g)
-        assert(#g.kids==2 and not g.kids[2].OnMousePressed)
+        assert(#g.kids==2 and g.kids[2].OnMousePressed and flags)
+        g.kids[2].hover=true;frame(g)
+        g.kids[2]:OnMousePressed(1)
+        now=now+.25;frame(g);assert(g.dead and saved=='wordwar')
+        SWEP.PrimaryAttack(weapon)
+        assert(out[#out][3]==true)
+        SWEP.SecondaryAttack(weapon)
+        g=panels[#panels];now=now+.23;frame(g)
         g.kids[1]:OnMousePressed(1)
         now=now+.25;frame(g);assert(g.dead and saved=='roulette')
-        local r={stage=1,yaw=lang=='en' and 180 or 0,id=80}
+        local r={stage=1,wordwar=w~=1024,yaw=lang=='en' and 180 or 0,id=80}
         C.Enter(r);assert(not next(hooked))
         recv('bid',79,false,now+10)
         assert(panels[#panels]==g)
@@ -179,3 +187,129 @@ for _,lang in ipairs({'en','ru'}) do
 end
 assert(sprites>100 and mats==2)
 print('DEADLY GAMBIT: local choice, focus, five stakes, deadline, reveal, overlapping penalties, prediction, RU/EN x 5 simulated screens OK')
+
+-- Exercise real text-entry callbacks, the packet receiver and screen layout.
+local focus,keys,sounds=nil,{},{}
+function P:IsVisible() return self.visible~=false and not self.dead end
+function P:SetVisible(v) self.visible=not not v end
+function P:GetCaretPos() return self.caret or 0 end
+function P:SetCaretPos(c) self.caret=c end
+function P:GetText() return self.value or '' end
+function P:SetText(value) self.value=value;self:OnTextChanged() end
+function P:RequestFocus() assert(self.kb);focus=self end
+function P:HasFocus() return self==focus end
+function P:KillFocus() if self==focus then focus=nil end end
+function P:SetFont(f) self.font=f end
+P.SetMultiline=noop;P.SetDrawBorder=noop;P.SetHistoryEnabled=noop;P.SetPaintBackground=noop
+P.DrawTextEntryText=noop;P.SetAllowNonAsciiCharacters=noop
+KEY_Q,KEY_TAB,KEY_ENTER,KEY_PAD_ENTER=10,11,12,13
+input={IsKeyDown=function(k) return keys[k]==true end}
+gui={IsGameUIVisible=no,IsConsoleVisible=no}
+vgui.GetKeyboardFocus=function() return IsValid(focus) and focus or nil end
+surface.DrawLine=noop;surface.DrawCircle=noop
+net.ReadString=pop
+net.WriteString=net.WriteUInt
+vector_up=1
+sound={Play=function(path,_,_,_,volume) assert(volume<.35);sounds[#sounds+1]=path end}
+include('bizarre/dimension/cl_word_hud.lua')
+include('bizarre/dimension/cl_words.lua')
+local UI,K=D.WordUI,D.WW
+assert(not next(hooked))
+for _,lang in ipairs({'ru','en'}) do
+    local dictionary=include('bizarre/locale/'..lang..'.lua')
+    BZ.L=function(key,...) return string.format(assert(dictionary[key],key),...) end
+    for _,res in ipairs({{800,600},{1024,768},{1280,720},{1920,1080},{3440,1440}}) do
+        w,h=res[1],res[2]
+        local s={id=78,stage=1,wordwar=true,center=0,yaw=lang=='ru' and 180 or 0}
+        local first=s.yaw==0 and 1 or 2
+        local seq=0
+        local function event(kind,mine,ext,skip,prefix,seconds,word)
+            seq=seq+1
+            recv('words',78,seq,kind,mine==(first==2),first,ext,skip,seq-1,now+seconds,prefix,word)
+        end
+        UI.Enter(s)
+        recv('words',77,1)
+        assert(not s.words)
+        event(K.start,true,2,true,'м',12)
+        local g=s.words
+        local e=g.entry
+        local function step(dt)
+            now=now+dt;UI.Tick()
+            frame(g.root)
+        end
+        local function inputText(value)
+            e:SetCaretPos(#value)
+            e:SetText(value)
+        end
+        local function q(down,character)
+            keys[KEY_Q]=down
+            if down then
+                e:OnKeyCodeTyped(KEY_Q)
+                assert(not e:AllowInput(character))
+                e:SetText(e:GetText()..character)
+            else step(.01) end
+        end
+        step(.1)
+        assert(e:HasFocus() and g.root.kb and g.root.mouse and g.mine and g.label=='М')
+        assert(UI.Bind('+menu') and UI.Bind('+attack') and not UI.Bind('+voicerecord'))
+        local start=#out
+        inputText('ghbdtn');assert(e:GetText()=='привет')
+        inputText('мо');e:SetCaretPos(2)
+        q(true,'й');step(.18);q(false)
+        assert(not g.menu and e:GetText()=='мой' and #out==start)
+        inputText('мой');e:SetCaretPos(1)
+        q(true,'q');step(.26)
+        assert(g.menu and e:GetText()=='мой' and e:GetCaretPos()==1)
+        q(false)
+        assert(e:HasFocus() and not g.menu and e:GetText()=='мой' and #out==start)
+        keys[KEY_TAB]=true;step(.02)
+        assert(not e:HasFocus() and not g.root.kb and not UI.Bind('+voicerecord'))
+        keys[KEY_TAB]=false;step(.02)
+        assert(e:HasFocus() and e:GetText()=='мой')
+        local function last() return out[#out] end
+        e:OnKeyCodeTyped(KEY_ENTER);e:OnKeyCodeTyped(KEY_ENTER)
+        assert(#out==start+1 and last()[1]=='bz_pd_entry' and last()[4]==K.answer and last()[5]=='мой')
+        for j=1,4 do
+            recv('invalid',78,seq,j)
+            step(.05)
+            assert(e:GetText()=='мой' and g.error and not g.pending)
+        end
+        g.cards[1]:OnMousePressed(1)
+        assert(last()[4]==K.extend)
+        event(K.extended,true,1,true,'м',15)
+        step(.24)
+        assert(e:GetText()=='мой' and e:HasFocus() and g.extensions==1)
+        q(true,'й');step(.28);g.cards[1].hover=true;q(false);g.cards[1].hover=false
+        assert(last()[4]==K.extend and #out==start+3)
+        event(K.extended,true,0,true,'м',27);step(.1)
+        assert(not g.cards[1]:IsVisible() and g.cards[2]:IsVisible())
+        g.cards[2]:OnMousePressed(1)
+        assert(last()[4]==K.skip)
+        event(K.skipped,false,0,false,'м',12);step(.15)
+        assert(not e:HasFocus() and not g.root.kb and not g.cards[2]:IsVisible())
+        event(K.accepted,true,0,false,'т',8,'мост');step(.12)
+        assert(e:HasFocus() and g.opponent=='МОСТ')
+        event(K.accepted,false,0,false,'и',8,'такси')
+        event(K.blackout,true,0,false,'ра',2.6,'игра');step(.53)
+        assert(g.paused and not e:HasFocus() and g.history[3]=='ИГРА')
+        event(K.resume,true,0,false,'ра',15);step(.35)
+        assert(g.two and not g.paused and e:HasFocus() and g.label=='РА')
+        event(K.accepted,false,0,false,'та',15,'работа')
+        event(K.accepted,true,0,false,'ка',15,'тарелка');step(.08)
+        assert(#g.history==3 and g.history[1]=='ИГРА' and g.opponent=='ТАРЕЛКА')
+        local m=#sounds
+        step(12);step(.01);step(1);step(1)
+        assert(#sounds==m+3)
+        recv('words',78,seq-1,K.timeout)
+        assert(not g.out)
+        event(K.timeout,true,0,false,'ка',0);step(.1)
+        assert(g.out and not e:HasFocus())
+        UI.Close();UI.Exit()
+        assert(not s.words and g.root.dead and not vgui.GetKeyboardFocus())
+        UI.Enter(s)
+        event(K.start,true,2,true,'м',12)
+        UI.Exit()
+        assert(not s.words and not vgui.GetKeyboardFocus() and not next(hooked))
+    end
+end
+print('WORD WAR input, draft privacy, tap/hold Q, mouse, voice, ticks, focus release and layout RU/EN x 5 OK')

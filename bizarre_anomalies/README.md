@@ -1,4 +1,4 @@
-# Bizarre Anomalies v0.28.0 · DOUBLE OR NOTHING
+# Bizarre Anomalies v0.29.0 · WORD WAR
 
 **EN** · Type `!bzr` in chat. The yellow **?** next to the language flags opens all 20 guides for everyone. In the admin menu, right-click a card to read its guide. Left-click under **Anomalies** to give or remove a power. Blue means the selected player has the weapon. Green marks other active anomalies. **Events** has the server-wide settings.
 
@@ -14,9 +14,9 @@ Equip HITMAN and click once to vanish for 15 seconds. Clicking again does nothin
 
 Возьмите HITMAN и нажмите ЛКМ. Невидимость длится 15 секунд, повторный клик её не отменяет. Отсчёт 35 секунд до следующей активации начинается при выходе. Для бесшумного шага зажмите Alt. Начните пинок в невидимости и попадите со спины, чтобы выбить оружие.
 
-**v0.28.0** · Replace the whole addon, restart the server and reconnect both players. The new betting phase requires matching client and server files.
+**v0.29.0** · Replace the whole addon, restart the server and reconnect both players. Both players need the new game selection protocol.
 
-Замените всю папку аддона, перезапустите сервер и переподключите обоих игроков. Для ставок нужны одинаковые версии на сервере и клиентах.
+Замените всю папку аддона, перезапустите сервер и переподключите обоих игроков. Для выбора игры нужны одинаковые версии на сервере и клиентах.
 
 #### HITMAN · Admin test / Проверка администратором
 
@@ -34,17 +34,21 @@ Use the native Z-City kick (`hg_kick`) during VANISH. Compare a rear hit, a fron
 
 **19 · DEADLY GAMBIT · BETA**
 
-**EN** · Give the power through `!bzr`, equip slot 6 and right-click to pick **Russian Roulette**. Left-click the highlighted player within 400 units. Your bodies stay outside, so pick a safe spot. Word War is a placeholder.
+**EN** · Equip slot 6. Right-click to choose **Russian Roulette** (default) or **WORD WAR**. Left-click the highlighted player within 400 units. Your real bodies stay outside. Pick a safe spot first.
 
-You have 10 seconds to pick **what you lose**. Change your mind as often as you like until the reveal. No pick means DISARM. The higher stake goes first and gets one DOUBLE SHOT in the Q menu. Ties give the first turn to the challenger and no bonus to either player.
+You have 10 seconds to choose what you’ll lose. The default is DISARM. The higher stake wins first turn and the game’s bonus cards. A tie gives the challenger first turn with no cards.
 
-Left-click to shoot across the table. Hold Q to spin once per turn or shoot yourself. A dry click on yourself keeps the turn. A dry click on your opponent passes the gun. DOUBLE SHOT tries the next chamber if the first one clicks. The first live shot ends the game.
+- **Russian Roulette** · Left-click to shoot across the table. Hold Q to spin once per turn or shoot yourself. A dry click on yourself keeps the turn. A dry click on your opponent passes the gun. DOUBLE SHOT tries the next chamber if the first one clicks.
+- **WORD WAR · RUS** · Type a Russian word and press Enter. Start with the letters on the board. No repeats. After 20 accepted words the board switches to two letters whenever at least 15 answers remain. A higher stake gets two 12-second extensions and one skip. Tap Q to type, hold it for cards or click them directly.
 
-**RU** · Выдайте аномалию через `!bzr`. В шестом слоте нажмите ПКМ для выбора русской рулетки. Наведитесь на игрока в пределах 400 юнитов и нажмите ЛКМ, когда появится контур. Найдите укрытие заранее, ваши тела останутся снаружи. WORD WAR пока закрыта.
+**RU** · Выдайте аномалию через `!bzr`. В шестом слоте нажмите ПКМ для выбора игры, затем ЛКМ по подсвеченному игроку в пределах 400 юнитов. Найдите укрытие заранее, ваши тела останутся снаружи.
 
-За 10 секунд решите, **чем рискуете сами**. Выбор можно менять до раскрытия. По умолчанию стоит DISARM. Кто поставил больше, ходит первым и получает одноразовый DOUBLE SHOT в меню Q. При равных ставках начинает инициатор, бонуса нет.
+За 10 секунд решите, чем рискуете сами. По умолчанию стоит DISARM. Кто поставил больше, ходит первым и получает карты выбранной игры. При равных ставках начинает инициатор без бонуса.
 
-ЛКМ стреляет в соперника. Удерживайте Q, чтобы выстрелить в себя или прокрутить барабан один раз за ход. Щелчок в себя сохраняет ход, в соперника передаёт ему оружие. DOUBLE SHOT пробует следующую камору, если первая пуста. Первый боевой выстрел завершает игру.
+- **Русская рулетка** · Выбрана по умолчанию. ЛКМ стреляет в соперника. Зажмите Q, чтобы выстрелить в себя или прокрутить барабан раз за ход. Щелчок в себя сохраняет ход, в соперника передаёт ему оружие. DOUBLE SHOT пробует следующую камору, если первая пуста.
+- **WORD WAR · RUS** · Введите русское слово на букву с табло и нажмите Enter. После 20 ответов играйте на две буквы, если осталось хотя бы 15 вариантов. Большая ставка даёт два продления по 12 секунд и один пропуск. Короткое Q печатает «Й», удержание открывает карты. На них можно нажимать мышью.
+
+[WORD WAR · Правила, словарь и тестирование / Rules, data credits and tests](WORD_WAR.md)
 
 | Risk / Ставка | Only the loser pays | Только для проигравшего |
 | --- | --- | --- |
